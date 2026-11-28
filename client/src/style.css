@@ -3969,7 +3969,6 @@ select.prop-field-input {
   width: 168px;
   height: 168px;
   flex: none;
-  padding: 0;
   border-radius: 12px;
   background: #fff;
   overflow: hidden;
@@ -4021,9 +4020,6 @@ select.prop-field-input {
 .phone-intro-card {
   max-width: 520px;
   border-color: #2a3440;
-}
-.phone-intro-card .confirm-modal-title {
-  margin: 0;
 }
 .phone-intro-card .confirm-modal-confirm {
   background: #1d4ed8;

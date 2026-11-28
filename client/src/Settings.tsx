@@ -371,7 +371,7 @@ export function Settings({
       </div>
 
       <h2 className="settings-title settings-title-sub">Connect a phone</h2>
-      <PhoneConnect url={health ? (health.url ?? null) : undefined} />
+      <PhoneConnect url={health?.url} />
 
       {canDeauthenticate && onDeauthenticate ? (
         <>

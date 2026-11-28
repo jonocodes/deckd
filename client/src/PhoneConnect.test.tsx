@@ -11,7 +11,6 @@ describe("isLoopbackUrl", () => {
     ["http://[::1]:8765/", true],
     ["http://localhost:8765/", true],
     ["", true],
-    [null, true],
     ["http://192.168.1.20:8765/", false],
     ["http://[fd00::5]:8765/", false],
   ])("%s -> %s", (url, expected) => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ServerActionError, ServerChromeMedia, ServerConfirmRequest, ServerDeck, ServerHealth, ServerMediaError, ServerMessage, ServerRunningWindows, ServerState, ServerWidgetUpdate, MediaState } from "./protocol";
 import { wireDeckToServer, wireWindowsToServer } from "./protocol";
 import { takePasswordFromHash } from "./pairing-url";
+import { getStoredPassword } from "./http-auth";
 
 type Status = "connecting" | "open" | "closed" | "unauthorized";
 
@@ -18,15 +19,8 @@ function loadStoredPassword(): string {
   // A scanned "sign in automatically" QR carries the password in the
   // URL fragment; adopt it as the stored password.
   const fromLink = takePasswordFromHash();
-  if (fromLink) {
-    storePassword(fromLink);
-    return fromLink;
-  }
-  try {
-    return window.localStorage.getItem(PASSWORD_KEY) ?? "";
-  } catch {
-    return "";
-  }
+  if (fromLink) storePassword(fromLink);
+  return fromLink || getStoredPassword();
 }
 
 function storePassword(value: string): void {

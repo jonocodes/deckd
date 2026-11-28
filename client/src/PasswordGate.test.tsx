@@ -67,6 +67,17 @@ describe("PasswordGate — scan sign-in QR", () => {
     expect(await screen.findByText(/Couldn.t read a QR code/)).not.toBeNull();
   });
 
+  it("rejects a file that isn't a photo before decoding", async () => {
+    const { decodeQrFromFile } = await import("./qr-scan");
+    vi.mocked(decodeQrFromFile).mockClear();
+    render(<PasswordGate onSubmit={() => {}} retry={false} />);
+    fireEvent.change(screen.getByTestId("qr-photo"), {
+      target: { files: [new File(["x"], "notes.txt", { type: "text/plain" })] },
+    });
+    expect(await screen.findByText(/isn.t a photo/)).not.toBeNull();
+    expect(decodeQrFromFile).not.toHaveBeenCalled();
+  });
+
   it("reports a scan the tab didn't survive", () => {
     window.sessionStorage.setItem("deckd.qrScanInFlight", "1");
     render(<PasswordGate onSubmit={() => {}} retry={false} />);

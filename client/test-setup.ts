@@ -25,10 +25,6 @@ if (typeof DOMRect === "undefined") {
 }
 
 // The first-run phone dialog would open over every App render (jsdom's
-// origin is localhost) and steal focus; PhoneIntroModal.test.tsx tests
-// the real gate via vi.importActual.
+// origin is localhost) and steal focus. PhoneIntro.test.tsx unmocks it.
 import { vi } from "vitest";
-vi.mock("./src/pairing-url", async (importActual) => ({
-  ...(await importActual<typeof import("./src/pairing-url")>()),
-  shouldShowPhoneIntro: () => false,
-}));
+vi.mock("./src/PhoneIntro", () => ({ PhoneIntro: () => null }));

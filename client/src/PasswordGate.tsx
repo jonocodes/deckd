@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { ScanLine as ScanIcon } from "lucide-react";
 import { passwordFromLink } from "./pairing-url";
@@ -20,10 +20,7 @@ export function PasswordGate({
   const [value, setValue] = useState("");
   const [scan, setScan] = useState<ScanState>(recoverInterruptedScan);
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => () => {
-    mounted.current = false;
-  }, []);
+  const { hint, busy, error } = SCAN[scan];
 
   const onPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.currentTarget.files?.[0];
@@ -33,24 +30,13 @@ export function PasswordGate({
     // If the tab dies mid-decode (mobile browsers reload a tab that runs
     // out of memory), the next load reads this and says so instead of
     // silently showing a fresh screen.
-    markScanInFlight(true);
-    let next: ScanState;
-    let password = "";
-    try {
-      const { decodeQrFromFile } = await import("./qr-scan");
-      const text = await decodeQrFromFile(file);
-      password = text ? passwordFromLink(text) : "";
-      next = !text ? "not-found" : password ? "signing-in" : "no-password";
-    } catch (err) {
-      next = err instanceof Error && err.message === "not-an-image" ? "not-image" : "not-found";
-    } finally {
-      markScanInFlight(false);
-    }
-    if (mounted.current) setScan(next);
-    if (password) onSubmit(password);
+    setScanInFlight(true);
+    const result = await readPhoto(file);
+    setScanInFlight(false);
+    if ("failed" in result) return setScan(result.failed);
+    setScan("signing-in");
+    onSubmit(result.password);
   };
-
-  const busy = scan === "reading" || scan === "signing-in";
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -84,8 +70,8 @@ export function PasswordGate({
         <button
           type="button"
           className="password-gate-scan"
-          disabled={busy}
-          aria-busy={busy}
+          disabled={!!busy}
+          aria-busy={!!busy}
           onClick={() => fileRef.current?.click()}
         >
           {busy ? (
@@ -93,13 +79,7 @@ export function PasswordGate({
           ) : (
             <ScanIcon size={18} aria-hidden="true" />
           )}
-          <span>
-            {scan === "reading"
-              ? "Reading QR code…"
-              : scan === "signing-in"
-                ? "Signing in…"
-                : "Scan sign-in QR code"}
-          </span>
+          <span>{busy ?? "Scan sign-in QR code"}</span>
         </button>
         <input
           ref={fileRef}
@@ -111,45 +91,59 @@ export function PasswordGate({
           onChange={onPhoto}
         />
         <p
-          className={`password-gate-scan-hint${SCAN_ERRORS.has(scan) ? " password-gate-scan-error" : ""}`}
+          className={`password-gate-scan-hint${error ? " password-gate-scan-error" : ""}`}
           aria-live="polite"
         >
-          {SCAN_MESSAGES[scan]}
+          {hint}
         </p>
       </form>
     </div>
   );
 }
 
-type ScanState =
-  | "idle"
-  | "reading"
-  | "signing-in"
-  | "not-found"
-  | "no-password"
-  | "not-image"
-  | "interrupted";
+type ScanFailure = "not-found" | "no-password" | "not-image" | "interrupted";
+type ScanState = "idle" | "reading" | "signing-in" | ScanFailure;
 
-const HOW_TO = "On the computer: Settings \u2192 Connect a phone \u2192 turn on \u201cSign in automatically\u201d.";
-
-const SCAN_MESSAGES: Record<ScanState, string> = {
-  idle: HOW_TO,
-  reading: "Looking for a QR code in the photo\u2026",
-  "signing-in": "Found it. Signing in\u2026",
-  "not-found":
-    "Couldn\u2019t read a QR code in that photo. Fill the frame with the code, hold steady, and try again \u2014 or point your phone\u2019s camera app at it instead.",
-  "no-password":
-    "That QR code only has the address, not the password. On the computer, turn on \u201cSign in automatically\u201d and scan again.",
-  "not-image": "That file isn\u2019t a photo. Take a picture of the QR code.",
-  interrupted:
-    "The last scan didn\u2019t finish \u2014 the browser may have run out of memory. Try again, or point your phone\u2019s camera app at the QR code instead.",
+/** Per state: the hint under the button, the button label while busy,
+ * and whether the hint is an error. */
+const SCAN: Record<ScanState, { hint: string; busy?: string; error?: true }> = {
+  idle: {
+    hint: "On the computer: Settings → Connect a phone → turn on “Sign in automatically”.",
+  },
+  reading: { hint: "Looking for a QR code in the photo…", busy: "Reading QR code…" },
+  "signing-in": { hint: "Found it. Signing in…", busy: "Signing in…" },
+  "not-found": {
+    hint: "Couldn’t read a QR code in that photo. Fill the frame with the code, hold steady, and try again — or point your phone’s camera app at it instead.",
+    error: true,
+  },
+  "no-password": {
+    hint: "That QR code only has the address, not the password. On the computer, turn on “Sign in automatically” and scan again.",
+    error: true,
+  },
+  "not-image": { hint: "That file isn’t a photo. Take a picture of the QR code.", error: true },
+  interrupted: {
+    hint: "The last scan didn’t finish — the browser may have run out of memory. Try again, or point your phone’s camera app at the QR code instead.",
+    error: true,
+  },
 };
 
-const SCAN_ERRORS = new Set<ScanState>(["not-found", "no-password", "not-image", "interrupted"]);
+/** A photo → the password in its sign-in QR, or why there isn't one. */
+async function readPhoto(file: File): Promise<{ password: string } | { failed: ScanFailure }> {
+  if (file.type && !file.type.startsWith("image/")) return { failed: "not-image" };
+  try {
+    const { decodeQrFromFile } = await import("./qr-scan");
+    const text = await decodeQrFromFile(file);
+    if (!text) return { failed: "not-found" };
+    const password = passwordFromLink(text);
+    return password ? { password } : { failed: "no-password" };
+  } catch {
+    return { failed: "not-found" };
+  }
+}
 
 const SCAN_FLAG_KEY = "deckd.qrScanInFlight";
 
-function markScanInFlight(on: boolean): void {
+function setScanInFlight(on: boolean): void {
   try {
     if (on) window.sessionStorage.setItem(SCAN_FLAG_KEY, "1");
     else window.sessionStorage.removeItem(SCAN_FLAG_KEY);

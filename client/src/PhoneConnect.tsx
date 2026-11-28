@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import qrcode from "qrcode-generator";
 import { getStoredPassword } from "./http-auth";
 import { isLoopbackUrl, withPassword } from "./pairing-url";
@@ -12,30 +12,25 @@ function qrSvg(text: string): string {
   return qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
 }
 
-/** "Connect a phone" block in Settings: the daemon's pairing URL (from
- * ``/health``'s ``url``) as text, a copy button, and a scannable QR code.
- * When the daemon only listens on loopback there is no URL a phone can
- * reach, so it explains how to bind to the LAN instead.
+/** "Connect a phone": the daemon's pairing URL (``/health``'s ``url``;
+ * ``undefined`` while loading) as text, a copy button, and a QR code.
+ * When the daemon only listens on loopback no phone can reach it, so it
+ * explains how to bind to the LAN instead.
  *
  * With a stored password, an opt-in switch puts it in the QR (URL
  * fragment) so the phone signs in without typing it. Off on every mount:
  * a QR that grants access shouldn't be on screen by accident. The shown
  * address and the Copy button never carry the password. */
-export function PhoneConnect({ url }: { url: string | null | undefined }) {
+export function PhoneConnect({ url }: { url: string | undefined }) {
   const [copied, setCopied] = useState(false);
   const [includePassword, setIncludePassword] = useState(false);
   const [password] = useState(getStoredPassword);
-  const reachable = !isLoopbackUrl(url);
-  const qrTarget = reachable && url
-    ? (includePassword && password ? withPassword(url, password) : url)
-    : "";
-  const svg = useMemo(() => (qrTarget ? qrSvg(qrTarget) : ""), [qrTarget]);
 
   if (url === undefined) {
     return <p className="phone-connect-note">Looking up the address…</p>;
   }
 
-  if (!reachable) {
+  if (isLoopbackUrl(url)) {
     return (
       <p className="phone-connect-note">
         deckd is only listening on this computer, so a phone can&rsquo;t reach it.
@@ -45,9 +40,11 @@ export function PhoneConnect({ url }: { url: string | null | undefined }) {
     );
   }
 
+  const signIn = includePassword && password !== "";
+
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(url!);
+      await navigator.clipboard.writeText(url);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -60,12 +57,8 @@ export function PhoneConnect({ url }: { url: string | null | undefined }) {
       <div
         className="phone-connect-qr"
         role="img"
-        aria-label={
-          includePassword && password
-            ? `QR code for ${url}, signs in automatically`
-            : `QR code for ${url}`
-        }
-        dangerouslySetInnerHTML={{ __html: svg }}
+        aria-label={`QR code for ${url}${signIn ? ", signs in automatically" : ""}`}
+        dangerouslySetInnerHTML={{ __html: qrSvg(signIn ? withPassword(url, password) : url) }}
       />
       <div className="phone-connect-body">
         <p className="phone-connect-note">
@@ -87,7 +80,7 @@ export function PhoneConnect({ url }: { url: string | null | undefined }) {
             <span>Sign in automatically (puts the password in the QR code)</span>
           </label>
         ) : null}
-        {includePassword && password ? (
+        {signIn ? (
           <p className="phone-connect-warning" role="note">
             Anyone who scans this code can control this computer. Only show it
             to your own phone.
