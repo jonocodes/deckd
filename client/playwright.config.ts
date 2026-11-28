@@ -21,6 +21,18 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${e2ePort}`,
     trace: "retain-on-failure",
+    // Start every spec with the first-run "use your phone" dialog already
+    // dismissed: on a localhost origin it would otherwise cover the
+    // surface and intercept the clicks the specs make.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: `http://localhost:${e2ePort}`,
+          localStorage: [{ name: "deckd.phoneIntroSeen", value: "1" }],
+        },
+      ],
+    },
   },
   projects: [
     {

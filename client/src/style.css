@@ -3955,3 +3955,168 @@ select.prop-field-input {
 .settings-help-link:hover {
   border-color: #3a4a57;
 }
+
+/* ---------------------------------------------------------------------------
+ * "Connect a phone" (Settings): pairing URL + QR code. The QR sits on a
+ * white tile so phone cameras get the dark-on-light contrast they expect. */
+.phone-connect {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+.phone-connect-qr {
+  width: 168px;
+  height: 168px;
+  flex: none;
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+.phone-connect-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.phone-connect-body {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.phone-connect-note {
+  margin: 0;
+  font-size: 13px;
+  color: #8a96a3;
+  line-height: 1.45;
+}
+.phone-connect-note code {
+  color: #e6e9ef;
+}
+.phone-connect-url {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 15px;
+  color: #e6e9ef;
+  word-break: break-all;
+  user-select: all;
+}
+.phone-connect-copy {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid #2a3440;
+  background: #161c23;
+  color: #e6e9ef;
+  font-weight: 600;
+}
+.phone-connect-copy:active {
+  background: #1f2730;
+}
+
+/* First-run phone dialog: reuses the confirm-modal card, widened to fit
+ * the QR beside the address. */
+.phone-intro-card {
+  max-width: 520px;
+  border-color: #2a3440;
+}
+.phone-intro-card .confirm-modal-confirm {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+.phone-intro-card .confirm-modal-confirm:hover,
+.phone-intro-card .confirm-modal-confirm:focus-visible {
+  background: #1e40af;
+}
+.phone-intro-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #8a96a3;
+}
+.phone-connect-auth {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 13px;
+  color: #e6e9ef;
+  cursor: pointer;
+}
+.phone-connect-auth input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: #1d4ed8;
+}
+.phone-connect-warning {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid #854d0e;
+  background: #2a1f0b;
+  color: #fcd34d;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* "Scan sign-in QR code" on the password gate. */
+.password-gate-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: #6b7684;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.password-gate-or::before,
+.password-gate-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #2a333d;
+}
+.password-gate-scan {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #2a333d;
+  background: #161b21;
+  color: #e6e9ef;
+  font-weight: 600;
+}
+.password-gate-scan:disabled {
+  opacity: 0.6;
+}
+.password-gate-scan-hint {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #8a96a3;
+}
+.password-gate-scan-error {
+  color: #fca5a5;
+}
+.password-gate-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(230, 233, 239, 0.25);
+  border-top-color: #e6e9ef;
+  animation: password-gate-spin 0.8s linear infinite;
+}
+@keyframes password-gate-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .password-gate-spinner {
+    animation-duration: 2.4s;
+  }
+}

@@ -52,6 +52,7 @@ import { isTypingTarget, onActivate } from "./a11y";
 import { Editor } from "./Editor";
 import { ReflowHelp } from "./ReflowHelp";
 import { ConfirmModal } from "./ConfirmModal";
+import { PhoneIntro } from "./PhoneIntro";
 import { ConnectionOverlay } from "./ConnectionOverlay";
 import { MediaErrorToast } from "./MediaErrorToast";
 import { ActionErrorToast } from "./ActionErrorToast";
@@ -1190,6 +1191,9 @@ export function App() {
           always a live one. The modal renders only while a request is
           pending — between requests the surface returns to its normal
           grid view. */}
+      {/* First-run phone dialog: after sign-in, and never over a live
+          confirmation prompt. */}
+      {status === "open" && !pendingConfirm ? <PhoneIntro /> : null}
       {pendingConfirm && pendingWidget ? (
         <ConfirmModal
           confirmId={pendingConfirm.confirmId}

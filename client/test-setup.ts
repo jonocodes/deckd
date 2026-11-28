@@ -23,3 +23,8 @@ if (typeof DOMRect === "undefined") {
   }
   globalThis.DOMRect = DOMRectPolyfill as typeof DOMRect;
 }
+
+// The first-run phone dialog would open over every App render (jsdom's
+// origin is localhost) and steal focus. PhoneIntro.test.tsx unmocks it.
+import { vi } from "vitest";
+vi.mock("./src/PhoneIntro", () => ({ PhoneIntro: () => null }));

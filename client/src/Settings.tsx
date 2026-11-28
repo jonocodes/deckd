@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Info as InfoIcon, Pencil as PencilIcon } from "lucide-react";
 import { useOrientation } from "./orientation";
+import { PhoneConnect } from "./PhoneConnect";
+import { useDaemonHealth } from "./daemon-health";
 import {
   BOTTOM_SCALE_MAX,
   BOTTOM_SCALE_MIN,
@@ -77,12 +79,6 @@ type Props = {
   onShowKeyHintsChange: (v: boolean) => void;
 };
 
-type Health = {
-  version?: string;
-  hostname?: string;
-  os?: string;
-  desktop?: string;
-};
 
 /** Editable client settings (scroll tuning) plus a read-only diagnostics
  * dump. State for the editable half lives one level up in ``App`` so the
@@ -374,6 +370,9 @@ export function Settings({
         />
       </div>
 
+      <h2 className="settings-title settings-title-sub">Connect a phone</h2>
+      <PhoneConnect url={health?.url} />
+
       {canDeauthenticate && onDeauthenticate ? (
         <>
           <h2 className="settings-title settings-title-sub">Connection</h2>
@@ -453,50 +452,6 @@ function useViewportSize(): [number, number] {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   return size;
-}
-
-/** One-shot fetch of the daemon's ``/health`` when the settings panel
- * mounts. The response carries hostname / OS / desktop-env identity that
- * the browser can't discover on its own. Failures fall through silently:
- * the settings panel just shows ``…`` for those rows. */
-function useDaemonHealth(): Health | null {
-  const [health, setHealth] = useState<Health | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch(daemonHttpUrl("/health"), { cache: "no-store" });
-        if (!r.ok) return;
-        const body = (await r.json()) as Health;
-        if (!cancelled) setHealth(body);
-      } catch {
-        // Network or CORS error — leave the placeholder rows blank.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return health;
-}
-
-/** Resolve an HTTP URL for a daemon endpoint. Same-origin by default —
- * ``vite.config.ts`` proxies ``/health`` to the daemon during dev, and the
- * daemon serves it directly when the built client is loaded via
- * --client-dist. The ``VITE_DECKD_WS`` env override lets a caller point
- * at an off-origin daemon; the http host is derived from the ws URL. */
-function daemonHttpUrl(path: string): string {
-  const env = ((import.meta.env.VITE_DECKD_WS ?? "") as string).trim();
-  if (env) {
-    try {
-      const ws = new URL(env);
-      const proto = ws.protocol === "wss:" ? "https:" : "http:";
-      return `${proto}//${ws.host}${path}`;
-    } catch {
-      // fall through to same-origin resolution
-    }
-  }
-  return new URL(path, window.location.href).toString();
 }
 
 function currentWsUrl(): string {
