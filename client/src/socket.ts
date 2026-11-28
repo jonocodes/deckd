@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ServerActionError, ServerChromeMedia, ServerConfirmRequest, ServerDeck, ServerHealth, ServerMediaError, ServerMessage, ServerRunningWindows, ServerState, ServerWidgetUpdate, MediaState } from "./protocol";
 import { wireDeckToServer, wireWindowsToServer } from "./protocol";
+import { takePasswordFromHash } from "./pairing-url";
 
 type Status = "connecting" | "open" | "closed" | "unauthorized";
 
@@ -14,6 +15,13 @@ const PASSWORD_KEY = "deckd.password";
 const UNAUTHORIZED_CLOSE_CODE = 4401;
 
 function loadStoredPassword(): string {
+  // A scanned "sign in automatically" QR carries the password in the
+  // URL fragment; adopt it as the stored password.
+  const fromLink = takePasswordFromHash();
+  if (fromLink) {
+    storePassword(fromLink);
+    return fromLink;
+  }
   try {
     return window.localStorage.getItem(PASSWORD_KEY) ?? "";
   } catch {

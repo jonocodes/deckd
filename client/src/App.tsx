@@ -52,6 +52,8 @@ import { isTypingTarget, onActivate } from "./a11y";
 import { Editor } from "./Editor";
 import { ReflowHelp } from "./ReflowHelp";
 import { ConfirmModal } from "./ConfirmModal";
+import { PhoneIntroModal } from "./PhoneIntroModal";
+import { markPhoneIntroSeen, shouldShowPhoneIntro } from "./pairing-url";
 import { ConnectionOverlay } from "./ConnectionOverlay";
 import { MediaErrorToast } from "./MediaErrorToast";
 import { ActionErrorToast } from "./ActionErrorToast";
@@ -264,6 +266,12 @@ export function App() {
   // A). The ~30 s auto-dismiss lives on ``ConfirmModal`` itself —
   // it matches the daemon's backstop so a visible prompt is always
   // a live one.
+  // First-run "open this on your phone" dialog, desktop only.
+  const [phoneIntroOpen, setPhoneIntroOpen] = useState(shouldShowPhoneIntro);
+  const closePhoneIntro = useCallback(() => {
+    markPhoneIntroSeen();
+    setPhoneIntroOpen(false);
+  }, []);
   const [pendingConfirm, setPendingConfirm] = useState<
     { confirmId: string; widgetId: string } | null
   >(null);
@@ -1190,6 +1198,11 @@ export function App() {
           always a live one. The modal renders only while a request is
           pending — between requests the surface returns to its normal
           grid view. */}
+      {/* First-run phone dialog: after sign-in, and never over a live
+          confirmation prompt. */}
+      {phoneIntroOpen && status === "open" && !pendingConfirm ? (
+        <PhoneIntroModal onClose={closePhoneIntro} />
+      ) : null}
       {pendingConfirm && pendingWidget ? (
         <ConfirmModal
           confirmId={pendingConfirm.confirmId}
