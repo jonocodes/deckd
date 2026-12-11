@@ -367,6 +367,17 @@ def test_resolve_matches_on_title_glob(tmp_path: Path) -> None:
     assert resolve_deck(store, app).id == "title:*- YouTube*"
 
 
+def test_resolve_title_match_treats_any_whitespace_as_a_space(tmp_path: Path) -> None:
+    # Sites put non-breaking spaces in <title> (tv.apple.com writes
+    # "Apple\u00a0TV"); a deck author typing a plain space must still match.
+    _write(tmp_path, "site.yaml", 'match:\n  - "title:*- Apple TV*"\nwidgets: []\n')
+    _write(tmp_path, "default.yaml", DEFAULT_DECK)
+    store = load_decks(tmp_path)
+
+    app = AppInfo(app_id="firefox", wm_class="firefox", title="Dark Matter - Apple\u00a0TV")
+    assert resolve_deck(store, app).id == "title:*- Apple TV*"
+
+
 def test_resolve_title_match_is_case_insensitive(tmp_path: Path) -> None:
     _write(tmp_path, "youtube.yaml", SITE_DECK)
     _write(tmp_path, "default.yaml", DEFAULT_DECK)
@@ -922,7 +933,8 @@ def test_shipping_gmail_deck_claims_a_gmail_tab() -> None:
 
 # Titles below are real <title>s fetched from each site (2026-12), wrapped
 # in a browser's window-title suffix the way a focus backend reports them.
-# Apple's titles start with an invisible U+200E left-to-right mark.
+# Apple's titles start with an invisible U+200E left-to-right mark and
+# write "Apple\u00a0TV" with a non-breaking space (seen live in Firefox).
 @pytest.mark.parametrize(
     ("title", "expected"),
     [
@@ -936,9 +948,10 @@ def test_shipping_gmail_deck_claims_a_gmail_tab() -> None:
             "The Santa Clauses | Watch Full Episodes | Disney+ — Mozilla Firefox",
             "Disney+",
         ),
-        ("‎Watch Severance - Show - Apple TV — Mozilla Firefox", "Apple TV"),
-        ("‎12 Monkeys - Apple TV - Google Chrome", "Apple TV"),
-        ("‎Browse Apple TV Shows and Movies — Mozilla Firefox", "Apple TV"),
+        ("\u200eWatch Severance - Show - Apple\u00a0TV — Mozilla Firefox", "Apple TV"),
+        ("\u200eWatch Dark Matter - Apple\u00a0TV — Mozilla Firefox", "Apple TV"),
+        ("\u200e12 Monkeys - Apple\u00a0TV - Google Chrome", "Apple TV"),
+        ("\u200eBrowse Apple\u00a0TV Shows and Movies — Mozilla Firefox", "Apple TV"),
     ],
 )
 def test_shipping_streaming_decks_claim_their_site(title: str, expected: str) -> None:
