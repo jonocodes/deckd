@@ -308,7 +308,8 @@ describe("Editor — deck editor chrome view", () => {
 
     const callArgs = fetchSpy.mock.calls[0];
     const body = JSON.parse(callArgs[1].body as string);
-    expect(body.match).toEqual(["firefox"]);
+    // The deck's full pattern list, not just its id (the mock has two).
+    expect(body.match).toEqual(["firefox", "Firefox"]);
     expect(body.overflow).toBe("shrink-to-fit");
     expect(Array.isArray(body.widgets)).toBe(true);
     expect(body.widgets[0].id).toBe("new-tab");
@@ -498,7 +499,7 @@ describe("Editor — deck editor chrome view", () => {
     );
 
     // Select the firefox deck (loaded with display_name/theme/icon set).
-    expect(screen.getByDisplayValue("Firefox")).toBeTruthy();
+    expect((screen.getByPlaceholderText("(derived from match)") as HTMLInputElement).value).toBe("Firefox");
     expect(screen.getByDisplayValue("#ff7139")).toBeTruthy();
 
     // Open the manual creation form, confirm with a match token.
@@ -973,7 +974,8 @@ describe("Editor — full save-cycle integration", () => {
     const [, req] = await clickSave();
     const body = JSON.parse(req.body as string);
 
-    expect(body.match).toEqual(["firefox"]);
+    // The deck's full pattern list, not just its id (the mock has two).
+    expect(body.match).toEqual(["firefox", "Firefox"]);
     expect(body.widgets).toEqual([{ id: "btn-1", kind: "button" }]);
     expect(body.overflow).toBe("shrink-to-fit");
     expect(body.display_name).toBe(null);
@@ -1582,5 +1584,122 @@ describe("Editor — widget palette (issue #103)", () => {
     expect(
       (screen.getByRole("button", { name: "add button" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+});
+
+describe("Editor — site decks and match patterns", () => {
+  beforeEach(() => {
+    send.mockReset();
+    onExit.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const BROWSER_ON_APPLE_TV = {
+    type: "deck" as const,
+    app: "default",
+    jogstrip_enabled: true,
+    widgets: [{ id: "dummy", kind: "button" as const }],
+    focused_app: {
+      app_id: "firefox",
+      wm_class: "firefox",
+      title: "Watch Dark Matter - Apple\u00a0TV — Mozilla Firefox",
+      is_browser: true,
+    },
+  };
+
+  it("offers the site's name, not the whole tab title", () => {
+    render(<Editor deck={BROWSER_ON_APPLE_TV} send={send} onExit={onExit} mockDecks={MOCK_DECKS} />);
+    const options = screen.getAllByRole("button", { name: /^Deck for/ });
+    expect(options.map((b) => b.textContent)).toEqual([
+      "Deck for Apple TVtitle:*Apple TV*",
+      "Deck for Watch Dark Mattertitle:*Watch Dark Matter*",
+    ]);
+    expect(screen.queryByText(/Mozilla Firefox/)).toBeNull();
+  });
+
+  it("picking the site option fills the pattern and name", () => {
+    render(<Editor deck={BROWSER_ON_APPLE_TV} send={send} onExit={onExit} mockDecks={MOCK_DECKS} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Deck for Apple TV/ }));
+    const matchInput = screen.getByPlaceholderText("e.g. firefox or title:*YouTube*") as HTMLInputElement;
+    expect(matchInput.value).toBe("title:*Apple TV*");
+    const nameInput = screen.getByPlaceholderText("(optional, derived from match)") as HTMLInputElement;
+    expect(nameInput.value).toBe("Apple TV");
+  });
+
+  function renderFirefox() {
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetchSpy);
+    render(
+      <Editor
+        deck={{ type: "deck", app: "firefox", jogstrip_enabled: true, widgets: [{ id: "new-tab", kind: "button" as const }] }}
+        send={send}
+        onExit={onExit}
+        mockDecks={MOCK_DECKS}
+      />,
+    );
+    const save = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "save deck" }));
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      return JSON.parse(fetchSpy.mock.calls[0][1].body as string) as { match: string[] };
+    };
+    return { save };
+  }
+
+  it("lists the deck's patterns, with the first one fixed", () => {
+    renderFirefox();
+    const main = screen.getByLabelText("main pattern") as HTMLInputElement;
+    expect(main.value).toBe("firefox");
+    expect(main.readOnly).toBe(true);
+    expect((screen.getByLabelText("pattern 2") as HTMLInputElement).value).toBe("Firefox");
+  });
+
+  it("adds a pattern and saves it", async () => {
+    const { save } = renderFirefox();
+    fireEvent.click(screen.getByRole("button", { name: "add pattern" }));
+    fireEvent.change(screen.getByLabelText("pattern 3"), { target: { value: "title:*Apple TV*" } });
+    expect((await save()).match).toEqual(["firefox", "Firefox", "title:*Apple TV*"]);
+  });
+
+  it("removes a pattern and saves without it", async () => {
+    const { save } = renderFirefox();
+    fireEvent.click(screen.getByRole("button", { name: "remove pattern 2" }));
+    expect((await save()).match).toEqual(["firefox"]);
+  });
+
+  it("drops blank patterns on save", async () => {
+    const { save } = renderFirefox();
+    fireEvent.click(screen.getByRole("button", { name: "add pattern" }));
+    expect((await save()).match).toEqual(["firefox", "Firefox"]);
+  });
+
+  it("the main pattern has no remove button", () => {
+    renderFirefox();
+    expect(screen.queryByRole("button", { name: "remove pattern 1" })).toBeNull();
+  });
+});
+
+describe("Editor — creation form hides the pattern list", () => {
+  afterEach(() => cleanup());
+
+  it("shows no patterns while the creation form is open", () => {
+    render(
+      <Editor
+        deck={{
+          type: "deck",
+          app: "default",
+          jogstrip_enabled: true,
+          widgets: [],
+          focused_app: { app_id: "firefox", wm_class: "firefox", title: "YouTube", is_browser: true },
+        }}
+        send={send}
+        onExit={onExit}
+        mockDecks={MOCK_DECKS}
+      />,
+    );
+    expect(screen.queryByLabelText("main pattern")).toBeNull();
   });
 });

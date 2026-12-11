@@ -2951,6 +2951,24 @@ select.prop-field-input {
   font-size: 12px;
 }
 
+.prop-field-match-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prop-field-match-row .prop-field-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.prop-field-match-row .prop-field-input[readonly] {
+  color: #8b949e;
+}
+
 .prop-field-color-row {
   display: flex;
   align-items: center;
@@ -3403,19 +3421,23 @@ select.prop-field-input {
   color: #484f58;
 }
 
+/* One option per part of the tab title, so they wrap. */
 .editor-creation-alt {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
 }
 
 .editor-creation-alt-label {
+  flex-basis: 100%;
   font-size: 12px;
   color: #8b949e;
 }
 
 .editor-creation-alt-btn {
-  flex: 1;
+  flex: 1 1 160px;
+  text-align: left;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
