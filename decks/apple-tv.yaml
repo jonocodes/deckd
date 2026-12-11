@@ -11,6 +11,8 @@
 # and Escape — nothing else. There is no mute key. "f" only *enters*
 # fullscreen (requestFullscreen, not a toggle), so Escape gets its own button.
 # Skip length is set by the player, so the labels avoid naming seconds.
+# Five buttons on purpose: every key the player handles already has one,
+# and a sixth would need a non-player action (e.g. a system mute key).
 match:
   - "title:*- Apple TV*"
   - "title:*Browse Apple TV*"
