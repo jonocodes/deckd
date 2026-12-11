@@ -3,6 +3,7 @@ import { Search, Trash2 } from "lucide-react";
 import type { Widget, Icon as IconRef } from "./protocol";
 import { ActionEditor } from "./ActionEditor";
 import type { ActionFields } from "./ActionEditor";
+import type { KeyNames, TryResult } from "./daemonApi";
 import { Icon as IconGlyph } from "./Icon";
 import { IconPicker } from "./IconPicker";
 
@@ -26,6 +27,8 @@ type Props = {
   deckId?: string | null;
   /** Renames the deck's file; resolves to an error message or ``null``. */
   onRename?: (newId: string) => Promise<string | null>;
+  keyNames?: KeyNames | null;
+  onTry?: (action: ActionFields) => Promise<TryResult>;
 };
 
 function updateField<K extends keyof Widget>(
@@ -56,6 +59,8 @@ export function PropertiesPanel({
   onDeleteWidget,
   deckId,
   onRename,
+  keyNames,
+  onTry,
 }: Props) {
   if (!widget) {
     return (
@@ -227,6 +232,8 @@ export function PropertiesPanel({
         <ActionEditor
           action={widget.action as ActionFields | null | undefined}
           onChange={(action) => onWidgetChange(updateField(widget, "action", action))}
+          keyNames={keyNames}
+          onTry={onTry}
         />
       )}
 

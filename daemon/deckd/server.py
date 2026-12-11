@@ -21,8 +21,16 @@ from . import __version__
 from . import protocol as p
 from .a11y import AppStateWatcher, FaceState, ToggleSource, deck_has_controls
 from .actions import ActionContext, MacroOutcome, execute as run_action
-from .input import PermissionDenied, ScrollController, parse_key_combo, text_to_combos
+from .input import (
+    PermissionDenied,
+    ScrollController,
+    key_names,
+    parse_key_combo,
+    text_to_combos,
+    unknown_key_tokens,
+)
 from .decks import (
+    Action,
     Deck,
     DeckLoadError,
     DeckStore,
@@ -33,6 +41,7 @@ from .decks import (
     reconcile_and_write_deck,
     resolve_deck,
     slugify_deck_id,
+    Widget,
 )
 from .media import MediaManager, MediaState, effective_art_token, position_at
 from .mpris import (
@@ -74,7 +83,7 @@ if TYPE_CHECKING:
 
     from .bind import ResolvedBind
     from .input import KeySink
-    from .decks import Action, Macro, Widget
+    from .decks import Macro
     from .platform import AppInfo, PlatformBackend, SensorManager, SensorReading, SessionState, WindowInfo
 
 from . import PASSWORD_HEADER
@@ -1681,6 +1690,8 @@ class Server:
         self.app.router.add_put("/decks/{deck_id}", self._put_deck)
         self.app.router.add_post("/decks", self._post_deck)
         self.app.router.add_post("/decks/{deck_id}/rename", self._rename_deck)
+        self.app.router.add_get("/keys", self._keys)
+        self.app.router.add_post("/actions/try", self._try_action)
         # Unauthenticated: an <img> can't carry the password header and art is
         # low-value. Proxying means the phone never needs VLC's credentials.
         self.app.router.add_get("/media/{widget_id}/art", self._media_art)
@@ -2052,6 +2063,81 @@ class Server:
             return parsed
         snapshot, _deck = parsed
         return self._write_and_echo(path, snapshot)
+
+    async def _keys(self, req: web.Request) -> web.Response:
+        """``GET /keys``: key names for the editor's key-combo field."""
+        if not self._http_authorized(req):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        return web.json_response({"ok": True, **key_names()})
+
+    async def _try_action(self, req: web.Request) -> web.Response:
+        """``POST /actions/try`` with ``{"action": {...}}``: run an unsaved action
+        once against the focused window, as a press would.
+
+        No new privilege: an authed client can already save any action and press
+        it. Unlike a press, unknown key tokens are refused rather than dropped,
+        because the point is to catch the typo before the deck is saved.
+        """
+        if not self._http_authorized(req):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        try:
+            body = await req.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "request body must be JSON"}, status=400)
+        raw = body.get("action") if isinstance(body, dict) else None
+        if not isinstance(raw, dict):
+            return web.json_response({"ok": False, "error": "body must be {\"action\": {...}}"}, status=400)
+        try:
+            action = Action.model_validate(raw)
+        except ValidationError as exc:
+            return _validation_failed(exc)
+        if action.key is not None:
+            unknown = unknown_key_tokens(action.key)
+            if unknown:
+                return web.json_response(
+                    {"ok": False, "error": f"unknown key: {', '.join(unknown)}", "unknown_keys": unknown},
+                    status=400,
+                )
+        if self._lock_gate_active():
+            return web.json_response({"ok": False, "error": "the desktop is locked"}, status=423)
+        widget = Widget(id="editor:try", kind="button", action=action)
+        primitive, command_text = _action_primitive(action)
+
+        async def _no_deck_push() -> None:
+            return None
+
+        ctx = ActionContext(
+            send_deck=_no_deck_push,
+            get_current_deck=lambda: self._current_deck,
+            current_app=self._current_app_id,
+            key_sink=self.key_sink,
+            dbus_bus_factory=self.dbus_bus_factory,
+            focus_backend=self.focus_backend,
+        )
+        try:
+            await run_action(widget, ctx)
+        except PermissionDenied as exc:
+            outcome, error, status = "permission_denied", exc.message, 403
+        except Exception as exc:  # noqa: BLE001
+            log.warning("try action failed: %s", exc)
+            outcome, error, status = "error", str(exc) or type(exc).__name__, 500
+        else:
+            outcome, error, status = "ok", None, 200
+        self.metrics.record_action(primitive, outcome)
+        self.recent_actions.add(
+            ActionRecord(
+                ts=time.time(),
+                deck_id=self._current_app_id,
+                widget_id="editor:try",
+                primitive=primitive,
+                outcome=outcome,
+                command_text=command_text,
+                error=error,
+            )
+        )
+        if error is not None:
+            return web.json_response({"ok": False, "error": error}, status=status)
+        return web.json_response({"ok": True})
 
     async def _post_deck(self, req: web.Request) -> web.Response:
         """``POST /decks``: create a deck; 409 if its id or file exists.

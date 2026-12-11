@@ -74,7 +74,7 @@ All read-only, and open without the password (see the [Security model](GUIDE.md#
 | `GET /mpris/players` | Now playing's view of each player: playback, capabilities, position, volume, speed range, and how bring-to-front would reach it. For checking a player by hand. |
 | `GET /mpris/events/recent` | Recent now-playing (MPRIS) events. |
 
-The remaining routes serve the client: the WebSocket, the deck editor's save API, media commands, album art, and app icons.
+The remaining routes serve the client: the WebSocket, the deck editor's save API and its key names and **Try it** (`GET /keys`, `POST /actions/try`), media commands, album art, and app icons.
 
 ## Debug workflow
 
