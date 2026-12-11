@@ -148,7 +148,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the component breakdown and
 
 ## Getting started
 
-**On a Mac, without a toolchain:** download the DMG from the [releases](https://github.com/jonocodes/deckd/releases) and follow [macOS app: install](docs/GUIDE.md#macos-app-bundle-experimental-165). It needs **Accessibility** and **Automation → System Events** granted to `deckd.app` (otherwise the trackpad, scrolling, and shortcut buttons silently do nothing), and the grants need redoing after each upgrade until [#194](https://github.com/jonocodes/deckd/issues/194) lands.
+**On a Mac, without a toolchain:** download the DMG from the [releases](https://github.com/jonocodes/deckd/releases) and follow [macOS app: install](docs/GUIDE.md#macos-app-bundle-experimental-165). The first launch needs **Open Anyway** in System Settings → Privacy & Security, because the app isn't notarized. deckd then asks for **Accessibility** and **Automation → System Events** (without them the trackpad, scrolling, and shortcut buttons do nothing). Grants carry over when you upgrade.
 
 **From a checkout:** deckd needs Python 3.11+ and Node 22+ (CI and the flox environment use Node 24 LTS). CI tests the 3.11 floor and the 3.12 interpreter the Nix package ships. In brief:
 

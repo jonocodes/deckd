@@ -52,7 +52,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from types import ModuleType
 from typing import Any
 
-from .macos_app import BUNDLE_ID
+from .macos_app import BUNDLE_ID, GRANT_ACCESSIBILITY_TITLE
 from .input import MODIFIER_MAP, KeySink, PermissionDenied, ScrollSink, name_from_keycode
 from .platform import AppInfo, PlatformBackend, RaiseWindowFailed, WindowInfo, _run
 from .protocol import HealthIssue
@@ -145,12 +145,20 @@ def _accessibility_missing_issue(app: str, bundle_id: str | None) -> HealthIssue
     the grant is the terminal's, whose bundle id we don't know.
     """
     if bundle_id is not None:
+        # The packaged app can open the pane itself, and its prompt lists
+        # the app in it, so there's nothing to find with +.
+        open_pane = (
+            f"On the Mac, click the deckd icon in the menu bar and choose "
+            f"{GRANT_ACCESSIBILITY_TITLE} (or open System Settings → Privacy & "
+            "Security → Accessibility)."
+        )
         stale = (
             f"Turn on {app}. If it is already listed and on, run "
-            f"`tccutil reset Accessibility {bundle_id}` in Terminal, then add "
-            f"{app} again with +."
+            f"`tccutil reset Accessibility {bundle_id}` in Terminal, quit and "
+            f"reopen {app}, and turn it on again."
         )
     else:
+        open_pane = "On the Mac, open System Settings → Privacy & Security → Accessibility."
         stale = (
             f"Turn on {app}. If it is already listed and on, switch it off "
             "and on again, or remove it and add it back with +."
@@ -164,7 +172,7 @@ def _accessibility_missing_issue(app: str, bundle_id: str | None) -> HealthIssue
             "Buttons that open apps still work."
         ),
         fix_steps=[
-            "On the Mac, open System Settings → Privacy & Security → Accessibility.",
+            open_pane,
             stale,
             "This warning clears by itself a few seconds after the grant. If "
             f"buttons still do nothing after that, quit and reopen {app}.",
@@ -605,6 +613,32 @@ def _ax_trusted() -> bool | None:
     # there at runtime (same story as the kAX* constants used by
     # raise_window).
     return bool(ApplicationServices.AXIsProcessTrusted())  # pyright: ignore[reportAttributeAccessIssue]
+
+
+# The value of ``kAXTrustedCheckOptionPrompt``. Used when PyObjC doesn't
+# export the constant, so the prompt still works on an older PyObjC.
+_AX_PROMPT_OPTION = "AXTrustedCheckOptionPrompt"
+
+
+def request_accessibility() -> bool | None:
+    """Like :func:`_ax_trusted`, but ask macOS to prompt when untrusted.
+
+    ``AXIsProcessTrustedWithOptions`` with the prompt option shows the
+    system dialog (*"deckd would like to control this computer using
+    accessibility features"*, with an **Open System Settings** button) and
+    adds the app to the Accessibility list, switched off. The user then only
+    has to flip the switch, not find the app with **+**. When the process is
+    already trusted it shows nothing. Returns the trust state before any
+    grant, or ``None`` when the API isn't importable.
+    """
+    try:
+        import ApplicationServices  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    key = getattr(ApplicationServices, "kAXTrustedCheckOptionPrompt", _AX_PROMPT_OPTION)
+    return bool(
+        ApplicationServices.AXIsProcessTrustedWithOptions({key: True})  # pyright: ignore[reportAttributeAccessIssue]
+    )
 
 
 def _load_raise_apis() -> tuple[ModuleType, ModuleType]:
