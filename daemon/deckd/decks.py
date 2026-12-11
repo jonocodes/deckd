@@ -560,8 +560,9 @@ def load_deck(path: Path) -> Deck:
             deck=_identify_deck(data, path),
             widget=_identify_widget(data, exc.errors()),
         ) from exc
-    if deck.match:
-        deck.id = deck.match[0]
+    # ADR-0015: a deck's id is its file name, whatever its patterns say.
+    # An ``id:`` key in the file is ignored.
+    deck.id = path.stem
     return deck
 
 
@@ -576,9 +577,9 @@ DEFAULT_DECK_ID = "default"
 class DeckStore:
     """In-memory collection of all decks the daemon knows about.
 
-    Decks are addressable by their primary match token (the first entry
-    of ``match``). Decks with an empty match list (no real app claim)
-    are still loaded but only the default fallback is addressable.
+    Decks are addressable by id, which is the file's stem (ADR-0015):
+    ``apple-tv.yaml`` is ``apple-tv``. A deck with no match patterns never
+    shows for a focused app but can still be pinned or selected by id.
     """
 
     def __init__(
@@ -588,11 +589,10 @@ class DeckStore:
         source_paths: dict[str, Path] | None = None,
     ) -> None:
         self._decks = list(decks)
-        # Per-deck on-disk source file, keyed by the deck's id
-        # (= ``match[0]``). The repo decouples filename from id (e.g.
-        # ``tilix.yaml`` holds id ``com.gexperts.Tilix``), so the write API
-        # (PUT /decks/{id}, POST /decks) resolves a rewrite target by id
-        # rather than by re-deriving ``<id>.yaml``. A loaded-but-synthetic
+        # Per-deck on-disk source file, keyed by the deck's id (its file
+        # stem). The write API resolves a rewrite target here rather than
+        # re-deriving ``<id>.yaml`` because the file may be ``.yml`` or live
+        # in the platform overlay directory. A loaded-but-synthetic
         # store (tests) leaves this empty and the write endpoints treat a
         # missing path as a 404.
         self._source_paths: dict[str, Path] = dict(source_paths) if source_paths else {}
@@ -621,8 +621,9 @@ class DeckStore:
         type is a friendly name rather than the primary match token that
         happens to be the id. Tries an exact id match first, then a
         case-insensitive match against each deck's id, its ``display_name``,
-        and any of its match tokens — so ``tilix`` resolves the deck whose
-        id is ``com.gexperts.Tilix`` (display_name ``Tilix``).
+        and any of its match patterns. That also keeps pre-ADR-0015 ids
+        working: ``com.gexperts.Tilix`` (the old id, ``match[0]``) and
+        ``Tilix`` both resolve ``tilix``.
         """
         for deck in self._decks:
             if deck.id == name:
@@ -635,6 +636,11 @@ class DeckStore:
         return None
 
     def default(self) -> Deck:
+        # By file name first (ADR-0015): its patterns are editable, so
+        # ``default`` may no longer be among them.
+        for deck in self._decks:
+            if deck.id == DEFAULT_DECK_ID:
+                return deck
         for deck in self._decks:
             if "default" in deck.match:
                 return deck
@@ -765,9 +771,10 @@ def load_decks(
     optional platform overlay.
 
     The overlay is loaded first; same-id base entries are then dropped.
-    Effect: if the overlay defines a deck with the same id as a base
-    deck (typically because both name their file ``<id>.yaml``), the
-    overlay wins. The overlay can also add decks for apps the base
+    Ids are file stems (ADR-0015), so ``decks.macos/firefox.yaml``
+    replaces ``decks/firefox.yaml``. Within one directory, ``x.yaml``
+    and ``x.yml`` would share an id; the second (by sort order) is skipped
+    with a warning. The overlay can also add decks for apps the base
     doesn't cover. A missing ``decks_dir`` is fatal; a missing overlay
     is fine (no overlay is the most common case).
 
@@ -782,6 +789,20 @@ def load_decks(
     decks: list[Deck] = []
     source_paths: dict[str, Path] = {}
 
+    def _deck_files(directory: Path) -> list[Path]:
+        seen: dict[str, Path] = {}
+        for path in sorted(directory.glob("*.y*ml")):
+            if path.suffix not in {".yaml", ".yml"}:
+                continue
+            if path.stem in seen:
+                log.warning(
+                    "skipping %s: deck %r is already defined by %s",
+                    path, path.stem, seen[path.stem].name,
+                )
+                continue
+            seen[path.stem] = path
+        return list(seen.values())
+
     def _record(deck: Deck, path: Path) -> None:
         decks.append(deck)
         if deck.id:
@@ -791,9 +812,7 @@ def load_decks(
             source_paths[deck.id] = path
 
     if overlay_dir is not None and overlay_dir.is_dir():
-        for path in sorted(overlay_dir.glob("*.y*ml")):
-            if path.suffix not in {".yaml", ".yml"}:
-                continue
+        for path in _deck_files(overlay_dir):
             # ``load_deck`` raises a ``DeckLoadError`` (a ``SystemExit``
             # subclass) that already carries the structured deck/widget
             # identity — let it propagate untouched.
@@ -801,9 +820,7 @@ def load_decks(
             _record(deck, path)
 
     overlay_ids = {deck.id for deck in decks if deck.id}
-    for path in sorted(decks_dir.glob("*.y*ml")):
-        if path.suffix not in {".yaml", ".yml"}:
-            continue
+    for path in _deck_files(decks_dir):
         deck = load_deck(path)
         if deck.id and deck.id in overlay_ids:
             log.info("deck %r overridden by overlay %s", deck.id, path)
@@ -839,7 +856,8 @@ _SLUG_DASH_RUN = re.compile(r"-{2,}")
 
 
 def slugify_deck_id(match_token: str) -> str:
-    """Filesystem-safe filename stem for a deck derived from ``match[0]``.
+    """Filesystem-safe filename stem (= deck id) for a new deck, derived from
+    its ``display_name`` or, failing that, ``match[0]``.
 
     Lowercases, replaces every run of characters that aren't ``[a-z0-9._-]``
     with a single ``-``, collapses repeated dashes, and strips leading /
@@ -1066,11 +1084,11 @@ def reconcile_and_write_deck(path: Path, snapshot: dict) -> None:
 
 
 def _snapshot_for_disk(snapshot: dict) -> dict:
-    """Strip the derived ``id`` field so the file's id is always ``match[0]``.
+    """Strip the derived ``id`` field: a deck's id is its file name (ADR-0015).
 
     The editor echoes whatever it parsed, including ``id``; the on-disk
-    convention (every shipping deck) omits ``id:`` and lets
-    :func:`load_deck` derive it from ``match[0]``. Dropping it keeps the
+    convention (every shipping deck) omits ``id:`` and :func:`load_deck`
+    takes the id from the file name. Dropping it keeps the
     canonical re-read, the watcher's reload, and a hand-authored file
     indistinguishable.
     """

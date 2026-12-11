@@ -2082,6 +2082,7 @@ class Server:
         # structured errors, and the canonical re-read echo are shared.
         self.app.router.add_put("/decks/{deck_id}", self._put_deck)
         self.app.router.add_post("/decks", self._post_deck)
+        self.app.router.add_post("/decks/{deck_id}/rename", self._rename_deck)
         # Album-art proxy. Deliberately unauthenticated (art is low-value and
         # an <img> tag can't carry the password header): the daemon fetches
         # the current item's art from VLC's own HTTP interface and streams it
@@ -2462,13 +2463,15 @@ class Server:
     async def _set_deck(self, req: web.Request) -> web.Response:
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
-        deck_id = req.match_info["deck_id"]
-        try:
-            deck = self.decks[deck_id]
-        except KeyError:
+        # Lenient like the ``?deck=`` pin: id, display name or any match
+        # pattern, so pre-ADR-0015 ids (``match[0]``) keep working.
+        name = req.match_info["deck_id"]
+        deck_id = self.decks.resolve_id(name)
+        if deck_id is None:
             return web.json_response(
-                {"ok": False, "error": f"unknown deck: {deck_id}"}, status=404
+                {"ok": False, "error": f"unknown deck: {name}"}, status=404
             )
+        deck = self.decks[deck_id]
         await self._apply_deck_override(deck_id, deck)
         return web.json_response(
             {"ok": True, "app": deck_id, "sessions": len(self._sessions)}
@@ -2509,9 +2512,9 @@ class Server:
     async def _put_deck(self, req: web.Request) -> web.Response:
         """``PUT /decks/{id}`` — idempotent full-snapshot save (issue #84).
 
-        The URL ``{id}`` is authoritative and must equal the body's
-        ``match[0]``; a ``match[0]`` change is a rename (create-shaped) and
-        is rejected with ``409``. The body is validated as a full
+        ``{id}`` is the deck's file name (ADR-0015), so the body's ``match``
+        list is free to change, reorder or empty; renaming is
+        ``POST /decks/{id}/rename``. The body is validated as a full
         :class:`Deck` (so the #85 duplicate-widget-id validator and every
         per-widget invariant run), reconciled onto a fresh on-disk re-read
         per #85 (comments ride along, widgets matched by ``id``), and
@@ -2528,19 +2531,14 @@ class Server:
         if isinstance(parsed, web.Response):
             return parsed
         snapshot, _deck = parsed
-        match = snapshot.get("match") or []
-        if not match or match[0] != deck_id:
-            return web.json_response(
-                {"ok": False, "error": "match[0] must equal the deck id in the URL; use the create endpoint to rename"},
-                status=409,
-            )
         return self._write_and_echo(path, snapshot)
 
     async def _post_deck(self, req: web.Request) -> web.Response:
         """``POST /decks`` — create-on-first-save (issue #99).
 
-        Derives id/filename from slugified ``match[0]``; ``409`` if the id
-        (or a slugified filename) already exists. Validation and the
+        The new deck's id is its file name (ADR-0015): the body's ``id`` if
+        given, else slugified ``display_name`` ("Apple TV" → ``apple-tv``),
+        else slugified ``match[0]``. ``409`` if that id or file exists. Validation and the
         canonical re-read echo mirror :meth:`_put_deck`; the brand-new
         file has no comments to preserve so the reconcile writes the
         snapshot fresh. Derivation failures (empty ``match``, an
@@ -2552,22 +2550,80 @@ class Server:
             return parsed
         snapshot, _deck = parsed
         match = snapshot.get("match") or []
-        if not match:
-            return _derivation_failed(["match"], "match must be non-empty to derive a deck id")
+        explicit = snapshot.get("id")
+        display_name = snapshot.get("display_name")
+        loc: list[str | int]
+        if isinstance(explicit, str) and explicit.strip():
+            source = explicit
+            loc = ["id"]
+        elif isinstance(display_name, str) and display_name.strip():
+            source = display_name
+            loc = ["display_name"]
+        elif match:
+            source = match[0]
+            loc = ["match", 0]
+        else:
+            return _derivation_failed(["match"], "a new deck needs an id, a display_name or a match pattern to name its file")
         try:
-            stem = slugify_deck_id(match[0])
+            stem = slugify_deck_id(source)
         except ValueError as exc:
-            return _derivation_failed(["match", 0], str(exc))
+            return _derivation_failed(loc, str(exc))
         new_path = self.decks_dir / f"{stem}.yaml"
-        # The canonical id equals match[0] verbatim (load_deck assigns it
-        # on re-read); collision-check both the in-memory store and the
-        # target file so a differently-cased match token can't shadow an
-        # existing file via the slugified filename.
-        if match[0] in self.decks or new_path.exists():
+        if stem in self.decks or new_path.exists() or new_path.with_suffix(".yml").exists():
             return web.json_response(
-                {"ok": False, "error": f"deck already exists: {match[0]}"}, status=409
+                {"ok": False, "error": f"deck already exists: {stem}"}, status=409
             )
         return self._write_and_echo(new_path, snapshot)
+
+    async def _rename_deck(self, req: web.Request) -> web.Response:
+        """``POST /decks/{id}/rename`` — rename a deck's file (ADR-0015).
+
+        Body ``{"id": "<new>"}``. The new id must already be a clean file
+        name (what :func:`slugify_deck_id` would produce), so the name the
+        user picked is the name they get. ``409`` if it's taken or the deck
+        is the default fallback. The file moves within its directory
+        (comments and all), the store reloads, and anything following the
+        old id (the focused deck, pinned sessions) follows the new one.
+        """
+        if not self._http_authorized(req):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        deck_id = req.match_info["deck_id"]
+        path = self.decks.source_path(deck_id)
+        if path is None:
+            return web.json_response({"ok": False, "error": f"unknown deck: {deck_id}"}, status=404)
+        try:
+            body = await req.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "request body must be JSON"}, status=400)
+        new_id = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(new_id, str) or not new_id:
+            return _derivation_failed(["id"], "id must be a non-empty string")
+        try:
+            clean = slugify_deck_id(new_id)
+        except ValueError as exc:
+            return _derivation_failed(["id"], str(exc))
+        if clean != new_id:
+            return _derivation_failed(["id"], f"not a valid deck file name; try {clean!r}")
+        if deck_id == DEFAULT_APP_ID:
+            return web.json_response(
+                {"ok": False, "error": "the default deck can't be renamed"}, status=409
+            )
+        new_path = path.with_name(f"{new_id}{path.suffix}")
+        if new_id in self.decks or new_path.exists() or new_path.with_suffix(".yml" if path.suffix == ".yaml" else ".yaml").exists():
+            return web.json_response({"ok": False, "error": f"deck already exists: {new_id}"}, status=409)
+        try:
+            os.rename(path, new_path)
+        except OSError as exc:
+            log.error("deck rename failed %s -> %s: %s", path, new_path, exc)
+            return web.json_response({"ok": False, "error": f"rename failed: {exc}"}, status=500)
+        log.info("deck renamed %s -> %s", deck_id, new_id)
+        if self._current_app_id == deck_id:
+            self._current_app_id = new_id
+        for session in self._sessions:
+            if session.pinned_deck_id == deck_id:
+                session.pinned_deck_id = new_id
+        self.reload_decks()
+        return web.json_response({"ok": True, "deck": load_deck(new_path).model_dump()})
 
     def _write_and_echo(self, path: Path, snapshot: dict) -> web.Response:
         """Reconcile-and-write ``snapshot`` to ``path``; echo the canonical re-read.

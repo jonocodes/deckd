@@ -100,3 +100,9 @@ Releases are tagged `vYYYYMMDD.N` (the UTC date as one integer; N counts release
 [0014-desktop-app-icon-source.md](0014-desktop-app-icon-source.md)
 
 `icon: { source: desktop, name: <desktop-id> }` shows an app's own full-colour icon. The daemon resolves it from the host's `.desktop` file and `hicolor` theme (pure Python; Flatpak and Nix dirs included) and serves it at `/desktop-apps/<id>/icon`. It serves only indexed ids, with a sandboxing CSP. Opt-in only: the daemon never applies a host icon automatically. Partially reverses ADR-0007's no-`.desktop` stance and amends ADR-0006's monochrome rule.
+
+## 0015 — A deck's id is its file name, not its first match pattern
+
+[0015-deck-id-is-file-name.md](0015-deck-id-is-file-name.md)
+
+`apple-tv.yaml` is deck `apple-tv`. Match patterns become a plain, fully editable list; decks can be renamed (a file rename) and can share a first pattern. Old `match[0]` names still resolve wherever a person types a deck name.

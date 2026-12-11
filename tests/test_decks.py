@@ -297,7 +297,7 @@ def test_resolve_picks_specific_deck_over_default(tmp_path: Path) -> None:
 
     app = AppInfo(app_id="org.gnome.Console", wm_class="org.gnome.Console")
     deck = resolve_deck(store, app)
-    assert deck is store["org.gnome.Console"]
+    assert deck is store["terminal"]
 
 
 def test_resolve_picks_first_matching_deck_in_load_order(tmp_path: Path) -> None:
@@ -327,7 +327,7 @@ widgets:
     app = AppInfo(app_id="firefox", wm_class="firefox")
     deck = resolve_deck(store, app)
     # First match wins — deterministic, ordered by file path.
-    assert deck.id == "firefox"
+    assert deck.id == "01-firefox"
     assert deck.widgets[0].id == "a"
 
 
@@ -364,7 +364,7 @@ def test_resolve_matches_on_title_glob(tmp_path: Path) -> None:
         wm_class="firefox",
         title="Some Video - YouTube — Mozilla Firefox",
     )
-    assert resolve_deck(store, app).id == "title:*- YouTube*"
+    assert resolve_deck(store, app).id == "youtube"
 
 
 def test_resolve_title_match_treats_any_whitespace_as_a_space(tmp_path: Path) -> None:
@@ -375,7 +375,7 @@ def test_resolve_title_match_treats_any_whitespace_as_a_space(tmp_path: Path) ->
     store = load_decks(tmp_path)
 
     app = AppInfo(app_id="firefox", wm_class="firefox", title="Dark Matter - Apple\u00a0TV")
-    assert resolve_deck(store, app).id == "title:*- Apple TV*"
+    assert resolve_deck(store, app).id == "site"
 
 
 def test_resolve_title_match_is_case_insensitive(tmp_path: Path) -> None:
@@ -384,7 +384,7 @@ def test_resolve_title_match_is_case_insensitive(tmp_path: Path) -> None:
     store = load_decks(tmp_path)
 
     app = AppInfo(app_id="firefox", wm_class="firefox", title="clip - youtube")
-    assert resolve_deck(store, app).id == "title:*- YouTube*"
+    assert resolve_deck(store, app).id == "youtube"
 
 
 def test_resolve_title_match_wins_over_generic_app_deck(tmp_path: Path) -> None:
@@ -402,7 +402,7 @@ def test_resolve_title_match_wins_over_generic_app_deck(tmp_path: Path) -> None:
         wm_class="firefox",
         title="Some Video - YouTube — Mozilla Firefox",
     )
-    assert resolve_deck(store, app).id == "title:*- YouTube*"
+    assert resolve_deck(store, app).id == "youtube"
 
 
 def test_resolve_falls_back_to_app_deck_when_title_does_not_match(
@@ -473,8 +473,9 @@ widgets:
 """
     _write(tmp_path, "tilix.yaml", body)
     store = load_decks(tmp_path)
-    canonical = "com.gexperts.Tilix"
+    canonical = "tilix"  # the file name (ADR-0015)
     assert store.resolve_id(canonical) == canonical  # exact id
+    assert store.resolve_id("com.gexperts.Tilix") == canonical  # old match[0] id
     assert store.resolve_id("tilix") == canonical  # display_name, case-folded
     assert store.resolve_id("Tilix") == canonical  # match token
     assert store.resolve_id("nonexistent") is None
@@ -848,7 +849,7 @@ widgets:
 """)
 
     store = load_decks(base, overlay)
-    assert "Safari" in store
+    assert "safari" in store
     assert "default" in store
 
 

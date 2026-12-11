@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Search, Trash2 } from "lucide-react";
 import type { Widget, Icon as IconRef } from "./protocol";
 import { ActionEditor } from "./ActionEditor";
@@ -12,8 +12,7 @@ interface DeckFields {
   icon?: IconRef | null;
   jogstrip?: boolean;
   overflow?: "clip" | "shrink-to-fit";
-  /** The deck's match patterns. ``match[0]`` is the deck's id and is
-   * fixed once created (the daemon rejects a change as a rename). */
+  /** The deck's match patterns, all editable (ADR-0015). */
   match?: string[];
 }
 
@@ -23,6 +22,10 @@ type Props = {
   onWidgetChange: (widget: Widget) => void;
   onDeckFieldChange: (field: string, value: unknown) => void;
   onDeleteWidget?: () => void;
+  /** The saved deck's id (its file name); absent for an unsaved new deck. */
+  deckId?: string | null;
+  /** Renames the deck's file; resolves to an error message or ``null``. */
+  onRename?: (newId: string) => Promise<string | null>;
 };
 
 function updateField<K extends keyof Widget>(
@@ -51,6 +54,8 @@ export function PropertiesPanel({
   onWidgetChange,
   onDeckFieldChange,
   onDeleteWidget,
+  deckId,
+  onRename,
 }: Props) {
   if (!widget) {
     return (
@@ -66,7 +71,10 @@ export function PropertiesPanel({
             placeholder="(derived from match)"
           />
         </label>
-        {deckFields.match && deckFields.match.length > 0 && (
+        {deckId && onRename && deckId !== "default" && (
+          <RenameField deckId={deckId} onRename={onRename} />
+        )}
+        {deckFields.match && (
           <MatchField
             match={deckFields.match}
             onChange={(match) => onDeckFieldChange("match", match)}
@@ -551,10 +559,9 @@ function MetricsEditor({
   );
 }
 
-/** The deck's match patterns: which apps and sites show this deck. The
- * first is the deck's id, so it is shown but not editable; the rest can be
- * changed, removed, or added to (e.g. a broader ``title:*Apple TV*`` on a
- * deck first made from one page's title). Blank rows are dropped on save. */
+/** The deck's match patterns: which apps and sites show this deck. All of
+ * them are editable: the deck's id is its file name, not its first pattern
+ * (ADR-0015). Blank rows are dropped on save. */
 function MatchField({
   match,
   onChange,
@@ -562,8 +569,6 @@ function MatchField({
   match: string[];
   onChange: (match: string[]) => void;
 }) {
-  const [main, ...extra] = match;
-  const setExtra = (next: string[]) => onChange([main, ...next]);
   return (
     <div className="prop-section">
       <div className="prop-section-header">
@@ -572,45 +577,112 @@ function MatchField({
           type="button"
           className="prop-field-btn prop-field-btn-add"
           aria-label="add pattern"
-          onClick={() => setExtra([...extra, ""])}
+          onClick={() => onChange([...match, ""])}
         >
           Add
         </button>
       </div>
-      <div className="prop-field-match-row">
-        <input
-          className="prop-field-input"
-          type="text"
-          value={main}
-          readOnly
-          aria-label="main pattern"
-          title="The deck's first pattern is its id and can't be changed"
-        />
-      </div>
-      {extra.map((token, i) => (
+      {match.map((token, i) => (
         <div key={i} className="prop-field-match-row">
           <input
             className="prop-field-input"
             type="text"
             value={token}
-            aria-label={`pattern ${i + 2}`}
+            aria-label={`pattern ${i + 1}`}
             placeholder="e.g. title:*Apple TV*"
-            onChange={(e) => setExtra(extra.map((t, j) => (j === i ? e.target.value : t)))}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(e) => onChange(match.map((t, j) => (j === i ? e.target.value : t)))}
           />
           <button
             type="button"
             className="prop-field-btn prop-field-btn-remove"
-            aria-label={`remove pattern ${i + 2}`}
-            onClick={() => setExtra(extra.filter((_, j) => j !== i))}
+            aria-label={`remove pattern ${i + 1}`}
+            onClick={() => onChange(match.filter((_, j) => j !== i))}
           >
             <Trash2 size={12} />
           </button>
         </div>
       ))}
       <p className="prop-field-note">
+        {match.length === 0
+          ? "No patterns: this deck only shows when picked by hand. "
+          : ""}
         An app name (<code>firefox</code>) or a website&apos;s tab title
         (<code>title:*YouTube*</code>, where <code>*</code> matches anything).
       </p>
+    </div>
+  );
+}
+
+/** Same rule as the daemon's ``slugify_deck_id``: a deck's file name. */
+function slugifyDeckId(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** The deck's id, which is its file name (ADR-0015), with a Rename button. */
+function RenameField({
+  deckId,
+  onRename,
+}: {
+  deckId: string;
+  onRename: (newId: string) => Promise<string | null>;
+}) {
+  const [value, setValue] = useState(deckId);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => setValue(deckId), [deckId]);
+  const clean = slugifyDeckId(value);
+  const valid = value !== "" && clean === value;
+  const canRename = valid && value !== deckId && !busy;
+  const handleRename = async () => {
+    setBusy(true);
+    setStatus(null);
+    const error = await onRename(value);
+    setBusy(false);
+    setStatus(error ? { ok: false, text: error } : { ok: true, text: "Renamed" });
+  };
+  return (
+    <div className="prop-field">
+      <span className="prop-field-label">File name</span>
+      <div className="prop-field-match-row">
+        <input
+          className="prop-field-input"
+          type="text"
+          value={value}
+          aria-label="deck file name"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setStatus(null);
+          }}
+        />
+        <span className="prop-field-size-label">.yaml</span>
+        <button
+          type="button"
+          className="prop-field-btn"
+          disabled={!canRename}
+          onClick={handleRename}
+        >
+          Rename
+        </button>
+      </div>
+      {!valid && (
+        <p className="prop-field-note prop-field-warn">
+          Not a valid file name{clean ? `; try "${clean}"` : ""}.
+        </p>
+      )}
+      {status && (
+        <p className={`prop-field-note ${status.ok ? "prop-field-ok" : "prop-field-warn"}`}>{status.text}</p>
+      )}
     </div>
   );
 }
