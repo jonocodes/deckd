@@ -6,8 +6,9 @@
 # browser extension reporting the real URL (#90).
 #
 # Keys are Disney+'s own web-player shortcuts: Space, F, M and Left/Right
-# (10s). Disney notes support varies by browser (Space has been reported not
-# to pause in Firefox fullscreen).
+# (10s), all confirmed on a live session (2026-12-10). Disney notes support
+# varies by browser (Space has been reported not to pause in Firefox
+# fullscreen).
 #
 # Simple Icons dropped Disney's marks, so the deck icon is a generic castle.
 match:

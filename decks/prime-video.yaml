@@ -7,7 +7,8 @@
 #
 # Keys are Prime Video's own web-player shortcuts. Amazon's help page
 # ("Keyboard Shortcuts on Prime Video") documents Space, F and Left/Right
-# (10s); M (mute) is reported by third-party guides only.
+# (10s); M (mute) is reported by third-party guides only. All five buttons
+# confirmed on a live session (2026-12-10).
 #
 # Simple Icons dropped Amazon's marks, so the deck icon is a generic TV.
 match:
