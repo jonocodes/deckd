@@ -358,6 +358,28 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     }
   }, [isNewDeck, selectedId, draft, editWidgets, editOverflow, editDisplayName, editTheme, editIcon, editJogstrip, deckMatch]);
 
+  // Rename the deck's file (ADR-0015). Unsaved edits stay in the editor:
+  // the selection effect is told to skip re-initialising from the list.
+  const handleRename = useCallback(async (newId: string): Promise<string | null> => {
+    if (!selectedId || isNewDeck) return "Save the deck first";
+    try {
+      const res = await fetch(`${resolveBaseUrl()}/decks/${encodeURIComponent(selectedId)}/rename`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({ id: newId }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !body.ok) return body.error || `Status ${res.status}`;
+    } catch (e) {
+      return String(e);
+    }
+    const oldId = selectedId;
+    pickerSkipRef.current = true;
+    setDecks((prev) => prev.map((d) => (d.id === oldId ? { ...d, id: newId } : d)));
+    setSelectedId(newId);
+    return null;
+  }, [selectedId, isNewDeck]);
+
   const handleExit = useCallback(() => {
     if (isNewDeck) {
       if (!window.confirm("Abandon this new deck? Nothing is saved yet.")) {
@@ -664,6 +686,8 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
               if (selectedIndex != null) handleWidgetChange(selectedIndex, w);
             }}
             onDeckFieldChange={handleDeckFieldChange}
+            deckId={!isNewDeck && !creationForm ? selectedId : null}
+            onRename={handleRename}
             onDeleteWidget={
               selectedIndex != null
                 ? () => handleDeleteWidget(selectedIndex)

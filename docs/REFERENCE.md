@@ -103,7 +103,7 @@ The daemon uses a single shared password for all clients:
 
 - **File:** `~/.config/deckd/password` (mode `0640`). First start generates a random 32-char password and logs it once at WARN.
 - **WebSocket:** Client sends `{"type": "hello", "password": "..."}` in the first frame. Invalid/auth-missing frames get `{"type": "error", "reason": "unauthorized"}` followed by a close (code `4401`).
-- **HTTP:** Control endpoints (`/reload`, `/deck/<id>`, `PUT /decks/<id>`, `POST /decks`, `/mpris/<row>/command`) require `X-Deckd-Password` header.
+- **HTTP:** Control endpoints (`/reload`, `/deck/<id>`, `PUT /decks/<id>`, `POST /decks`, `POST /decks/<id>/rename`, `/mpris/<row>/command`) require `X-Deckd-Password` header.
 - **Bypass:** `--no-auth` disables all checks. `/health`, `/diag`, `/metrics`, `GET /decks`, and the art proxies are always open (read-only, no secret leak).
 - **Rotation:** Edit the password file and restart the daemon.
 
@@ -123,9 +123,10 @@ All are read-only and unauthenticated unless noted.
 | `GET /mpris/players` | Redacted MPRIS player snapshot. |
 | `GET /mpris/events/recent?limit=N` | Bounded ring buffer of MPRIS subsystem events. Default 64. |
 | `POST /reload` | **Auth.** Reload all decks on disk, push to clients. |
-| `POST /deck/<id>` | **Auth.** Force-switch all clients to the named deck (runtime override, not sticky; singular `/deck` to distinguish from the write API below). |
-| `PUT /decks/<id>` | **Auth.** Idempotent full-snapshot save of an existing deck (issue #84). URL `<id>` must equal `match[0]`; `409` on a `match[0]` change (rename). `400` sanitized structured Pydantic errors (`loc`/`msg`/`type` only); `404` unknown id. `200` echoes the canonical re-read (`{ok, deck}`); atomic temp-write + `os.replace`, natural `watchfiles` reload. |
-| `POST /decks` | **Auth.** Create-on-first-save (issue #99). Body = a full deck snapshot; id/filename derived from slugified `match[0]`; `409` if the id (or slugified filename) already exists; `400` on validation failure / empty `match`; `200` echoes the canonical re-read. |
+| `POST /deck/<name>` | **Auth.** Force-switch all clients to the named deck (runtime override, not sticky; singular `/deck` to distinguish from the write API below). `<name>` is an id, `display_name` or any match pattern, like the `?deck=` pin. |
+| `PUT /decks/<id>` | **Auth.** Idempotent full-snapshot save of an existing deck (issue #84). `<id>` is the deck's file name (ADR-0015); the body's `match` list may change freely. `400` sanitized structured Pydantic errors (`loc`/`msg`/`type` only); `404` unknown id. `200` echoes the canonical re-read (`{ok, deck}`); atomic temp-write + `os.replace`, natural `watchfiles` reload. |
+| `POST /decks` | **Auth.** Create-on-first-save (issue #99). Body = a full deck snapshot; id/filename from the body's `id`, else slugified `display_name`, else slugified `match[0]`; `409` if it already exists; `400` on validation failure or nothing to name the file from; `200` echoes the canonical re-read. |
+| `POST /decks/<id>/rename` | **Auth.** Rename a deck's file (ADR-0015). Body `{"id": "<new>"}`, which must already be a clean file name; `400` otherwise (the error suggests one). `409` if taken or for `default`; `404` unknown id. The live deck and pinned sessions follow the new id. `200` echoes the re-read deck. |
 | `POST /mpris/<row>/command` | **Auth.** Dispatch a play-pause/next/previous command to the named MPRIS row. |
 | `GET /media/<widget_id>/art` | Proxy VLC album art. |
 | `GET /mpris/<row_id>/art` | Proxy MPRIS album art. |

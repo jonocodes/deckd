@@ -138,7 +138,9 @@ async def test_put_save_404_unknown_id(tmp_path: Path) -> None:
         await server.scroll.close()
 
 
-async def test_put_save_409_when_match0_renames(tmp_path: Path) -> None:
+async def test_put_save_changing_match0_keeps_the_deck_id(tmp_path: Path) -> None:
+    """ADR-0015: the id is the file name, so a new first pattern is a plain
+    edit (it used to be a 409 rename)."""
     server, ts = await _serve(tmp_path)
     port = ts.port
     try:
@@ -147,9 +149,9 @@ async def test_put_save_409_when_match0_renames(tmp_path: Path) -> None:
                 f"http://127.0.0.1:{port}/decks/firefox",
                 json={"match": ["chrome"], "widgets": []},
             ) as r:
-                assert r.status == 409
-        # The original file is untouched on a rejected save.
-        assert (tmp_path / "firefox.yaml").read_text() == _firefox_yaml()
+                assert r.status == 200
+                assert (await r.json())["deck"]["id"] == "firefox"
+        assert "- chrome" in (tmp_path / "firefox.yaml").read_text()
         assert (tmp_path / "chrome.yaml").exists() is False
     finally:
         await ts.close()
@@ -265,8 +267,8 @@ async def test_post_create_writes_new_file_canonical(tmp_path: Path) -> None:
                 body = await r.json()
         assert body["ok"] is True
         # Filename derived from slugified match[0] (Slack -> slack.yaml);
-        # canonical id = match[0] verbatim.
-        assert body["deck"]["id"] == "Slack"
+        # the id is the file name (ADR-0015).
+        assert body["deck"]["id"] == "slack"
         assert body["deck"]["match"] == ["Slack"]
         on_disk = (tmp_path / "slack.yaml").read_text()
         assert "match:" in on_disk
@@ -419,11 +421,11 @@ async def test_post_create_reloads_via_watchfiles(tmp_path: Path) -> None:
                 assert r.status == 200
         # The watcher reloads asynchronously; poll for at most a couple seconds.
         for _ in range(40):
-            if "Slack" in server.decks:
+            if "slack" in server.decks:
                 break
             await asyncio.sleep(0.05)
-        assert "Slack" in server.decks
-        assert server.decks["Slack"].widgets[0].label == "Snooze"
+        assert "slack" in server.decks
+        assert server.decks["slack"].widgets[0].label == "Snooze"
     finally:
         await server.stop()
         await ts.close()

@@ -7,7 +7,15 @@ An app-aware touch control surface for the Linux desktop. A daemon watches the f
 ### UI structure
 
 **Deck**:
-The per-app configuration of what to show on the client surface: an ordered list of widgets plus the chrome identity (ADR-0007). Defined in a YAML file matched by the focused app's identity; one deck is the default fallback.
+The per-app configuration of what to show on the client surface: an ordered list of widgets plus the chrome identity (ADR-0007). Defined in a YAML file and shown when its match patterns fit the focused app or site; one deck is the default fallback.
+
+**Deck id**:
+A deck's stable name: the name of its file without the extension (`apple-tv`). Independent of what the deck shows for (ADR-0015).
+_Avoid_: primary match token, match[0]
+
+**Match pattern**:
+One entry in a deck's `match:` list: an app identity (`firefox`) or a website title glob (`title:*YouTube*`). A deck shows when any of its patterns fits.
+_Avoid_: match token
 
 **Widget**:
 A single interactive element in a deck. Current kinds: `button`, `jogstrip`, `trackpad`, `meter`, `stats`, `media`. A media widget is a composite surface with internal playback, position, volume, and metadata controls.

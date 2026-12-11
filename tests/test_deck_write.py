@@ -130,12 +130,12 @@ def test_write_creates_new_file_from_scratch(tmp_path: Path) -> None:
 
     assert path.exists()
     on_disk = _read_yaml(path)
-    # No stored `id` — the canonical id comes from match[0] on re-read.
+    # No stored `id` — the id is the file name (ADR-0015).
     assert "id" not in on_disk
     assert on_disk["match"] == ["Slack"]
     assert on_disk["widgets"][0]["id"] == "snooze"
     assert on_disk["widgets"][0]["label"] == "Snooze"
-    assert _canonical(path)["id"] == "Slack"
+    assert _canonical(path)["id"] == path.stem
 
 
 def test_write_preserves_comments_on_unchanged_structure(tmp_path: Path) -> None:
@@ -224,7 +224,8 @@ def test_write_replaces_match_sequence_atomically(tmp_path: Path) -> None:
 
     on_disk = _read_yaml(path)
     assert on_disk["match"] == ["only-app"]
-    assert _canonical(path)["id"] == "only-app"
+    # The id is the file name, unaffected by the new patterns (ADR-0015).
+    assert _canonical(path)["id"] == "app"
 
 
 def test_write_reconciles_nested_icon_map(tmp_path: Path) -> None:

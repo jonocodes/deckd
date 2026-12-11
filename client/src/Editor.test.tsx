@@ -1649,18 +1649,24 @@ describe("Editor — site decks and match patterns", () => {
     return { save };
   }
 
-  it("lists the deck's patterns, with the first one fixed", () => {
+  it("lists every pattern as editable (ADR-0015: the id is the file name)", () => {
     renderFirefox();
-    const main = screen.getByLabelText("main pattern") as HTMLInputElement;
-    expect(main.value).toBe("firefox");
-    expect(main.readOnly).toBe(true);
-    expect((screen.getByLabelText("pattern 2") as HTMLInputElement).value).toBe("Firefox");
+    const first = screen.getByLabelText("pattern 1", { exact: true }) as HTMLInputElement;
+    expect(first.value).toBe("firefox");
+    expect(first.readOnly).toBe(false);
+    expect((screen.getByLabelText("pattern 2", { exact: true }) as HTMLInputElement).value).toBe("Firefox");
+  });
+
+  it("changes the first pattern and saves to the same deck", async () => {
+    const { save } = renderFirefox();
+    fireEvent.change(screen.getByLabelText("pattern 1", { exact: true }), { target: { value: "org.mozilla.firefox" } });
+    expect((await save()).match).toEqual(["org.mozilla.firefox", "Firefox"]);
   });
 
   it("adds a pattern and saves it", async () => {
     const { save } = renderFirefox();
     fireEvent.click(screen.getByRole("button", { name: "add pattern" }));
-    fireEvent.change(screen.getByLabelText("pattern 3"), { target: { value: "title:*Apple TV*" } });
+    fireEvent.change(screen.getByLabelText("pattern 3", { exact: true }), { target: { value: "title:*Apple TV*" } });
     expect((await save()).match).toEqual(["firefox", "Firefox", "title:*Apple TV*"]);
   });
 
@@ -1676,9 +1682,10 @@ describe("Editor — site decks and match patterns", () => {
     expect((await save()).match).toEqual(["firefox", "Firefox"]);
   });
 
-  it("the main pattern has no remove button", () => {
-    renderFirefox();
-    expect(screen.queryByRole("button", { name: "remove pattern 1" })).toBeNull();
+  it("removes the first pattern too", async () => {
+    const { save } = renderFirefox();
+    fireEvent.click(screen.getByRole("button", { name: "remove pattern 1" }));
+    expect((await save()).match).toEqual(["Firefox"]);
   });
 });
 
@@ -1700,6 +1707,58 @@ describe("Editor — creation form hides the pattern list", () => {
         mockDecks={MOCK_DECKS}
       />,
     );
-    expect(screen.queryByLabelText("main pattern")).toBeNull();
+    expect(screen.queryByLabelText("pattern 1", { exact: true })).toBeNull();
+  });
+});
+
+describe("Editor — rename a deck (ADR-0015)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function renderDeck(app = "firefox") {
+    const fetchSpy = vi.fn().mockImplementation(async (_url: string, init: { body: string }) => ({
+      ok: true,
+      json: async () => ({ ok: true, deck: { ...MOCK_DECKS[0], id: JSON.parse(init.body).id } }),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    render(
+      <Editor
+        deck={{ type: "deck", app, jogstrip_enabled: true, widgets: [] }}
+        send={send}
+        onExit={onExit}
+        mockDecks={MOCK_DECKS}
+      />,
+    );
+    return fetchSpy;
+  }
+
+  it("shows the deck's file name and renames it", async () => {
+    const fetchSpy = renderDeck();
+    const name = screen.getByLabelText("deck file name") as HTMLInputElement;
+    expect(name.value).toBe("firefox");
+    const rename = screen.getByRole("button", { name: "Rename" }) as HTMLButtonElement;
+    expect(rename.disabled).toBe(true);
+    fireEvent.change(name, { target: { value: "browser" } });
+    fireEvent.click(rename);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/decks\/firefox\/rename$/);
+    expect(JSON.parse(init.body as string)).toEqual({ id: "browser" });
+    await waitFor(() => expect(screen.getByText("Renamed")).toBeTruthy());
+    expect((screen.getByLabelText("deck file name") as HTMLInputElement).value).toBe("browser");
+  });
+
+  it("refuses a name that isn't a clean file name", () => {
+    renderDeck();
+    fireEvent.change(screen.getByLabelText("deck file name"), { target: { value: "My Browser" } });
+    expect((screen.getByRole("button", { name: "Rename" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/try "my-browser"/)).toBeTruthy();
+  });
+
+  it("the default deck can't be renamed", () => {
+    renderDeck("default");
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
   });
 });
