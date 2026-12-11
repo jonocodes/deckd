@@ -332,7 +332,7 @@ Open **settings** and tap the prominent **Edit deck** button at the top to build
 
 - **Palette** — pick a widget kind (button, meter, stats or blank) to append it to the deck.
 - **Reflow canvas** — widgets render exactly as the live deck does (ADR-0010, ordered-list reflow). Drag to reorder, adjust a widget's `size` span, and toggle the deck's `overflow` mode; the canvas repacks as you go.
-- **Properties panel** — edit the selected widget's `label`, `icon` (via a searchable picker with Lucide, Brands (Simple Icons) and Apps tabs; Apps lists the host's installed apps, see [App icons](#app-icons-source-desktop)), `color`, and its `action`. Macros aren't editable yet (#113). `color` offers a native colour swatch plus one-tap presets, alongside a free-text field that still accepts any CSS colour string; values the swatch can't hold (named colours, `hsl(...)`, `#RRGGBBAA`) show as a read-only preview and stay editable as text. Clearing the field unsets `color`. Fields the editor doesn't model yet are passed through opaquely, so editing a deck never drops hand-authored config.
+- **Properties panel** — edit the selected widget's `label`, `icon` (via a searchable picker with Lucide, Brands (Simple Icons) and Apps tabs; Apps lists the host's installed apps, see [App icons](#app-icons-source-desktop)), `color`, and its `action`. Macros aren't editable yet (#113). The key-combo field autocompletes from the key names deckd understands and flags an unknown one (which deckd would otherwise skip silently), and **Try it** runs the action as entered, unsaved, on whatever window has desktop focus: tap it on the phone while the target app is focused on the desktop to check a key works before you save. `color` offers a native colour swatch plus one-tap presets, alongside a free-text field that still accepts any CSS colour string; values the swatch can't hold (named colours, `hsl(...)`, `#RRGGBBAA`) show as a read-only preview and stay editable as text. Clearing the field unsets `color`. Fields the editor doesn't model yet are passed through opaquely, so editing a deck never drops hand-authored config.
 - **New decks** — create a deck from scratch, setting its first `match:` pattern; the deck's id and filename are derived from it on first save. When a browser is focused, the editor also offers a deck for the current site: it splits the tab title into its parts (dropping the browser's own name) and offers each as a `title:*…*` pattern, site name first, so "Watch Dark Matter - Apple TV" offers `title:*Apple TV*` rather than a pattern that only matches that one page.
 - **Shows for** — with no widget selected, the properties panel lists the deck's `match:` patterns. The first is the deck's id and is fixed; the rest can be edited, removed or added to, e.g. a second site title on the same deck. Blank rows are dropped on save.
 
@@ -1001,7 +1001,8 @@ deckd is remote control of your desktop. This section says plainly what protects
 
 - inject keystrokes, text, pointer, and scroll into the focused window — with a terminal focused, that is command execution;
 - press any deck button, including `shell` and `dbus` actions;
-- write decks through the editor's write API (`PUT /decks/{id}`, `POST /decks`) — so they can author a `shell` action and then press it.
+- write decks through the editor's write API (`PUT /decks/{id}`, `POST /decks`) — so they can author a `shell` action and then press it;
+- run any action once through the editor's **Try it** (`POST /actions/try`), which is the same power as saving it and pressing it.
 
 Treat the password like an SSH key to your user account. A `confirm: true` prompt and the screen-lock input gate are guards against accidents, not against someone holding the password.
 

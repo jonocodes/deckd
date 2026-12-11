@@ -115,6 +115,31 @@ ALL_REGISTERED_KEYCODES: list[int] = list(
 )
 
 
+def key_names() -> dict[str, list[str]]:
+    """The modifier and key names :func:`parse_key_combo` understands.
+
+    Served at ``GET /keys`` so the editor can autocomplete key combos and
+    flag typos before save (issue #214); a single list keeps the editor
+    and the parser from drifting.
+    """
+    return {"modifiers": list(MODIFIER_MAP), "keys": list(_SINGLE_KEY_MAP)}
+
+
+def unknown_key_tokens(key_string: str) -> list[str]:
+    """Tokens of a key combo that :func:`parse_key_combo` would drop.
+
+    ``parse_key_combo`` logs and skips unknown tokens, so a typo becomes a
+    button that silently does nothing; the editor's "Try it" refuses
+    instead (issue #214).
+    """
+    tokens = [t.strip().lower() for t in key_string.split("+")]
+    *modifiers, main = tokens
+    unknown = [m for m in modifiers if m not in MODIFIER_MAP]
+    if main not in MODIFIER_MAP and main not in _SINGLE_KEY_MAP:
+        unknown.append(main)
+    return unknown
+
+
 def parse_key_combo(key_string: str) -> list[int]:
     """Parse a key-combo string like ``"ctrl+t"`` into evdev keycodes.
 

@@ -9,6 +9,8 @@ import type { PaletteKind } from "./EditorPalette";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { getAuthHeaders } from "./http-auth";
 import { siteOptions } from "./siteTitle";
+import { fetchKeyNames, resolveBaseUrl, tryAction } from "./daemonApi";
+import type { KeyNames } from "./daemonApi";
 import type { SiteOption } from "./siteTitle";
 
 /** Mint a collision-free id for a new widget: ``<kind>-<n>`` with the
@@ -37,21 +39,6 @@ type DeckListResponse = {
   ok: boolean;
   decks: DeckEntry[];
 };
-
-function resolveBaseUrl(): string {
-  const env = ((import.meta.env.VITE_DECKD_WS ?? "") as string).trim();
-  if (env) {
-    try {
-      const url = new URL(env);
-      url.protocol = url.protocol === "wss:" ? "https:" : "http:";
-      url.pathname = "";
-      return url.toString().replace(/\/$/, "");
-    } catch {
-      // fall through
-    }
-  }
-  return window.location.origin;
-}
 
 interface EditorProps {
   deck: ServerDeck | null;
@@ -246,6 +233,16 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     // selectedId is intentionally excluded from deps: we only want the
     // initial auto-select on first fetch, not on every user pick change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mockDecks]);
+
+  // Key names for the action editor's completions and typo flags (#214).
+  // Skipped in demo mode (mock decks): there is no daemon to ask.
+  const [keyNames, setKeyNames] = useState<KeyNames | null>(null);
+  useEffect(() => {
+    if (mockDecks) return;
+    let cancelled = false;
+    void fetchKeyNames().then((names) => { if (!cancelled) setKeyNames(names); });
+    return () => { cancelled = true; };
   }, [mockDecks]);
 
   const selectedDeck = decks.find((entry) => entry.id === selectedId) ?? null;
@@ -664,6 +661,8 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
               if (selectedIndex != null) handleWidgetChange(selectedIndex, w);
             }}
             onDeckFieldChange={handleDeckFieldChange}
+            keyNames={keyNames}
+            onTry={mockDecks ? undefined : tryAction}
             onDeleteWidget={
               selectedIndex != null
                 ? () => handleDeleteWidget(selectedIndex)
