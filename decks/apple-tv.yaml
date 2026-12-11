@@ -6,9 +6,11 @@
 # news article about Apple TV. Heuristic: the in-player page may differ, and
 # the reliable version needs a browser extension reporting the real URL (#90).
 #
-# Apple documents shortcuts only for its desktop TV app (Space = play/pause),
-# not the tv.apple.com web player. F, M and Left/Right are the common
-# web-player keys and are unverified here.
+# Keys come from the tv.apple.com player's own keydown handler
+# (<VideoPlayerKeyboardControls> in its main bundle): Space, Left/Right, "f"
+# and Escape — nothing else. There is no mute key. "f" only *enters*
+# fullscreen (requestFullscreen, not a toggle), so Escape gets its own button.
+# Skip length is set by the player, so the labels avoid naming seconds.
 match:
   - "title:*- Apple TV*"
   - "title:*Browse Apple TV*"
@@ -27,14 +29,22 @@ widgets:
     color: "#8e8e93"
     action:
       key: "space"
-  - id: mute
+  - id: back
     kind: button
-    label: Mute
+    label: Back
     icon:
       source: lucide
-      name: volume-x
+      name: rewind
     action:
-      key: "m"
+      key: "left"
+  - id: forward
+    kind: button
+    label: Forward
+    icon:
+      source: lucide
+      name: fast-forward
+    action:
+      key: "right"
   - id: fullscreen
     kind: button
     label: Fullscreen
@@ -43,19 +53,11 @@ widgets:
       name: maximize
     action:
       key: "f"
-  - id: back-10
+  - id: exit-fullscreen
     kind: button
-    label: -10s
+    label: Exit Fullscreen
     icon:
       source: lucide
-      name: rewind
+      name: minimize
     action:
-      key: "left"
-  - id: fwd-10
-    kind: button
-    label: +10s
-    icon:
-      source: lucide
-      name: fast-forward
-    action:
-      key: "right"
+      key: "escape"

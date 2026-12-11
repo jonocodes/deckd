@@ -947,6 +947,17 @@ def test_shipping_streaming_decks_claim_their_site(title: str, expected: str) ->
     assert resolve_deck(store, app).display_name == expected
 
 
+def test_shipping_apple_tv_deck_only_sends_keys_its_player_handles() -> None:
+    # tv.apple.com's <VideoPlayerKeyboardControls> switches on exactly these
+    # keys; anything else (e.g. "m" for mute) is silently ignored. Confirmed
+    # on a live session: "m" did nothing, arrows skipped, "f" only entered
+    # fullscreen (so Escape needs its own button to get back out).
+    store = load_decks(REPO_DECKS_DIR)
+    deck = next(d for d in store.decks if d.display_name == "Apple TV")
+    keys = {w.action.key for w in deck.widgets if w.action and w.action.key}
+    assert keys == {"space", "left", "right", "f", "escape"}
+
+
 def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:
     # A bare "*Apple TV*" glob would hijack any page that mentions it.
     store = load_decks(REPO_DECKS_DIR)
