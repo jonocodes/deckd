@@ -1703,3 +1703,93 @@ describe("Editor — creation form hides the pattern list", () => {
     expect(screen.queryByLabelText("main pattern")).toBeNull();
   });
 });
+
+describe("Editor — start a new deck from a template or a copy (#215)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function openNewDeck(match = "newapp") {
+    const fetchSpy = vi.fn().mockImplementation(async (_url: string, init: { body: string }) => ({
+      ok: true,
+      json: async () => ({ ok: true, deck: { id: match, ...JSON.parse(init.body) } }),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    render(
+      <Editor
+        deck={{ type: "deck", app: "firefox", jogstrip_enabled: true, widgets: [] }}
+        send={send}
+        onExit={onExit}
+        mockDecks={MOCK_DECKS}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "select deck to edit" }));
+    fireEvent.click(screen.getByText("New deck"));
+    fireEvent.change(screen.getByPlaceholderText("e.g. firefox or title:*YouTube*"), { target: { value: match } });
+    const startFrom = screen.getByLabelText("Start from") as HTMLSelectElement;
+    const save = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "save deck" }));
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      return JSON.parse(fetchSpy.mock.calls[0][1].body as string);
+    };
+    return { startFrom, save };
+  }
+
+  it("offers empty, the templates, and a copy of each deck except the editor", () => {
+    const { startFrom } = openNewDeck();
+    expect([...startFrom.options].map((o) => o.textContent)).toEqual([
+      "Empty",
+      "Video player",
+      "Copy of Firefox",
+      "Copy of YouTube",
+      "Copy of default",
+    ]);
+    expect(startFrom.value).toBe("empty");
+  });
+
+  it("starts empty by default", async () => {
+    const { save } = openNewDeck();
+    fireEvent.click(screen.getByRole("button", { name: "Create deck" }));
+    expect(screen.getByText("0 widgets")).toBeTruthy();
+    expect((await save()).widgets).toEqual([]);
+  });
+
+  it("the Video player template fills in the media buttons", async () => {
+    const { startFrom, save } = openNewDeck();
+    fireEvent.change(startFrom, { target: { value: "template:video-player" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create deck" }));
+    expect(screen.getByText("6 widgets")).toBeTruthy();
+    const body = await save();
+    expect(body.widgets.map((w: { label: string; action: { key: string } }) => [w.label, w.action.key])).toEqual([
+      ["Play/Pause", "space"],
+      ["Back", "left"],
+      ["Forward", "right"],
+      ["Mute", "m"],
+      ["Fullscreen", "f"],
+      ["Subtitles", "c"],
+    ]);
+  });
+
+  it("a copy takes the deck's widgets and look, but not its patterns", async () => {
+    const { startFrom, save } = openNewDeck("copied");
+    fireEvent.change(startFrom, { target: { value: "copy:firefox" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create deck" }));
+    const body = await save();
+    expect(body.match).toEqual(["copied"]);
+    expect(body.widgets).toEqual(MOCK_DECKS[0].widgets);
+    expect(body.theme).toBe("#ff7139");
+    expect(body.icon).toEqual({ source: "simple-icons", name: "firefox" });
+    // Display name is the new deck's, not "Firefox".
+    expect(body.display_name).toBe("copied");
+  });
+
+  it("editing the copy leaves the original untouched", () => {
+    const { startFrom } = openNewDeck("copied");
+    fireEvent.change(startFrom, { target: { value: "copy:firefox" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create deck" }));
+    fireEvent.click(document.querySelector('[data-widget-id="new-tab"]')!);
+    fireEvent.change(screen.getByDisplayValue("New tab"), { target: { value: "Changed" } });
+    expect(MOCK_DECKS[0].widgets[0].label).toBe("New tab");
+  });
+});
