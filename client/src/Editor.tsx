@@ -275,23 +275,23 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
           body: JSON.stringify({
             match: cleanMatch(draft.match),
             display_name: draft.displayName || undefined,
+            // Same deck-level fields as the PUT save; these used to be
+            // dropped on create (#216).
+            theme: editTheme || undefined,
+            icon: editIcon ?? undefined,
+            jogstrip: editJogstrip,
             widgets: editWidgets.map(stripReadOnly),
             overflow: editOverflow,
           }),
         });
         if (res.ok) {
-          const data = (await res.json()) as { ok: boolean; deck?: { id: string; match: string[]; display_name?: string | null; widgets: Widget[]; overflow?: string | null } };
+          const data = (await res.json()) as { ok: boolean; deck?: DeckEntry };
           if (data.ok && data.deck) {
             dirtyRef.current = false;
             setSaveStatus("saved");
             setDecks((prev) => {
-              const entry: DeckEntry = {
-                id: data.deck!.id,
-                match: data.deck!.match,
-                display_name: data.deck!.display_name,
-                widgets: data.deck!.widgets,
-                overflow: data.deck!.overflow,
-              };
+              const { id, match, display_name, theme, icon, jogstrip, widgets, overflow } = data.deck!;
+              const entry: DeckEntry = { id, match, display_name, theme, icon, jogstrip, widgets, overflow };
               return [...prev, entry];
             });
             setSelectedId(data.deck.id);
