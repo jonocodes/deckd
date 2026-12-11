@@ -353,3 +353,75 @@ def test_startup_probe_feeds_the_ledger(monkeypatch) -> None:
     ledger = mac.PermissionLedger()
     _sink(ledger)._check_system_events()
     assert ledger.denied() == {AUTOMATION}
+
+
+# ---------------------------------------------------------------------------
+# Accessibility prompt + menu item (first-run friction)
+# ---------------------------------------------------------------------------
+
+
+class _FakeAX:
+    """Stand-in for PyObjC's ``ApplicationServices`` module."""
+
+    def __init__(self, trusted: bool, *, export_constant: bool = True) -> None:
+        self.trusted = trusted
+        self.calls: list[dict] = []
+        if export_constant:
+            self.kAXTrustedCheckOptionPrompt = "AXTrustedCheckOptionPrompt"
+
+    def AXIsProcessTrustedWithOptions(self, options: dict) -> bool:  # noqa: N802
+        self.calls.append(options)
+        return self.trusted
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+@pytest.mark.parametrize("export_constant", [True, False])
+def test_request_accessibility_asks_with_the_prompt_option(
+    monkeypatch, trusted: bool, export_constant: bool
+) -> None:
+    """The prompt option is what makes macOS show its dialog and list the
+    app in the Accessibility pane. An older PyObjC without the constant
+    still gets the prompt, via the constant's string value."""
+    fake = _FakeAX(trusted, export_constant=export_constant)
+    monkeypatch.setitem(sys.modules, "ApplicationServices", fake)
+
+    assert mac.request_accessibility() is trusted
+    assert fake.calls == [{"AXTrustedCheckOptionPrompt": True}]
+
+
+def test_request_accessibility_is_unknown_without_pyobjc(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "ApplicationServices", None)  # import fails
+    assert mac.request_accessibility() is None
+
+
+def test_accessibility_settings_url_opens_the_accessibility_pane() -> None:
+    from deckd.macos_app import ACCESSIBILITY_SETTINGS_URL
+
+    assert ACCESSIBILITY_SETTINGS_URL.startswith("x-apple.systempreferences:")
+    assert ACCESSIBILITY_SETTINGS_URL.endswith("?Privacy_Accessibility")
+
+
+def test_packaged_accessibility_fix_points_at_the_menu_item(monkeypatch) -> None:
+    """The packaged app lists itself in the pane, so the banner sends the
+    user to the menu item, not to the + button."""
+    from deckd.macos_app import GRANT_ACCESSIBILITY_TITLE
+
+    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+
+    (issue,) = mac.MacFocusBackend().health_issues()
+    assert GRANT_ACCESSIBILITY_TITLE in issue.fix_steps[0]
+    assert "Privacy & Security → Accessibility" in issue.fix_steps[0]
+    assert not any("with +" in step for step in issue.fix_steps)
+
+
+def test_checkout_accessibility_fix_has_no_menu_item(monkeypatch) -> None:
+    """A checkout's grant belongs to the terminal: there's no deckd menu."""
+    from deckd.macos_app import GRANT_ACCESSIBILITY_TITLE
+
+    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setattr(mac, "_terminal_name", lambda: "iTerm.app")
+
+    (issue,) = mac.MacFocusBackend().health_issues()
+    assert GRANT_ACCESSIBILITY_TITLE not in " ".join(issue.fix_steps)

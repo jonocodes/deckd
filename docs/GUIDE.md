@@ -688,14 +688,17 @@ Beyond the source-checkout + LaunchAgent path above, deckd ships as a self-conta
 #### Install
 
 1. Download `deckd-<version>.dmg` from the [GitHub releases](https://github.com/jonocodes/deckd/releases) and drag **deckd** into **Applications**.
-2. Release DMGs are signed with the project's self-signed certificate once the release workflow has it (see [Code signing](#code-signing-self-signed-certificate)); older releases and local builds are ad-hoc signed. Either way the bundle is **not notarized** (no paid Apple Developer Program), so Gatekeeper blocks the first launch of a browser download. Right-click → **Open**, or:
+2. Open it once to get past Gatekeeper. Release DMGs are signed with the project's self-signed certificate (see [Code signing](#code-signing-self-signed-certificate)) but **not notarized** (no paid Apple Developer Program), so macOS refuses the first launch of a browser download with *"deckd" Not Opened* / *Apple could not verify…*. This happens once per install, not on every launch:
+   - **macOS 15 (Sequoia) and later:** click **Done** on that dialog, open System Settings → **Privacy & Security**, scroll down to **Security**, click **Open Anyway** next to the deckd message, confirm, and enter your password. The button only appears after a blocked launch, and only for about an hour. Right-click → **Open** no longer works on these versions.
+   - **macOS 14 and earlier:** right-click deckd in Applications → **Open** → **Open**.
+   - **Either version, from Terminal:** remove the quarantine flag, then open it normally:
 
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/deckd.app
-   ```
+     ```sh
+     xattr -dr com.apple.quarantine /Applications/deckd.app
+     ```
 
-3. Launch it. deckd runs as a menu-bar app (no Dock icon), seeds decks into `~/Library/Application Support/deckd/decks`, logs to `~/Library/Logs/deckd.log`, and serves the surface on port 8765 to your local network: `http://<your-mac>.local:8765` from a phone or tablet, `http://127.0.0.1:8765` on the Mac. The password for the surface is in `~/.config/deckd/password`.
-4. **Grant permissions** (next section). Without them deckd *looks* half-working, with no error on the phone. Missing Accessibility is the sneaky one: decks still follow the focused app, but the trackpad, scroll strip, and every keyboard-shortcut button silently do nothing.
+3. Launch it. deckd runs as a menu-bar app (no Dock icon), seeds decks into `~/Library/Application Support/deckd/decks`, logs to `~/Library/Logs/deckd.log`, and serves the surface on port 8765 to your local network: `http://<your-mac>.local:8765` from a phone or tablet, `http://127.0.0.1:8765` on the Mac. The password for the surface is in `~/.config/deckd/password`. If the macOS firewall is on (System Settings → Network → Firewall), macOS may ask whether deckd may *accept incoming network connections*: click **Allow**, or phones and tablets can't reach it.
+4. **Grant permissions** (next section). macOS asks for two of them on its own within seconds of launch. Without them deckd *looks* half-working: decks still follow the focused app, but the trackpad, scroll strip, and every keyboard-shortcut button do nothing, and the phone shows a missing-permission banner.
 5. Open the surface on your phone or tablet. **Allow LAN access** is on by default; turn it off for localhost-only (below).
 
 #### Grant permissions
@@ -704,7 +707,7 @@ Grants belong to `deckd.app` itself, in System Settings → **Privacy & Security
 
 | permission | what breaks without it | how to grant |
 | --- | --- | --- |
-| **Accessibility** | trackpad pointer, click, drag, scroll strip, keyboard-shortcut buttons (System Events refuses to type for an app without it), raising a specific window | Not prompted. Open **Accessibility**, click **+** under the list, pick `/Applications/deckd.app`, make sure its toggle is on. The phone's banner clears within a few seconds; if buttons still do nothing after that, restart deckd (menu → Restart server, or quit and relaunch). |
+| **Accessibility** | trackpad pointer, click, drag, scroll strip, keyboard-shortcut buttons (System Events refuses to type for an app without it), raising a specific window | Prompted at every launch until granted: *"deckd would like to control this computer using accessibility features"* → **Open System Settings**, then turn on **deckd** in the list (the prompt has already added it). If you dismissed the prompt, choose **Grant Accessibility permission…** from the deckd menu-bar icon; it opens the same pane and only shows while the permission is missing. The phone's banner clears within a few seconds; if buttons still do nothing after that, restart deckd (menu → Restart server, or quit and relaunch). |
 | **Automation → System Events** | following the focused app (decks don't switch), keyboard-shortcut buttons (e.g. Firefox **New window** sends ⌘N) | Prompted shortly after launch, the first time deckd checks which app is focused: *"deckd wants access to control System Events"* → **Allow**. If you clicked Don't Allow, turn it on under **Automation → deckd → System Events**. |
 | **Screen Recording** *(optional)* | window titles in the running-windows list (labels fall back to the app name) and `title:` deck matching on enumerated windows | Open **Screen Recording**, add `deckd.app`. |
 
@@ -725,7 +728,7 @@ defaults write com.deckd.daemon AllowLAN -bool false   # localhost-only (true, o
 osascript -e 'quit app id "com.deckd.daemon"'; open -a deckd   # relaunch to apply
 ```
 
-The menu offers Open surface / Open decks folder / Restart server / Allow LAN access / Quit. Opening deckd.app again while it's already running (Finder, Spotlight, `open -a deckd`) opens the surface in your browser, so the app stays reachable even with no menu-bar icon. Without the menu, restart it with the `osascript … quit` / `open -a deckd` pair above.
+The menu offers Open surface / Open decks folder / Restart server / Allow LAN access / Quit, plus **Grant Accessibility permission…** at the top while that permission is missing. Opening deckd.app again while it's already running (Finder, Spotlight, `open -a deckd`) opens the surface in your browser, so the app stays reachable even with no menu-bar icon. Without the menu, restart it with the `osascript … quit` / `open -a deckd` pair above.
 
 #### Upgrading
 
@@ -736,7 +739,7 @@ macOS records each Accessibility / Automation grant against the app's code ident
 
 In both cases the old grants stop applying without any prompt. The symptom is the same as never granting: decks still switch while the trackpad, scroll strip, and shortcut buttons do nothing, and the phone shows the missing-permission banner. The toggle in System Settings may still show *on*, for the old build. `codesign -d -r- /Applications/deckd.app` tells the two kinds apart: `certificate leaf = H"…"` is a signed build, `cdhash H"…"` an ad-hoc one.
 
-To fix it, quit deckd, clear its stale entries (this only touches deckd's grants), reopen it, and grant again as above:
+To fix it, quit deckd, clear its stale entries (this only touches deckd's grants), reopen it, and grant again as above. On reopening, macOS asks for both permissions again:
 
 ```sh
 osascript -e 'quit app id "com.deckd.daemon"'

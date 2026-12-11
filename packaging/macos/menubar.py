@@ -15,7 +15,9 @@ import webbrowser
 from pathlib import Path
 
 from deckd.macos_app import (
+    ACCESSIBILITY_SETTINGS_URL,
     DEFAULT_PORT,
+    GRANT_ACCESSIBILITY_TITLE,
     LanAccess,
     ServerRunner,
     app_argv,
@@ -28,6 +30,7 @@ from deckd.macos_app import (
     resource_root,
     seed_decks,
 )
+from deckd.platform_macos import _ax_trusted, request_accessibility
 
 log = logging.getLogger("deckd.menubar")
 
@@ -110,6 +113,7 @@ def main() -> None:
             self._decks_dir = decks
             self._lan = lan  # LanAccess: the remembered "Allow LAN access"
             self._runner = None
+            self._grant_item = None  # set once the menu is built
             self._start_runner()
             return self
 
@@ -136,6 +140,19 @@ def main() -> None:
             if self._runner is not None:
                 self._runner.stop()
             self._start_runner()
+
+        def grantAccessibility_(self, _sender):
+            # The launch prompt already listed deckd in this pane, so the
+            # user only has to switch it on.
+            NSWorkspace.sharedWorkspace().openURL_(
+                NSURL.URLWithString_(ACCESSIBILITY_SETTINGS_URL)
+            )
+
+        # NSMenuDelegate: re-check on every open, so the grant item
+        # disappears once Accessibility is on (no restart needed).
+        def menuNeedsUpdate_(self, _menu):
+            if self._grant_item is not None:
+                self._grant_item.setHidden_(_ax_trusted() is not False)
 
         def toggleLan_(self, sender):
             sender.setState_(1 if self._lan.toggle() else 0)
@@ -188,6 +205,11 @@ def main() -> None:
         button.setTitle_("deckd")
 
     menu = NSMenu.alloc().init()
+    menu.setDelegate_(target)
+    # Only shown while Accessibility is missing (menuNeedsUpdate_).
+    grant_item = add_item(menu, target, GRANT_ACCESSIBILITY_TITLE, "grantAccessibility:")
+    grant_item.setHidden_(_ax_trusted() is not False)
+    target._grant_item = grant_item
     add_item(menu, target, "Open deckd surface", "openSurface:")
     add_item(menu, target, "Open decks folder", "openDecks:")
     add_item(menu, target, "Restart server", "restartServer:")
@@ -196,6 +218,13 @@ def main() -> None:
     menu.addItem_(NSMenuItem.separatorItem())
     add_item(menu, target, "Quit deckd", "quit:", "q")
     status_item.setMenu_(menu)
+
+    # Without Accessibility the trackpad, scroll strip and key buttons do
+    # nothing, and macOS never asks on its own. Ask once per launch while
+    # it's missing: the system dialog opens the right pane and lists deckd
+    # there, so the user doesn't have to find the app with +.
+    if request_accessibility() is False:
+        log.info("Accessibility not granted; showing the macOS prompt")
 
     AppHelper.runEventLoop()
 

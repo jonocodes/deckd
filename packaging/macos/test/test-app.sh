@@ -12,6 +12,8 @@
 #               not on a normal Mac (grant by hand there instead). Without the
 #               System Events grant, deckd's consent prompt blocks System
 #               Events and every menu check below times out.
+#               Without the Accessibility grant, deckd also shows macOS's
+#               Accessibility prompt at launch; dismiss it.
 #   --expect-signed  fail unless the app is signed with a certificate (#194):
 #               its designated requirement must name the certificate leaf,
 #               not a cdhash, or permission grants reset on every upgrade.
@@ -161,6 +163,9 @@ items="$(ax "set out to \"\"" \
     "repeat with mi in menu items of $MENU" \
     "set out to out & (name of mi as text) & linefeed" \
     "end repeat" "return out")" || items=""
+# "Grant Accessibility permission…" only shows while Accessibility is
+# missing (a run without --pregrant), so it isn't part of the fixed menu.
+items="$(printf '%s\n' "$items" | grep -v '^Grant Accessibility permission' || true)"
 expected="Open deckd surface
 Open decks folder
 Restart server

@@ -34,8 +34,10 @@ from .app_bundle import (
 )
 
 __all__ = [
+    "ACCESSIBILITY_SETTINGS_URL",
     "BUNDLE_ID",
     "DEFAULT_PORT",
+    "GRANT_ACCESSIBILITY_TITLE",
     "APP_SUPPORT_DIRNAME",
     "LAN_DEFAULTS_KEY",
     "LanAccess",
@@ -65,6 +67,15 @@ APP_SUPPORT_DIRNAME = "deckd"
 # User-defaults key for the menu's "Allow LAN access" choice. Documented
 # (`defaults write com.deckd.daemon AllowLAN -bool true`), so don't rename.
 LAN_DEFAULTS_KEY = "AllowLAN"
+
+# The menu item shown while Accessibility is missing. The phone's
+# missing-permission banner and docs/GUIDE.md name it, so keep them in step.
+GRANT_ACCESSIBILITY_TITLE = "Grant Accessibility permission…"
+
+# Opens System Settings → Privacy & Security → Accessibility directly.
+ACCESSIBILITY_SETTINGS_URL = (
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+)
 
 
 def overlay_src(root: Path) -> Path:
