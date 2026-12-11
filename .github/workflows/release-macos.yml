@@ -28,8 +28,9 @@ name: Release macOS app
 # installed app's requirement names the certificate leaf.
 #
 # Either way it is NOT notarized (no paid Apple Developer Program), so a
-# browser-downloaded DMG is quarantined — first launch needs right-click →
-# Open or `xattr -dr com.apple.quarantine /Applications/deckd.app`.
+# browser-downloaded DMG is quarantined — first launch needs System Settings →
+# Privacy & Security → Open Anyway (macOS 15+; right-click → Open on 14 and
+# earlier) or `xattr -dr com.apple.quarantine /Applications/deckd.app`.
 
 on:
   push:
