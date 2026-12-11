@@ -367,6 +367,17 @@ def test_resolve_matches_on_title_glob(tmp_path: Path) -> None:
     assert resolve_deck(store, app).id == "title:*- YouTube*"
 
 
+def test_resolve_title_match_treats_any_whitespace_as_a_space(tmp_path: Path) -> None:
+    # Sites put non-breaking spaces in <title> (tv.apple.com writes
+    # "Apple\u00a0TV"); a deck author typing a plain space must still match.
+    _write(tmp_path, "site.yaml", 'match:\n  - "title:*- Apple TV*"\nwidgets: []\n')
+    _write(tmp_path, "default.yaml", DEFAULT_DECK)
+    store = load_decks(tmp_path)
+
+    app = AppInfo(app_id="firefox", wm_class="firefox", title="Dark Matter - Apple\u00a0TV")
+    assert resolve_deck(store, app).id == "title:*- Apple TV*"
+
+
 def test_resolve_title_match_is_case_insensitive(tmp_path: Path) -> None:
     _write(tmp_path, "youtube.yaml", SITE_DECK)
     _write(tmp_path, "default.yaml", DEFAULT_DECK)
@@ -918,6 +929,67 @@ def test_shipping_gmail_deck_claims_a_gmail_tab() -> None:
         title="Inbox (3) - you@gmail.com - Gmail — Mozilla Firefox",
     )
     assert resolve_deck(store, app).display_name == "Gmail"
+
+
+# Titles below are real <title>s fetched from each site (2026-12), wrapped
+# in a browser's window-title suffix the way a focus backend reports them.
+# Apple's titles start with an invisible U+200E left-to-right mark and
+# write "Apple\u00a0TV" with a non-breaking space (seen live in Firefox).
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Prime Video: Wildwood — Mozilla Firefox", "Prime Video"),
+        (
+            "Prime Video: Watch movies, TV shows, sports, and live TV - Google Chrome",
+            "Prime Video",
+        ),
+        ("Frozen | Watch on Disney+ — Mozilla Firefox", "Disney+"),
+        (
+            "The Santa Clauses | Watch Full Episodes | Disney+ — Mozilla Firefox",
+            "Disney+",
+        ),
+        ("\u200eWatch Severance - Show - Apple\u00a0TV — Mozilla Firefox", "Apple TV"),
+        ("\u200eWatch Dark Matter - Apple\u00a0TV — Mozilla Firefox", "Apple TV"),
+        ("\u200e12 Monkeys - Apple\u00a0TV - Google Chrome", "Apple TV"),
+        ("\u200eBrowse Apple\u00a0TV Shows and Movies — Mozilla Firefox", "Apple TV"),
+    ],
+)
+def test_shipping_streaming_decks_claim_their_site(title: str, expected: str) -> None:
+    store = load_decks(REPO_DECKS_DIR)
+    app = AppInfo(app_id="firefox", wm_class="firefox", title=title)
+    assert resolve_deck(store, app).display_name == expected
+
+
+# Each streaming deck is pinned to the keys its web player actually handles.
+# Sources: Amazon's "Keyboard Shortcuts on Prime Video" help page; Disney+'s
+# player key map (baseKeyCombinations in its app bundle); tv.apple.com's
+# <VideoPlayerKeyboardControls>, which switches on only Space, Left/Right,
+# "f" and Escape — live-confirmed: "m" did nothing there and "f" only enters
+# fullscreen, so Escape needs its own button to get back out.
+@pytest.mark.parametrize(
+    ("display_name", "keys"),
+    [
+        ("Prime Video", {"space", "m", "f", "left", "right", "c"}),
+        ("Disney+", {"space", "m", "f", "left", "right", "c"}),
+        ("Apple TV", {"space", "left", "right", "f", "escape"}),
+    ],
+)
+def test_shipping_streaming_deck_keys(display_name: str, keys: set[str]) -> None:
+    store = load_decks(REPO_DECKS_DIR)
+    deck = next(d for d in store.decks if d.display_name == display_name)
+    sent = {w.action.key for w in deck.widgets if w.action and w.action.key}
+    assert sent == keys
+
+
+def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:
+    # A bare "*Apple TV*" glob would hijack any page that mentions it.
+    store = load_decks(REPO_DECKS_DIR)
+    app = AppInfo(
+        app_id="firefox",
+        wm_class="firefox",
+        title="Apple TV 4K review: still the best streamer — Mozilla Firefox",
+    )
+    assert resolve_deck(store, app).display_name != "Apple TV"
 
 
 # ---------------------------------------------------------------------------

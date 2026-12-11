@@ -1,0 +1,65 @@
+# Web-app deck (Tier 1): claim Apple TV (tv.apple.com) by matching the browser
+# window title. Desktop focus backends only see the window title, never the
+# active tab's URL. Show/movie pages end "… - Apple TV" ("Watch Severance -
+# Show - Apple TV") and the home page reads "Browse Apple TV Shows and
+# Movies". The globs avoid a bare "*Apple TV*", which would also claim any
+# news article about Apple TV. Heuristic: the in-player page may differ, and
+# the reliable version needs a browser extension reporting the real URL (#90).
+#
+# Keys come from the tv.apple.com player's own keydown handler
+# (<VideoPlayerKeyboardControls> in its main bundle): Space, Left/Right, "f"
+# and Escape — nothing else. There is no mute key. "f" only *enters*
+# fullscreen (requestFullscreen, not a toggle), so Escape gets its own button.
+# Skip length is set by the player, so the labels avoid naming seconds.
+# Five buttons on purpose: every key the player handles already has one,
+# and a sixth would need a non-player action (e.g. a system mute key).
+match:
+  - "title:*- Apple TV*"
+  - "title:*Browse Apple TV*"
+display_name: Apple TV
+theme: "#8e8e93"
+icon:
+  source: simple-icons
+  name: appletv
+widgets:
+  - id: play-pause
+    kind: button
+    label: Play/Pause
+    icon:
+      source: lucide
+      name: play
+    color: "#8e8e93"
+    action:
+      key: "space"
+  - id: back
+    kind: button
+    label: Back
+    icon:
+      source: lucide
+      name: rewind
+    action:
+      key: "left"
+  - id: forward
+    kind: button
+    label: Forward
+    icon:
+      source: lucide
+      name: fast-forward
+    action:
+      key: "right"
+  - id: fullscreen
+    kind: button
+    label: Fullscreen
+    icon:
+      source: lucide
+      name: maximize
+    action:
+      key: "f"
+  - id: exit-fullscreen
+    kind: button
+    label: Exit Fullscreen
+    icon:
+      source: lucide
+      name: minimize
+    action:
+      key: "escape"

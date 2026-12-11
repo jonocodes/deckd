@@ -420,10 +420,11 @@ class Deck(BaseModel):
         """True if a ``title:`` glob token covers the focused window title."""
         if not app.title:
             return False
+        title = _fold_title(app.title)
         for token in self.match:
             if token.startswith("title:"):
-                pattern = token[len("title:") :]
-                if fnmatch.fnmatch(app.title.casefold(), pattern.casefold()):
+                pattern = _fold_title(token[len("title:") :])
+                if fnmatch.fnmatch(title, pattern):
                     return True
         return False
 
@@ -640,6 +641,15 @@ class DeckStore:
         raise KeyError(
             "no default deck loaded (expected a deck with match: [default])"
         )
+
+
+def _fold_title(text: str) -> str:
+    """Normalise a window title or ``title:`` glob for matching: casefold,
+    and turn every Unicode whitespace character into a plain space. Sites
+    put non-breaking spaces in ``<title>`` (tv.apple.com writes
+    ``Apple\u00a0TV``), and a deck author typing ``Apple TV`` must still
+    match."""
+    return re.sub(r"\s", " ", text.casefold())
 
 
 def resolve_deck(store: DeckStore, app: AppInfo) -> Deck:

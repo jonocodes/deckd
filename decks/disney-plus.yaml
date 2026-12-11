@@ -1,0 +1,73 @@
+# Web-app deck (Tier 1): claim Disney+ by matching the browser window title.
+# Desktop focus backends only see the window title, never the active tab's
+# URL. disneyplus.com titles carry "Disney+" ("Frozen | Watch on Disney+",
+# "Disney+ | Stream Movies…"), so one glob claims the site. Heuristic: the
+# in-player page may show only the title, and the reliable version needs a
+# browser extension reporting the real URL (#90).
+#
+# Keys are Disney+'s own web-player shortcuts, from the player's key map
+# (baseKeyCombinations in its app bundle): Space/K, F, M, C (subtitles),
+# Left/Right (10s), Up/Down (volume), "s" (skip intro/recap when that button
+# shows, else volume down) and Shift+N (next episode). Play/mute/fullscreen/
+# skip confirmed on a live session (2026-12-10). Disney notes support
+# varies by browser (Space has been reported not to pause in Firefox
+# fullscreen).
+#
+# Simple Icons dropped Disney's marks, so the deck icon is a generic castle.
+match:
+  - "title:*Disney+*"
+display_name: Disney+
+theme: "#113ccf"
+icon:
+  source: lucide
+  name: castle
+widgets:
+  - id: play-pause
+    kind: button
+    label: Play/Pause
+    icon:
+      source: lucide
+      name: play
+    color: "#113ccf"
+    action:
+      key: "space"
+  - id: mute
+    kind: button
+    label: Mute
+    icon:
+      source: lucide
+      name: volume-x
+    action:
+      key: "m"
+  - id: fullscreen
+    kind: button
+    label: Fullscreen
+    icon:
+      source: lucide
+      name: maximize
+    action:
+      key: "f"
+  - id: back-10
+    kind: button
+    label: -10s
+    icon:
+      source: lucide
+      name: rewind
+    action:
+      key: "left"
+  - id: fwd-10
+    kind: button
+    label: +10s
+    icon:
+      source: lucide
+      name: fast-forward
+    action:
+      key: "right"
+  - id: subtitles
+    kind: button
+    label: Subtitles
+    icon:
+      source: lucide
+      name: captions
+    action:
+      key: "c"

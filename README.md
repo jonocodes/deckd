@@ -9,7 +9,7 @@ App-aware touch control surface for your desktop. A Stream Deck-like deck of but
 - Control your desktop from your phone, or tablet, or laptop
 - Control multiple computers from one surface
 - Control slides/presentations
-- Get custom controls for each app you are using — including **websites**: play/pause and skip on YouTube or Netflix, or turn a site into an on-screen piano (see [Web-app decks](docs/GUIDE.md#web-app-decks); title-based, so best-effort today)
+- Get custom controls for each app you are using — including **websites**: play/pause and skip on YouTube, Netflix, Prime Video, Disney+ or Apple TV, or turn a site into an on-screen piano (see [Web-app decks](docs/GUIDE.md#web-app-decks); title-based, so best-effort today)
 - Automatically switch display depending on which app is active
 - Expose hotkeys for launching apps, or keyboard shortcuts
 - Use phone as a mouse, scrollbar, and keyboard controller
@@ -42,7 +42,7 @@ Pre-alpha, but usable day-to-day. Here's what deckd can do today and what's stil
 **Working today**
 
 - [x] **Automatic per-app decks** — focus a window on the desktop and the phone's browser flips to that app's buttons automatically.
-- [x] **Web-app decks** — treat a website as an app. A deck can claim a site by matching the browser's window title (e.g. YouTube and Netflix media controls, Gmail's reply/archive), driving each site's own keyboard shortcuts. See [Web-app decks](docs/GUIDE.md#web-app-decks).
+- [x] **Web-app decks** — treat a website as an app. A deck can claim a site by matching the browser's window title (e.g. YouTube, Netflix, Prime Video, Disney+ and Apple TV media controls, Gmail's reply/archive), driving each site's own keyboard shortcuts. See [Web-app decks](docs/GUIDE.md#web-app-decks).
 - [x] **Buttons** that fire keystrokes, shell commands, launch a terminal, or call D-Bus methods.
 - [x] **Macros** — chain multiple actions in a single button press, with delays and optional continue-on-error.
 - [x] **Button styling** — bundled icons (Lucide glyphs + Simple Icons brand logos) and per-button background colours, set in YAML. Optionally, a button or the app badge can use an installed app's own full-colour icon, read from the host's `.desktop` files (Linux, opt-in). See [App icons](docs/GUIDE.md#app-icons-source-desktop).

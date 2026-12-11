@@ -34,7 +34,9 @@ scripts/smoke.py   End-to-end test that boots the daemon over WS, clicks every b
 
 A deck normally claims a desktop app by putting its `app_id`/`wm_class` in the
 `match:` list. A deck can also claim a **website** with a `title:` token — a
-case-insensitive glob matched against the focused browser's *window title*:
+case-insensitive glob matched against the focused browser's *window title*
+(any whitespace, including the non-breaking spaces some sites put in their
+titles, matches a plain space):
 
 ```yaml
 match:
@@ -44,7 +46,8 @@ match:
 When the focused app is a browser, a `title:` match outranks a generic
 browser deck (so `youtube.yaml` wins over `firefox.yaml`), and falls back to
 the browser deck when no site matches. The buttons are ordinary actions —
-the shipped `decks/youtube.yaml`, `decks/netflix.yaml`, `decks/google-meet.yaml`
+the shipped `decks/youtube.yaml`, `decks/netflix.yaml`, `decks/prime-video.yaml`,
+`decks/disney-plus.yaml`, `decks/apple-tv.yaml`, `decks/google-meet.yaml`
 and `decks/gmail.yaml` drive each site's own keyboard shortcuts (`key: k`,
 `key: s`, …), so no special capability is needed beyond a deck file. (Gmail
 ships with its shortcuts off: turn on Settings → General → "Keyboard
@@ -64,7 +67,10 @@ window title, never the active tab's URL, so:
 
 - a site is only matchable if its name appears in the `<title>`;
 - sub-pages of the same site can't be told apart (both share a title suffix);
-- the match breaks silently if a site changes how it formats its title.
+- the match breaks silently if a site changes how it formats its title;
+- when several site decks match one title, the first by filename wins — so a
+  YouTube trailer titled "… | Disney+ - YouTube" gets the Disney+ deck
+  (harmless in practice: YouTube's player takes the same Space/F/M/arrow keys).
 
 Reliable URL/domain matching is planned via a browser extension
 ([#90](https://github.com/jonocodes/deckd/issues/90)).
