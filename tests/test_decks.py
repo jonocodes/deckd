@@ -920,6 +920,44 @@ def test_shipping_gmail_deck_claims_a_gmail_tab() -> None:
     assert resolve_deck(store, app).display_name == "Gmail"
 
 
+# Titles below are real <title>s fetched from each site (2026-12), wrapped
+# in a browser's window-title suffix the way a focus backend reports them.
+# Apple's titles start with an invisible U+200E left-to-right mark.
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Prime Video: Wildwood — Mozilla Firefox", "Prime Video"),
+        (
+            "Prime Video: Watch movies, TV shows, sports, and live TV - Google Chrome",
+            "Prime Video",
+        ),
+        ("Frozen | Watch on Disney+ — Mozilla Firefox", "Disney+"),
+        (
+            "The Santa Clauses | Watch Full Episodes | Disney+ — Mozilla Firefox",
+            "Disney+",
+        ),
+        ("‎Watch Severance - Show - Apple TV — Mozilla Firefox", "Apple TV"),
+        ("‎12 Monkeys - Apple TV - Google Chrome", "Apple TV"),
+        ("‎Browse Apple TV Shows and Movies — Mozilla Firefox", "Apple TV"),
+    ],
+)
+def test_shipping_streaming_decks_claim_their_site(title: str, expected: str) -> None:
+    store = load_decks(REPO_DECKS_DIR)
+    app = AppInfo(app_id="firefox", wm_class="firefox", title=title)
+    assert resolve_deck(store, app).display_name == expected
+
+
+def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:
+    # A bare "*Apple TV*" glob would hijack any page that mentions it.
+    store = load_decks(REPO_DECKS_DIR)
+    app = AppInfo(
+        app_id="firefox",
+        wm_class="firefox",
+        title="Apple TV 4K review: still the best streamer — Mozilla Firefox",
+    )
+    assert resolve_deck(store, app).display_name != "Apple TV"
+
+
 # ---------------------------------------------------------------------------
 # url: action primitive
 # ---------------------------------------------------------------------------

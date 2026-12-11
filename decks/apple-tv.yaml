@@ -1,0 +1,61 @@
+# Web-app deck (Tier 1): claim Apple TV (tv.apple.com) by matching the browser
+# window title. Desktop focus backends only see the window title, never the
+# active tab's URL. Show/movie pages end "… - Apple TV" ("Watch Severance -
+# Show - Apple TV") and the home page reads "Browse Apple TV Shows and
+# Movies". The globs avoid a bare "*Apple TV*", which would also claim any
+# news article about Apple TV. Heuristic: the in-player page may differ, and
+# the reliable version needs a browser extension reporting the real URL (#90).
+#
+# Apple documents shortcuts only for its desktop TV app (Space = play/pause),
+# not the tv.apple.com web player. F, M and Left/Right are the common
+# web-player keys and are unverified here.
+match:
+  - "title:*- Apple TV*"
+  - "title:*Browse Apple TV*"
+display_name: Apple TV
+theme: "#8e8e93"
+icon:
+  source: simple-icons
+  name: appletv
+widgets:
+  - id: play-pause
+    kind: button
+    label: Play/Pause
+    icon:
+      source: lucide
+      name: play
+    color: "#8e8e93"
+    action:
+      key: "space"
+  - id: mute
+    kind: button
+    label: Mute
+    icon:
+      source: lucide
+      name: volume-x
+    action:
+      key: "m"
+  - id: fullscreen
+    kind: button
+    label: Fullscreen
+    icon:
+      source: lucide
+      name: maximize
+    action:
+      key: "f"
+  - id: back-10
+    kind: button
+    label: -10s
+    icon:
+      source: lucide
+      name: rewind
+    action:
+      key: "left"
+  - id: fwd-10
+    kind: button
+    label: +10s
+    icon:
+      source: lucide
+      name: fast-forward
+    action:
+      key: "right"
