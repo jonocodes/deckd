@@ -947,15 +947,25 @@ def test_shipping_streaming_decks_claim_their_site(title: str, expected: str) ->
     assert resolve_deck(store, app).display_name == expected
 
 
-def test_shipping_apple_tv_deck_only_sends_keys_its_player_handles() -> None:
-    # tv.apple.com's <VideoPlayerKeyboardControls> switches on exactly these
-    # keys; anything else (e.g. "m" for mute) is silently ignored. Confirmed
-    # on a live session: "m" did nothing, arrows skipped, "f" only entered
-    # fullscreen (so Escape needs its own button to get back out).
+# Each streaming deck is pinned to the keys its web player actually handles.
+# Sources: Amazon's "Keyboard Shortcuts on Prime Video" help page; Disney+'s
+# player key map (baseKeyCombinations in its app bundle); tv.apple.com's
+# <VideoPlayerKeyboardControls>, which switches on only Space, Left/Right,
+# "f" and Escape — live-confirmed: "m" did nothing there and "f" only enters
+# fullscreen, so Escape needs its own button to get back out.
+@pytest.mark.parametrize(
+    ("display_name", "keys"),
+    [
+        ("Prime Video", {"space", "m", "f", "left", "right", "c"}),
+        ("Disney+", {"space", "m", "f", "left", "right", "c"}),
+        ("Apple TV", {"space", "left", "right", "f", "escape"}),
+    ],
+)
+def test_shipping_streaming_deck_keys(display_name: str, keys: set[str]) -> None:
     store = load_decks(REPO_DECKS_DIR)
-    deck = next(d for d in store.decks if d.display_name == "Apple TV")
-    keys = {w.action.key for w in deck.widgets if w.action and w.action.key}
-    assert keys == {"space", "left", "right", "f", "escape"}
+    deck = next(d for d in store.decks if d.display_name == display_name)
+    sent = {w.action.key for w in deck.widgets if w.action and w.action.key}
+    assert sent == keys
 
 
 def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:

@@ -6,9 +6,10 @@
 # browser extension reporting the real URL (#90).
 #
 # Keys are Prime Video's own web-player shortcuts. Amazon's help page
-# ("Keyboard Shortcuts on Prime Video") documents Space, F and Left/Right
-# (10s); M (mute) is reported by third-party guides only. All five buttons
-# confirmed on a live session (2026-12-10).
+# ("Keyboard Shortcuts on Prime Video") documents Space, F, M, C
+# (subtitles; repeat to cycle languages), A (audio track), Up/Down (volume)
+# and Left/Right (10s). Play/mute/fullscreen/skip confirmed on a live
+# session (2026-12-10).
 #
 # Simple Icons dropped Amazon's marks, so the deck icon is a generic TV.
 match:
@@ -60,3 +61,11 @@ widgets:
       name: fast-forward
     action:
       key: "right"
+  - id: subtitles
+    kind: button
+    label: Subtitles
+    icon:
+      source: lucide
+      name: captions
+    action:
+      key: "c"

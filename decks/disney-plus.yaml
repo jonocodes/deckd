@@ -5,8 +5,11 @@
 # in-player page may show only the title, and the reliable version needs a
 # browser extension reporting the real URL (#90).
 #
-# Keys are Disney+'s own web-player shortcuts: Space, F, M and Left/Right
-# (10s), all confirmed on a live session (2026-12-10). Disney notes support
+# Keys are Disney+'s own web-player shortcuts, from the player's key map
+# (baseKeyCombinations in its app bundle): Space/K, F, M, C (subtitles),
+# Left/Right (10s), Up/Down (volume), "s" (skip intro/recap when that button
+# shows, else volume down) and Shift+N (next episode). Play/mute/fullscreen/
+# skip confirmed on a live session (2026-12-10). Disney notes support
 # varies by browser (Space has been reported not to pause in Firefox
 # fullscreen).
 #
@@ -60,3 +63,11 @@ widgets:
       name: fast-forward
     action:
       key: "right"
+  - id: subtitles
+    kind: button
+    label: Subtitles
+    icon:
+      source: lucide
+      name: captions
+    action:
+      key: "c"
