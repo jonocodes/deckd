@@ -8,6 +8,8 @@ import { EditorPalette } from "./EditorPalette";
 import type { PaletteKind } from "./EditorPalette";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { getAuthHeaders } from "./http-auth";
+import { siteOptions } from "./siteTitle";
+import type { SiteOption } from "./siteTitle";
 
 /** Mint a collision-free id for a new widget: ``<kind>-<n>`` with the
  * lowest free ``n`` (#87: "``button-<n>`` minted by the palette"). The id
@@ -66,13 +68,18 @@ interface CreationFormState {
   kind: CreationFormKind;
   match: string;
   displayName: string;
-  /** The second prefilled option for the browser branch. */
-  altMatch?: string;
-  altDisplayName?: string;
+  /** Browser branch: one "deck for this site" option per part of the tab
+   * title, site name first (see ``siteTitle.ts``). */
+  siteOptions?: SiteOption[];
   label: string;
 }
 
 const NEW_DECK_SENTINEL = "__new__";
+
+/** Trim patterns and drop blank ones (an "Add pattern" row left empty). */
+function cleanMatch(match: string[]): string[] {
+  return match.map((m) => m.trim()).filter(Boolean);
+}
 
 /** Derive a display name from a match token: title-prefix tokens get the
  * window title part; plain identity tokens are used as-is. */
@@ -97,18 +104,12 @@ function buildCreationForm(
   if (focusedApp.is_browser) {
     const browserName = identity;
     const browserDisplay = displayNameFromMatch(browserName);
-    const titleToken = focusedApp.title
-      ? `title:*${focusedApp.title}*`
-      : "title:*";
-    const titleDisplay = focusedApp.title || "this site";
-
     return {
       kind: "browser",
       match: browserName,
       displayName: browserDisplay,
       label: `No deck for ${browserDisplay} yet — create one?`,
-      altMatch: titleToken,
-      altDisplayName: titleDisplay,
+      siteOptions: siteOptions(focusedApp.title ?? ""),
     };
   }
 
@@ -152,7 +153,10 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
   const [editTheme, setEditTheme] = useState<string>("");
   const [editIcon, setEditIcon] = useState<Icon | null>(null);
   const [editJogstrip, setEditJogstrip] = useState<boolean>(true);
-  const [editMatch, setEditMatch] = useState<string[]>([]);
+  // ``null`` = unedited: save sends the deck's own pattern list from the
+  // deck list. (Seeding it from ``activeDeck.app`` — the deck id, i.e. only
+  // ``match[0]`` — used to drop every other pattern on save.)
+  const [editMatch, setEditMatch] = useState<string[] | null>(null);
 
   // Widget selection: index into editWidgets, or null for deck-level.
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -188,7 +192,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     setEditTheme(activeDeck.theme ?? "");
     setEditIcon(activeDeck.icon ?? null);
     setEditJogstrip(activeDeck.jogstrip_enabled ?? true);
-    setEditMatch([activeDeck.app ?? "default"]);
+    setEditMatch(null);
     initialisedRef.current = true;
     pickerSkipRef.current = true;
   }, [activeDeck, creationForm]);
@@ -213,7 +217,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     setEditTheme((picked as { theme?: string | null }).theme ?? "");
     setEditIcon((picked as { icon?: Icon | null }).icon ?? null);
     setEditJogstrip((picked as { jogstrip?: boolean }).jogstrip ?? true);
-    setEditMatch(picked.match ?? []);
+    setEditMatch(null);
     setSelectedIndex(null);
     setSaveStatus("idle");
     setSaveError("");
@@ -245,6 +249,12 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
   }, [mockDecks]);
 
   const selectedDeck = decks.find((entry) => entry.id === selectedId) ?? null;
+  const deckMatch = useMemo(
+    () => isNewDeck
+      ? draft.match
+      : editMatch ?? selectedDeck?.match ?? (selectedId ? [selectedId] : []),
+    [isNewDeck, draft.match, editMatch, selectedDeck, selectedId],
+  );
 
   const handlePick = useCallback((id: string) => {
     setSelectedId(id);
@@ -263,7 +273,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
           method: "POST",
           headers: { "Content-Type": "application/json", ...getAuthHeaders() },
           body: JSON.stringify({
-            match: draft.match,
+            match: cleanMatch(draft.match),
             display_name: draft.displayName || undefined,
             widgets: editWidgets.map(stripReadOnly),
             overflow: editOverflow,
@@ -311,7 +321,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     try {
       const base = resolveBaseUrl();
       const body: Record<string, unknown> = {
-        match: editMatch,
+        match: cleanMatch(deckMatch),
         widgets: editWidgets.map(stripReadOnly),
         overflow: editOverflow,
       };
@@ -346,7 +356,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
       setSaveError(String(e));
       setSaveStatus("error");
     }
-  }, [isNewDeck, selectedId, draft, editWidgets, editOverflow, editDisplayName, editTheme, editIcon, editJogstrip, editMatch]);
+  }, [isNewDeck, selectedId, draft, editWidgets, editOverflow, editDisplayName, editTheme, editIcon, editJogstrip, deckMatch]);
 
   const handleExit = useCallback(() => {
     if (isNewDeck) {
@@ -441,8 +451,12 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
       case "overflow":
         setEditOverflow(value as OverflowMode);
         break;
+      case "match":
+        if (isNewDeck) setDraft((d) => ({ ...d, match: value as string[] }));
+        else setEditMatch(value as string[]);
+        break;
     }
-  }, []);
+  }, [isNewDeck]);
 
   const handleSelectWidget = useCallback((index: number | null) => {
     setSelectedIndex(index);
@@ -501,11 +515,11 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     if (selectedDeck) {
       return {
         app: selectedDeck.display_name?.trim() || selectedDeck.id,
-        match: `match: ${selectedDeck.match.join(", ")}`,
+        match: `match: ${deckMatch.join(", ")}`,
       };
     }
     return null;
-  }, [isNewDeck, selectedDeck, draft]);
+  }, [isNewDeck, selectedDeck, draft, deckMatch]);
 
   const canSave = isNewDeck ? draft.match.length > 0 : !!selectedId;
 
@@ -642,6 +656,9 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
               icon: editIcon,
               jogstrip: editJogstrip,
               overflow: editOverflow,
+              // Hidden while the creation form is up: the deck behind it
+              // isn't the one being made.
+              match: creationForm ? undefined : deckMatch,
             }}
             onWidgetChange={(w) => {
               if (selectedIndex != null) handleWidgetChange(selectedIndex, w);
@@ -714,20 +731,23 @@ function CreationFormView({
           placeholder="(optional, derived from match)"
         />
       </label>
-      {form.kind === "browser" && form.altMatch && (
+      {form.kind === "browser" && !!form.siteOptions?.length && (
         <div className="editor-creation-alt">
-          <span className="editor-creation-alt-label">or</span>
-          <button
-            type="button"
-            className="editor-creation-alt-btn"
-            onClick={() => {
-              onMatchChange(form.altMatch!);
-              onDisplayNameChange(form.altDisplayName!);
-            }}
-          >
-            Deck for {form.altDisplayName}
-            <code className="editor-creation-alt-code">{form.altMatch}</code>
-          </button>
+          <span className="editor-creation-alt-label">or a deck for this site</span>
+          {form.siteOptions.map((option) => (
+            <button
+              key={option.match}
+              type="button"
+              className="editor-creation-alt-btn"
+              onClick={() => {
+                onMatchChange(option.match);
+                onDisplayNameChange(option.displayName);
+              }}
+            >
+              Deck for {option.displayName}
+              <code className="editor-creation-alt-code">{option.match}</code>
+            </button>
+          ))}
         </div>
       )}
       <div className="editor-creation-actions">

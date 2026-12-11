@@ -93,6 +93,33 @@ async def test_put_save_canonical_re_read(tmp_path: Path) -> None:
         await server.scroll.close()
 
 
+async def test_put_save_adds_and_removes_extra_match_patterns(tmp_path: Path) -> None:
+    """The editor's pattern list: ``match[0]`` stays (it is the id), the
+    rest is a full replace. An added ``title:`` pattern takes effect."""
+    from deckd.decks import resolve_deck
+    from deckd.platform import AppInfo
+
+    server, ts = await _serve(tmp_path)
+    url = f"http://127.0.0.1:{ts.port}/decks/firefox"
+    try:
+        async with aiohttp.ClientSession() as http:
+            snap = {**_firefox_snapshot(), "match": ["firefox", "title:*Apple TV*"]}
+            async with http.put(url, json=snap) as r:
+                assert r.status == 200
+                assert (await r.json())["deck"]["match"] == ["firefox", "title:*Apple TV*"]
+            server.reload_decks()
+            tab = AppInfo(app_id="chromium", wm_class="chromium", title="Watch Dark Matter - Apple\u00a0TV")
+            assert resolve_deck(server.decks, tab).id == "firefox"
+
+            async with http.put(url, json=_firefox_snapshot()) as r:
+                assert r.status == 200
+            server.reload_decks()
+            assert server.decks["firefox"].match == ["firefox"]
+    finally:
+        await ts.close()
+        await server.scroll.close()
+
+
 async def test_put_save_404_unknown_id(tmp_path: Path) -> None:
     server, ts = await _serve(tmp_path)
     port = ts.port

@@ -12,6 +12,9 @@ interface DeckFields {
   icon?: IconRef | null;
   jogstrip?: boolean;
   overflow?: "clip" | "shrink-to-fit";
+  /** The deck's match patterns. ``match[0]`` is the deck's id and is
+   * fixed once created (the daemon rejects a change as a rename). */
+  match?: string[];
 }
 
 type Props = {
@@ -63,6 +66,12 @@ export function PropertiesPanel({
             placeholder="(derived from match)"
           />
         </label>
+        {deckFields.match && deckFields.match.length > 0 && (
+          <MatchField
+            match={deckFields.match}
+            onChange={(match) => onDeckFieldChange("match", match)}
+          />
+        )}
         <label className="prop-field">
           <span className="prop-field-label">Theme</span>
           <input
@@ -538,6 +547,70 @@ function MetricsEditor({
       {metrics.length === 0 && (
         <p className="prop-field-note">No metrics yet.</p>
       )}
+    </div>
+  );
+}
+
+/** The deck's match patterns: which apps and sites show this deck. The
+ * first is the deck's id, so it is shown but not editable; the rest can be
+ * changed, removed, or added to (e.g. a broader ``title:*Apple TV*`` on a
+ * deck first made from one page's title). Blank rows are dropped on save. */
+function MatchField({
+  match,
+  onChange,
+}: {
+  match: string[];
+  onChange: (match: string[]) => void;
+}) {
+  const [main, ...extra] = match;
+  const setExtra = (next: string[]) => onChange([main, ...next]);
+  return (
+    <div className="prop-section">
+      <div className="prop-section-header">
+        <span className="prop-section-title">Shows for</span>
+        <button
+          type="button"
+          className="prop-field-btn prop-field-btn-add"
+          aria-label="add pattern"
+          onClick={() => setExtra([...extra, ""])}
+        >
+          Add
+        </button>
+      </div>
+      <div className="prop-field-match-row">
+        <input
+          className="prop-field-input"
+          type="text"
+          value={main}
+          readOnly
+          aria-label="main pattern"
+          title="The deck's first pattern is its id and can't be changed"
+        />
+      </div>
+      {extra.map((token, i) => (
+        <div key={i} className="prop-field-match-row">
+          <input
+            className="prop-field-input"
+            type="text"
+            value={token}
+            aria-label={`pattern ${i + 2}`}
+            placeholder="e.g. title:*Apple TV*"
+            onChange={(e) => setExtra(extra.map((t, j) => (j === i ? e.target.value : t)))}
+          />
+          <button
+            type="button"
+            className="prop-field-btn prop-field-btn-remove"
+            aria-label={`remove pattern ${i + 2}`}
+            onClick={() => setExtra(extra.filter((_, j) => j !== i))}
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+      ))}
+      <p className="prop-field-note">
+        An app name (<code>firefox</code>) or a website&apos;s tab title
+        (<code>title:*YouTube*</code>, where <code>*</code> matches anything).
+      </p>
     </div>
   );
 }
