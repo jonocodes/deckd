@@ -473,8 +473,8 @@ def load_deck(path: Path) -> Deck:
             deck=_identify_deck(data, path),
             widget=_identify_widget(data, exc.errors()),
         ) from exc
-    if deck.match:
-        deck.id = deck.match[0]
+    # An ``id:`` key in the file is ignored (ADR-0016).
+    deck.id = path.stem
     return deck
 
 
@@ -482,6 +482,9 @@ DEFAULT_DECK_ID = "default"
 
 
 class DeckStore:
+    """A deck's id is its file's stem (ADR-0016): ``apple-tv.yaml`` is
+    ``apple-tv``. A deck with no match patterns never shows for a focused app
+    but can still be pinned or picked by id."""
 
     def __init__(
         self,
@@ -490,8 +493,8 @@ class DeckStore:
         source_paths: dict[str, Path] | None = None,
     ) -> None:
         self._decks = list(decks)
-        # Keyed by id because filenames don't derive from ids
-        # (``tilix.yaml`` holds ``com.gexperts.Tilix``).
+        # Keyed by id rather than re-deriving ``<id>.yaml``: the file may be
+        # ``.yml`` or live in the platform overlay directory.
         self._source_paths: dict[str, Path] = dict(source_paths) if source_paths else {}
 
     @property
@@ -511,8 +514,9 @@ class DeckStore:
         raise KeyError(deck_id)
 
     def resolve_id(self, name: str) -> str | None:
-        """For the ``?deck=<name>`` demo pin, where people type a friendly
-        name (``tilix``) rather than the id (``com.gexperts.Tilix``)."""
+        """For the ``?deck=<name>`` pin and ``POST /deck/<name>``, where people
+        type a friendly name (``Tilix``) or a pre-ADR-0016 id (the deck's first
+        pattern, ``com.gexperts.Tilix``) rather than the id (``tilix``)."""
         for deck in self._decks:
             if deck.id == name:
                 return deck.id
@@ -524,6 +528,11 @@ class DeckStore:
         return None
 
     def default(self) -> Deck:
+        # By file name first (ADR-0016): its patterns are editable, so
+        # ``default`` may no longer be among them.
+        for deck in self._decks:
+            if deck.id == DEFAULT_DECK_ID:
+                return deck
         for deck in self._decks:
             if "default" in deck.match:
                 return deck
@@ -597,12 +606,28 @@ def load_decks(
     decks_dir: Path, overlay_dir: Path | None = None
 ) -> DeckStore:
     """The platform overlay loads first, so with first-match-wins resolution
-    its decks shadow base decks for the same app, not just same-id ones."""
+    its decks shadow base decks for the same app, not just same-id ones.
+    ``x.yaml`` and ``x.yml`` in one directory would share an id; the second is
+    skipped."""
     if not decks_dir.is_dir():
         raise SystemExit(f"decks directory not found: {decks_dir}")
 
     decks: list[Deck] = []
     source_paths: dict[str, Path] = {}
+
+    def _deck_files(directory: Path) -> list[Path]:
+        seen: dict[str, Path] = {}
+        for path in sorted(directory.glob("*.y*ml")):
+            if path.suffix not in {".yaml", ".yml"}:
+                continue
+            if path.stem in seen:
+                log.warning(
+                    "skipping %s: deck %r is already defined by %s",
+                    path, path.stem, seen[path.stem].name,
+                )
+                continue
+            seen[path.stem] = path
+        return list(seen.values())
 
     def _record(deck: Deck, path: Path) -> None:
         decks.append(deck)
@@ -610,16 +635,12 @@ def load_decks(
             source_paths[deck.id] = path
 
     if overlay_dir is not None and overlay_dir.is_dir():
-        for path in sorted(overlay_dir.glob("*.y*ml")):
-            if path.suffix not in {".yaml", ".yml"}:
-                continue
+        for path in _deck_files(overlay_dir):
             deck = load_deck(path)
             _record(deck, path)
 
     overlay_ids = {deck.id for deck in decks if deck.id}
-    for path in sorted(decks_dir.glob("*.y*ml")):
-        if path.suffix not in {".yaml", ".yml"}:
-            continue
+    for path in _deck_files(decks_dir):
         deck = load_deck(path)
         if deck.id and deck.id in overlay_ids:
             log.info(
@@ -641,15 +662,15 @@ _SLUG_DASH_RUN = re.compile(r"-{2,}")
 
 
 def slugify_deck_id(match_token: str) -> str:
-    """Filename stem for a deck from ``match[0]``; dots are kept so
-    reverse-DNS ids stay readable."""
+    """Filename stem (= deck id) for a new deck, from its ``display_name`` or
+    ``match[0]``; dots are kept so reverse-DNS names stay readable."""
     slug = match_token.casefold()
     slug = _SLUG_NON_SAFE.sub("-", slug)
     slug = _SLUG_DASH_RUN.sub("-", slug)
     slug = slug.strip("-")
     if not slug:
         raise ValueError(
-            f"cannot derive a filename from match[0]={match_token!r}: "
+            f"cannot derive a filename from {match_token!r}: "
             f"it slugifies to the empty string"
         )
     return slug
@@ -796,7 +817,7 @@ def reconcile_and_write_deck(path: Path, snapshot: dict) -> None:
 
 
 def _snapshot_for_disk(snapshot: dict) -> dict:
-    """Drop ``id``: on disk it is always derived from ``match[0]``."""
+    """Drop ``id``: on disk it is always the file name (ADR-0016)."""
     cleaned = dict(snapshot)
     cleaned.pop("id", None)
     return cleaned

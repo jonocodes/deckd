@@ -138,7 +138,6 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
   const [editIcon, setEditIcon] = useState<Icon | null>(null);
   const [editJogstrip, setEditJogstrip] = useState<boolean>(true);
   // ``null`` = unedited, so save sends the deck's full pattern list.
-  // ``activeDeck.app`` is only ``match[0]`` and would drop the rest.
   const [editMatch, setEditMatch] = useState<string[] | null>(null);
 
   // null selects the deck-level fields.
@@ -337,6 +336,28 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
       setSaveStatus("error");
     }
   }, [isNewDeck, selectedId, draft, editWidgets, editOverflow, editDisplayName, editTheme, editIcon, editJogstrip, deckMatch]);
+
+  // Rename the deck's file (ADR-0016). Unsaved edits stay in the editor:
+  // the selection effect is told to skip re-initialising from the list.
+  const handleRename = useCallback(async (newId: string): Promise<string | null> => {
+    if (!selectedId || isNewDeck) return "Save the deck first";
+    try {
+      const res = await fetch(`${resolveBaseUrl()}/decks/${encodeURIComponent(selectedId)}/rename`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({ id: newId }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !body.ok) return body.error || `Status ${res.status}`;
+    } catch (e) {
+      return String(e);
+    }
+    const oldId = selectedId;
+    pickerSkipRef.current = true;
+    setDecks((prev) => prev.map((d) => (d.id === oldId ? { ...d, id: newId } : d)));
+    setSelectedId(newId);
+    return null;
+  }, [selectedId, isNewDeck]);
 
   const handleExit = useCallback(() => {
     if (isNewDeck) {
@@ -643,6 +664,8 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
               if (selectedIndex != null) handleWidgetChange(selectedIndex, w);
             }}
             onDeckFieldChange={handleDeckFieldChange}
+            deckId={!isNewDeck && !creationForm ? selectedId : null}
+            onRename={handleRename}
             onDeleteWidget={
               selectedIndex != null
                 ? () => handleDeleteWidget(selectedIndex)

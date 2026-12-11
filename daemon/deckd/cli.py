@@ -44,7 +44,7 @@ def main() -> None:
     sub.add_parser("decks")
     deck_parser = sub.add_parser("deck")
     deck_parser.add_argument(
-        "deck_id", help="Deck id (its first match token), e.g. firefox or default"
+        "deck_id", help="Deck id (its file name), display name or match pattern, e.g. firefox or default"
     )
 
     args = parser.parse_args()

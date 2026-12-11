@@ -108,3 +108,9 @@ Releases are tagged `vYYYYMMDD.N` (the UTC date as one integer; N counts release
 [0015-app-state-from-accessibility.md](0015-app-state-from-accessibility.md)
 
 A button can mirror an app toggle: `control:` is a glob over the app's toggle labels (lit while checked) and `variants:` are other faces for the same slot. The daemon reads them over AT-SPI with `dbus-fast` (no plug-ins, Linux only), pushes `widget_state {deck, widgets: [{id, face, active}]}`, and runs the action of the face on screen. First user: GIMP's toolbox. Builds the per-widget state ADR-0005 anticipated.
+
+## 0016 — A deck's id is its file name, not its first match pattern
+
+[0016-deck-id-is-file-name.md](0016-deck-id-is-file-name.md)
+
+`apple-tv.yaml` is deck `apple-tv`. Match patterns become a plain, fully editable list; decks can be renamed (a file rename) and can share a first pattern. Old `match[0]` names still resolve wherever a person types a deck name.
