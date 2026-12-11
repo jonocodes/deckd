@@ -34,7 +34,9 @@ scripts/smoke.py   End-to-end test that boots the daemon over WS, clicks every b
 
 A deck normally claims a desktop app by putting its `app_id`/`wm_class` in the
 `match:` list. A deck can also claim a **website** with a `title:` token — a
-case-insensitive glob matched against the focused browser's *window title*:
+case-insensitive glob matched against the focused browser's *window title*
+(any whitespace, including the non-breaking spaces some sites put in their
+titles, matches a plain space):
 
 ```yaml
 match:
