@@ -9,6 +9,7 @@ import type { PaletteKind } from "./EditorPalette";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { getAuthHeaders } from "./http-auth";
 import { siteOptions } from "./siteTitle";
+import { DECK_TEMPLATES } from "./deckTemplates";
 import type { SiteOption } from "./siteTitle";
 
 /** Mint a collision-free id for a new widget: ``<kind>-<n>`` with the
@@ -175,6 +176,9 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
   });
   const [creationMatchInput, setCreationMatchInput] = useState(() => creationForm?.match ?? "");
   const [creationDisplayNameInput, setCreationDisplayNameInput] = useState(() => creationForm?.displayName ?? "");
+  // What a new deck starts from (#215): "empty", "template:<id>" or
+  // "copy:<deck id>".
+  const [creationStartFrom, setCreationStartFrom] = useState("empty");
 
   const isNewDeck = selectedId === NEW_DECK_SENTINEL;
 
@@ -249,6 +253,13 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
   }, [mockDecks]);
 
   const selectedDeck = decks.find((entry) => entry.id === selectedId) ?? null;
+  const startFromOptions = useMemo(() => [
+    { value: "empty", label: "Empty" },
+    ...DECK_TEMPLATES.map((t) => ({ value: `template:${t.id}`, label: t.name })),
+    ...decks
+      .filter((d) => d.id !== EDITOR_VIEW_ID)
+      .map((d) => ({ value: `copy:${d.id}`, label: `Copy of ${d.display_name?.trim() || d.id}` })),
+  ], [decks]);
   const deckMatch = useMemo(
     () => isNewDeck
       ? draft.match
@@ -385,6 +396,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     });
     setCreationMatchInput("");
     setCreationDisplayNameInput("");
+    setCreationStartFrom("empty");
   }, []);
 
   // Confirm creation: enter new-deck editing mode with the entered tokens.
@@ -399,17 +411,27 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     const displayName = creationDisplayNameInput.trim() || match;
     setDraft({ match: [match], displayName });
     setSelectedId(NEW_DECK_SENTINEL);
-    setEditWidgets([]);
-    setEditOverflow("shrink-to-fit");
+    // A copy takes the source deck's widgets and look, never its match
+    // patterns (the new deck's first pattern is its own id); a template
+    // only supplies widgets. Everything is cloned so edits can't reach
+    // the source (#215).
+    const copyOf = creationStartFrom.startsWith("copy:")
+      ? decks.find((d) => d.id === creationStartFrom.slice("copy:".length))
+      : undefined;
+    const template = creationStartFrom.startsWith("template:")
+      ? DECK_TEMPLATES.find((t) => t.id === creationStartFrom.slice("template:".length))
+      : undefined;
+    setEditWidgets(deepCloneWidgets(copyOf?.widgets ?? template?.widgets ?? []));
+    setEditOverflow((copyOf?.overflow as OverflowMode) ?? "shrink-to-fit");
     setEditDisplayName(displayName);
-    setEditTheme("");
-    setEditIcon(null);
-    setEditJogstrip(true);
+    setEditTheme(copyOf?.theme ?? "");
+    setEditIcon(copyOf?.icon ? structuredClone(copyOf.icon) : null);
+    setEditJogstrip(copyOf?.jogstrip ?? true);
     setSelectedIndex(null);
     setCreationForm(null);
     setSaveStatus("idle");
     initialisedRef.current = true;
-  }, [creationMatchInput, creationDisplayNameInput]);
+  }, [creationMatchInput, creationDisplayNameInput, creationStartFrom, decks]);
 
   const handleCreationCancel = useCallback(() => {
     setCreationForm(null);
@@ -619,6 +641,9 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
               displayNameInput={creationDisplayNameInput}
               onMatchChange={setCreationMatchInput}
               onDisplayNameChange={setCreationDisplayNameInput}
+              startFrom={creationStartFrom}
+              startFromOptions={startFromOptions}
+              onStartFromChange={setCreationStartFrom}
               onConfirm={handleCreateConfirm}
               onCancel={handleCreationCancel}
             />
@@ -684,6 +709,9 @@ function CreationFormView({
   displayNameInput,
   onMatchChange,
   onDisplayNameChange,
+  startFrom,
+  startFromOptions,
+  onStartFromChange,
   onConfirm,
   onCancel,
 }: {
@@ -692,6 +720,9 @@ function CreationFormView({
   displayNameInput: string;
   onMatchChange: (v: string) => void;
   onDisplayNameChange: (v: string) => void;
+  startFrom: string;
+  startFromOptions: { value: string; label: string }[];
+  onStartFromChange: (v: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -750,6 +781,18 @@ function CreationFormView({
           ))}
         </div>
       )}
+      <label className="editor-creation-field">
+        <span className="editor-creation-field-label">Start from</span>
+        <select
+          className="editor-creation-input"
+          value={startFrom}
+          onChange={(e) => onStartFromChange(e.target.value)}
+        >
+          {startFromOptions.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </select>
+      </label>
       <div className="editor-creation-actions">
         <button
           className="editor-creation-btn editor-creation-btn-primary"
