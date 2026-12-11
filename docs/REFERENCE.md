@@ -103,7 +103,7 @@ The daemon uses a single shared password for all clients:
 
 - **File:** `~/.config/deckd/password` (mode `0640`). First start generates a random 32-char password and logs it once at WARN.
 - **WebSocket:** Client sends `{"type": "hello", "password": "..."}` in the first frame. Invalid/auth-missing frames get `{"type": "error", "reason": "unauthorized"}` followed by a close (code `4401`).
-- **HTTP:** Control endpoints (`/reload`, `/deck/<id>`, `PUT /decks/<id>`, `POST /decks`, `/mpris/<row>/command`) require `X-Deckd-Password` header.
+- **HTTP:** Control endpoints (`/reload`, `/deck/<id>`, `PUT /decks/<id>`, `POST /decks`, `GET /keys`, `POST /actions/try`, `/mpris/<row>/command`) require `X-Deckd-Password` header.
 - **Bypass:** `--no-auth` disables all checks. `/health`, `/diag`, `/metrics`, `GET /decks`, and the art proxies are always open (read-only, no secret leak).
 - **Rotation:** Edit the password file and restart the daemon.
 
@@ -126,6 +126,8 @@ All are read-only and unauthenticated unless noted.
 | `POST /deck/<id>` | **Auth.** Force-switch all clients to the named deck (runtime override, not sticky; singular `/deck` to distinguish from the write API below). |
 | `PUT /decks/<id>` | **Auth.** Idempotent full-snapshot save of an existing deck (issue #84). URL `<id>` must equal `match[0]`; `409` on a `match[0]` change (rename). `400` sanitized structured Pydantic errors (`loc`/`msg`/`type` only); `404` unknown id. `200` echoes the canonical re-read (`{ok, deck}`); atomic temp-write + `os.replace`, natural `watchfiles` reload. |
 | `POST /decks` | **Auth.** Create-on-first-save (issue #99). Body = a full deck snapshot; id/filename derived from slugified `match[0]`; `409` if the id (or slugified filename) already exists; `400` on validation failure / empty `match`; `200` echoes the canonical re-read. |
+| `GET /keys` | **Auth.** Key names the key-combo parser understands: `{ok, modifiers, keys}` (issue #214). The editor autocompletes from it and flags unknown tokens. |
+| `POST /actions/try` | **Auth.** Run an unsaved action once against the focused window (the editor's **Try it**, issue #214). Body `{"action": {...}}`, validated as a deck action. `200 {ok: true}` once sent (a shell command's exit status isn't awaited, as with a press); `400` invalid action or unknown key tokens (`unknown_keys`); `403` OS permission refused (macOS); `423` desktop locked. Recorded in `/actions/recent` as widget `editor:try`. |
 | `POST /mpris/<row>/command` | **Auth.** Dispatch a play-pause/next/previous command to the named MPRIS row. |
 | `GET /media/<widget_id>/art` | Proxy VLC album art. |
 | `GET /mpris/<row_id>/art` | Proxy MPRIS album art. |

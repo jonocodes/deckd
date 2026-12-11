@@ -1703,3 +1703,38 @@ describe("Editor — creation form hides the pattern list", () => {
     expect(screen.queryByLabelText("main pattern")).toBeNull();
   });
 });
+
+describe("Editor — key names from the daemon (#214)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("flags an unknown key in a widget's action, and offers Try it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => url.endsWith("/keys")
+        ? { ok: true, modifiers: ["ctrl"], keys: ["t", "space"] }
+        : { ok: true, decks: [{ id: "app", match: ["app"], widgets: [{ id: "b", kind: "button", label: "B", action: { key: "ctrl+mute" } }] }] },
+    })));
+    render(<Editor deck={null} send={send} onExit={onExit} />);
+    await waitFor(() => expect(document.querySelector('[data-widget-id="b"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-widget-id="b"]')!);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Unknown key: mute/);
+    expect(screen.getByRole("button", { name: "Try it" })).toBeTruthy();
+  });
+
+  it("hides Try it in demo mode", () => {
+    render(
+      <Editor
+        deck={{ type: "deck", app: "firefox", jogstrip_enabled: true, widgets: [{ id: "new-tab", kind: "button" as const, action: { key: "ctrl+t" } }] }}
+        send={send}
+        onExit={onExit}
+        mockDecks={MOCK_DECKS}
+      />,
+    );
+    fireEvent.click(document.querySelector('[data-widget-id="new-tab"]')!);
+    expect(screen.getByText("Key combo")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try it" })).toBeNull();
+  });
+});

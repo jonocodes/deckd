@@ -21,8 +21,16 @@ from pydantic import ValidationError
 from . import __version__
 from . import protocol as p
 from .actions import ActionContext, MacroOutcome, execute as run_action
-from .input import PermissionDenied, ScrollController, parse_key_combo, text_to_combos
+from .input import (
+    PermissionDenied,
+    ScrollController,
+    key_names,
+    parse_key_combo,
+    text_to_combos,
+    unknown_key_tokens,
+)
 from .decks import (
+    Action,
     Deck,
     DeckLoadError,
     DeckStore,
@@ -33,6 +41,7 @@ from .decks import (
     reconcile_and_write_deck,
     resolve_deck,
     slugify_deck_id,
+    Widget,
 )
 from .media import MediaManager, MediaState, effective_art_token
 from .mpris import (
@@ -69,7 +78,7 @@ if TYPE_CHECKING:
 
     from .bind import ResolvedBind
     from .input import KeySink
-    from .decks import Action, Macro, Widget
+    from .decks import Macro
     from .platform import AppInfo, PlatformBackend, SensorManager, SensorReading, SessionState, WindowInfo
 
 from . import PASSWORD_HEADER
@@ -2082,6 +2091,10 @@ class Server:
         # structured errors, and the canonical re-read echo are shared.
         self.app.router.add_put("/decks/{deck_id}", self._put_deck)
         self.app.router.add_post("/decks", self._post_deck)
+        # Editor helpers (issue #214): the key names the parser accepts, and
+        # a one-off run of an unsaved action. Same auth gate as the writes.
+        self.app.router.add_get("/keys", self._keys)
+        self.app.router.add_post("/actions/try", self._try_action)
         # Album-art proxy. Deliberately unauthenticated (art is low-value and
         # an <img> tag can't carry the password header): the daemon fetches
         # the current item's art from VLC's own HTTP interface and streams it
@@ -2535,6 +2548,87 @@ class Server:
                 status=409,
             )
         return self._write_and_echo(path, snapshot)
+
+    async def _keys(self, req: web.Request) -> web.Response:
+        """``GET /keys`` — key names for the editor's key-combo field (#214)."""
+        if not self._http_authorized(req):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        return web.json_response({"ok": True, **key_names()})
+
+    async def _try_action(self, req: web.Request) -> web.Response:
+        """``POST /actions/try`` — run an unsaved action once (issue #214).
+
+        Body: ``{"action": {...}}``, validated as a deck :class:`Action`.
+        It runs against whatever has desktop focus, exactly as a press
+        would, so the editor's "Try it" shows whether a key works before
+        the deck is saved. No new privilege: an authed client can already
+        save any action through ``PUT /decks``.
+
+        Unlike a press, unknown key tokens are refused (``400`` with
+        ``unknown_keys``) rather than silently dropped, and the lock gate
+        answers ``423``. ``ok`` means the action was sent; a shell command's
+        own exit status isn't awaited, as with a press.
+        """
+        if not self._http_authorized(req):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        try:
+            body = await req.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "request body must be JSON"}, status=400)
+        raw = body.get("action") if isinstance(body, dict) else None
+        if not isinstance(raw, dict):
+            return web.json_response({"ok": False, "error": "body must be {\"action\": {...}}"}, status=400)
+        try:
+            action = Action.model_validate(raw)
+        except ValidationError as exc:
+            return _validation_failed(exc)
+        if action.key is not None:
+            unknown = unknown_key_tokens(action.key)
+            if unknown:
+                return web.json_response(
+                    {"ok": False, "error": f"unknown key: {', '.join(unknown)}", "unknown_keys": unknown},
+                    status=400,
+                )
+        if self._lock_gate_active():
+            return web.json_response({"ok": False, "error": "the desktop is locked"}, status=423)
+        widget = Widget(id="editor:try", kind="button", action=action)
+        primitive, command_text = _action_primitive(action)
+
+        async def _no_deck_push() -> None:
+            return None
+
+        ctx = ActionContext(
+            send_deck=_no_deck_push,
+            get_current_deck=lambda: self._current_deck,
+            current_app=self._current_app_id,
+            key_sink=self.key_sink,
+            dbus_bus_factory=self.dbus_bus_factory,
+            focus_backend=self.focus_backend,
+        )
+        try:
+            await run_action(widget, ctx)
+        except PermissionDenied as exc:
+            outcome, error, status = "permission_denied", exc.message, 403
+        except Exception as exc:  # noqa: BLE001 — report, don't 500
+            log.warning("try action failed: %s", exc)
+            outcome, error, status = "error", str(exc) or type(exc).__name__, 500
+        else:
+            outcome, error, status = "ok", None, 200
+        self.metrics.record_action(primitive, outcome)
+        self.recent_actions.add(
+            ActionRecord(
+                ts=time.time(),
+                deck_id=self._current_app_id,
+                widget_id="editor:try",
+                primitive=primitive,
+                outcome=outcome,
+                command_text=command_text,
+                error=error,
+            )
+        )
+        if error is not None:
+            return web.json_response({"ok": False, "error": error}, status=status)
+        return web.json_response({"ok": True})
 
     async def _post_deck(self, req: web.Request) -> web.Response:
         """``POST /decks`` — create-on-first-save (issue #99).

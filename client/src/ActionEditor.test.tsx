@@ -94,3 +94,52 @@ describe("ActionEditor", () => {
     expect((screen.getByPlaceholderText("https://...") as HTMLInputElement).value).toBe("https://example.com");
   });
 });
+
+describe("ActionEditor — key help and Try it (#214)", () => {
+  afterEach(cleanup);
+
+  const NAMES = { modifiers: ["ctrl", "shift"], keys: ["a", "f", "f1", "space"] };
+
+  it("flags a key the daemon doesn't know", () => {
+    render(<ActionEditor action={{ key: "ctrl+mute" }} onChange={vi.fn()} keyNames={NAMES} />);
+    expect(screen.getByRole("alert").textContent).toMatch(/Unknown key: mute/);
+  });
+
+  it("doesn't flag known keys, or anything when the names aren't loaded", () => {
+    const { rerender } = render(<ActionEditor action={{ key: "ctrl+f" }} onChange={vi.fn()} keyNames={NAMES} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<ActionEditor action={{ key: "ctrl+mute" }} onChange={vi.fn()} keyNames={null} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("suggests completions for the key being typed", () => {
+    render(<ActionEditor action={{ key: "ctrl+f" }} onChange={vi.fn()} keyNames={NAMES} />);
+    const input = screen.getByPlaceholderText("e.g. ctrl+t") as HTMLInputElement;
+    const list = document.getElementById(input.getAttribute("list")!)!;
+    expect([...list.querySelectorAll("option")].map((o) => o.value)).toEqual(["ctrl+f", "ctrl+f1"]);
+  });
+
+  it("Try it runs the current action and shows the result", async () => {
+    const onTry = vi.fn().mockResolvedValue({ ok: true });
+    render(<ActionEditor action={{ key: "space" }} onChange={vi.fn()} keyNames={NAMES} onTry={onTry} />);
+    fireEvent.click(screen.getByRole("button", { name: "Try it" }));
+    expect(onTry).toHaveBeenCalledWith({ key: "space" });
+    expect(await screen.findByText("Sent to the focused window")).toBeTruthy();
+  });
+
+  it("Try it shows the daemon's error", async () => {
+    const onTry = vi.fn().mockResolvedValue({ ok: false, error: "the desktop is locked" });
+    render(<ActionEditor action={{ key: "space" }} onChange={vi.fn()} onTry={onTry} />);
+    fireEvent.click(screen.getByRole("button", { name: "Try it" }));
+    expect(await screen.findByText("the desktop is locked")).toBeTruthy();
+  });
+
+  it("Try it is disabled while a key is unknown, and hidden without a daemon", () => {
+    const { rerender } = render(
+      <ActionEditor action={{ key: "ctrl+mute" }} onChange={vi.fn()} keyNames={NAMES} onTry={vi.fn()} />,
+    );
+    expect((screen.getByRole("button", { name: "Try it" }) as HTMLButtonElement).disabled).toBe(true);
+    rerender(<ActionEditor action={{ key: "space" }} onChange={vi.fn()} keyNames={NAMES} />);
+    expect(screen.queryByRole("button", { name: "Try it" })).toBeNull();
+  });
+});

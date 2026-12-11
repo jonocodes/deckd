@@ -2951,6 +2951,32 @@ select.prop-field-input {
   font-size: 12px;
 }
 
+/* Action header: "Try it" beside the remove button (#214). */
+.prop-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prop-field-btn-try {
+  color: #58a6ff;
+  border-color: #58a6ff;
+  background: transparent;
+}
+
+.prop-field-btn-try:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.prop-field-warn {
+  color: #f0883e;
+}
+
+.prop-field-ok {
+  color: #3fb950;
+}
+
 .prop-field-match-row {
   display: flex;
   align-items: center;
