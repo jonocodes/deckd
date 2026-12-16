@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {activeWindowPayload, resolveWindowActors, windowPayload} from "../packaging/gnome-shell/deckd-focus@local/wire-shape.js";
+import {activeWindowPayload, mostRecentlyUsedFirst, resolveWindowActors, windowPayload} from "../packaging/gnome-shell/deckd-focus@local/wire-shape.js";
 
 const fixture = JSON.parse(fs.readFileSync(new URL("../tests/fixtures/focus-wire.json", import.meta.url)));
 const schema = JSON.parse(fs.readFileSync(new URL("../tests/fixtures/focus-wire.schema.json", import.meta.url)));
@@ -78,3 +78,33 @@ assert.deepEqual(
   "returns [] when no enumeration API is present",
 );
 assert.equal(missedCount, 1, "warns exactly once per call when the API is missing");
+
+// mostRecentlyUsedFirst: the ListWindows order the daemon relies on when
+// several windows match one player (#233) or deck identity. Actors arrive
+// in stacking order, bottom first — not use order.
+const row = (id, userTime) => ({entry: {window_id: id}, userTime});
+const ids = (entries) => entries.map((e) => e.window_id);
+
+// Two Firefox windows, A used last (newest user time) but B stacked above
+// it, and a terminal holding focus: focused first, then A before B.
+assert.deepEqual(
+  ids(mostRecentlyUsedFirst(
+    [row("firefox-A", 300), row("terminal", 100), row("firefox-B", 200)],
+    "terminal",
+  )),
+  ["terminal", "firefox-A", "firefox-B"],
+  "focused first, then newest user time first — not stacking order",
+);
+
+// Equal (or missing) user times fall back to stacking order, topmost first.
+assert.deepEqual(
+  ids(mostRecentlyUsedFirst([row("bottom", 0), row("middle", null), row("top", 0)], null)),
+  ["top", "middle", "bottom"],
+  "ties break topmost-first",
+);
+
+// No focused window: pure user-time order.
+assert.deepEqual(
+  ids(mostRecentlyUsedFirst([row("old", 5), row("new", 9)], null)),
+  ["new", "old"],
+);

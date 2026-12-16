@@ -525,8 +525,12 @@ class PlatformBackend:
         list simply stays in its "unsupported on this platform" empty
         state (issue #120, decision 8).
 
-        The yielded snapshot is MRU-ordered (most-recently-focused
-        first) by the backend's own comparator. The per-window
+        The yielded snapshot is most-recently-used first: the focused
+        window, then the rest by last use (GNOME: ``get_user_time()``,
+        as Mutter's own alt-tab list; KDE: stacking order, topmost
+        first; macOS: front-to-back). Callers that take the first
+        matching window (``raise_app``, the now-playing raise, #233)
+        rely on it. The per-window
         ``window_id`` is the platform's stable underlying id (e.g.
         ``Meta.Window.get_id()`` on GNOME, stringified for transport)
         — stable for the window's lifetime, opaque to the daemon and

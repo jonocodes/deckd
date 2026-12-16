@@ -65,3 +65,29 @@ export function windowPayload(metaWindow, callOrNull, sandboxedAppId) {
     pid: positivePid(callOrNull(metaWindow, "get_pid")),
   };
 }
+
+// Order the ListWindows snapshot most-recently-used first (#119, #233).
+//
+// ``rows`` is ``[{entry, userTime}]`` in ``get_window_actors()`` order,
+// which is Mutter's stacking order, bottom first — NOT use order. The
+// focused window leads; the rest sort by ``Meta.Window.get_user_time()``
+// newest first, the same key Mutter's own MRU list (``mru_cmp`` behind
+// ``get_tab_list``) uses. Equal times (e.g. windows never interacted
+// with, time 0) fall back to stacking order, topmost first. The daemon
+// relies on this order when several windows match one player or deck
+// identity: the first match is the one the user was in last.
+export function mostRecentlyUsedFirst(rows, focusedId) {
+  const ranked = rows.map((row, stackIndex) => ({
+    entry: row.entry,
+    userTime: Number.isFinite(row.userTime) ? row.userTime : 0,
+    stackIndex,
+  }));
+  ranked.sort((a, b) => {
+    const aFocused = focusedId !== null && a.entry.window_id === focusedId;
+    const bFocused = focusedId !== null && b.entry.window_id === focusedId;
+    if (aFocused !== bFocused) return aFocused ? -1 : 1;
+    if (a.userTime !== b.userTime) return b.userTime - a.userTime;
+    return b.stackIndex - a.stackIndex;
+  });
+  return ranked.map((row) => row.entry);
+}

@@ -1482,6 +1482,12 @@ opening and closing). Things to know:
 - **Window pids** need the GNOME extension at version 7 or later (or
   the current KWin script). An older one still works; matching just
   skips the pid step.
+- **Which window when several match.** The extension lists windows
+  focused first, then by last use (the same order as GNOME's alt-tab);
+  the KWin script lists them focused first, then topmost first. Before
+  GNOME extension version 7 and KWin script 1.1, only the focused
+  window was in order and the rest came in stacking or creation order,
+  so a browser could bring forward a window buried at the back.
 
 Per-player volume is being added to this view in the follow-ups of epic #225
 (design: [docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)).

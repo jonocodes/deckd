@@ -111,10 +111,11 @@ def match_player_window(
 ) -> "WindowInfo | None":
     """The open window that belongs to the player, or ``None``.
 
-    Strongest key first; within a key, the first window wins (snapshots
-    are most-recently-used first, so a browser with several windows
-    raises the one used last — it may not be the window holding the
-    playing tab):
+    Strongest key first; within a key, the first window wins. The
+    focus backends order the snapshot most-recently-used first (focused
+    window, then by last use — see ``PlatformBackend.watch_windows``), so a
+    browser with several windows raises the one used last; it may not
+    be the window holding the playing tab:
 
     1. ``pid`` — the bus owner's process owns the window. Only when the
        window list carries pids (a current GNOME extension / KWin script).
