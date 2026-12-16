@@ -135,7 +135,7 @@
   <h1>Now playing — list + expanded player (mockup)</h1>
   <p>Tap a row to open its expanded player; <b>‹ Players</b> goes back. Row buttons work in place.
      Use the Capabilities panel to flip the open player's MPRIS flags and watch controls hide or disable.
-     Players and capability presets are illustrative, not a support claim.</p>
+     Players are illustrative; capability presets follow docs/research/mpris-capabilities.md.</p>
 </header>
 <main>
   <div class="phone">
@@ -186,8 +186,9 @@ const ICON = {
 };
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
-// Illustrative players. `caps` mirrors the MPRIS flags the real daemon would
-// forward; `length` null = no mpris:length (live / unknown).
+// Illustrative players, with capabilities shaped by
+// docs/research/mpris-capabilities.md. `caps` mirrors what the daemon would
+// forward after gating; `length` null = no mpris:length (live / unknown).
 const players = [
   { id: "spotify", app: "Spotify", title: "Open Roads", artist: "The Long Weekend", album: "Highway Songs",
     track: 3, color: "linear-gradient(135deg,#1db954,#0b5d2a)", glyph: "♫", length: 245, pos: 83, playing: true,
@@ -196,7 +197,9 @@ const players = [
   { id: "firefox-yt", app: "Firefox — YouTube", title: "The Final Fantasy House | Down the Rabbit Hole", artist: "Fredrik Knudsen",
     album: "", color: "linear-gradient(135deg,#ef4444,#7f1d1d)", glyph: "▶", length: 2406, pos: 2016, playing: false,
     volume: 100, rate: 1,
-    caps: { control: true, seek: true, next: false, prev: false, raise: true, volume: true, rate: true, length: true } },
+    // Per docs/research/mpris-capabilities.md: browsers expose no usable
+    // speed control, and volume is hidden for browser players (decided).
+    caps: { control: true, seek: true, next: false, prev: false, raise: true, volume: false, rate: false, length: true } },
   { id: "mpv", app: "mpv", title: "Signals, lecture 4", artist: "MIT OCW", album: "6.003", track: 4,
     color: "linear-gradient(135deg,#7c3aed,#312e81)", glyph: "◉", length: 3010, pos: 640, playing: false,
     volume: 55, rate: 1.5,
