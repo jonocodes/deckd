@@ -1466,7 +1466,8 @@ daemon tries two ways, in order:
 With neither, the app name stays plain text: the button only appears
 while the daemon says it can raise the player (`can_raise` on the row's
 `media_state`, re-checked every second, so it follows the window
-opening and closing). Things to know:
+opening and closing). On a view-only player the button is shown but
+disabled, like the rest of its controls. Things to know:
 
 - **Locked screen.** Like every other window raise, it is refused
   while the desktop is locked (the phone shows the lock view; the

@@ -2245,9 +2245,15 @@ img[data-icon-source="desktop"] {
   height: 16px;
 }
 
-.nowplaying-raise:active {
+.nowplaying-raise:active:not(:disabled) {
   background: #2a333d;
   color: #7dd3fc;
+}
+
+/* View-only player (#232): the name stays readable, the raise is off. */
+.nowplaying-raise:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Big art: same ``ArtSlot`` as the row (the image fills it; the brand /

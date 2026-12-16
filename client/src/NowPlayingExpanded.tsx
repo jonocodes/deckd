@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { ChevronLeft, Monitor } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import { ArtSlot } from "./NowPlayingArt";
-import { isViewOnly } from "./nowplaying-gating";
+import { commandEnabled, isViewOnly } from "./nowplaying-gating";
 import { NowPlayingScrubber } from "./NowPlayingScrubber";
 import { NowPlayingSpeed } from "./NowPlayingSpeed";
 import {
@@ -111,7 +111,9 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
  * player's window is open, or it reports MPRIS ``CanRaise`` — #233) the name
  * is a "show on desktop" button that sends ``raise``. Otherwise it is plain
  * text, or nothing when the player publishes no name: a button that can't
- * do anything is hidden rather than left disabled. */
+ * do anything is hidden rather than left disabled. On a view-only player
+ * (``CanControl`` false, #232) the button is shown but disabled, like every
+ * other expanded-player control. */
 function ExpandedAppName({
   id,
   reading,
@@ -122,13 +124,17 @@ function ExpandedAppName({
   onCommand: (id: string, command: NowPlayingCommand) => void;
 }) {
   if (reading.can_raise === true) {
+    const enabled = commandEnabled(reading, "raise");
     return (
       <button
         type="button"
         className="nowplaying-raise"
         aria-label={`Show ${reading.app_name ?? "the player"} on the desktop`}
         title="Show on desktop"
-        onClick={() => onCommand(id, "raise")}
+        disabled={!enabled}
+        onClick={() => {
+          if (enabled) onCommand(id, "raise");
+        }}
       >
         <Monitor aria-hidden />
         <span>{reading.app_name ?? "Show on desktop"}</span>

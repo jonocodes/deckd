@@ -733,6 +733,18 @@ describe("NowPlayingCell — bring to front (issue #233)", () => {
     }
   });
 
+  it("disables the raise on a view-only player (CanControl false, #232)", () => {
+    const onCommand = vi.fn();
+    const player = openPlayer(
+      row("mpris.vlc", true, { app_name: "VLC media player", can_raise: true, can_control: false }),
+      onCommand,
+    );
+    const raise = within(player).getByRole("button", { name: "Show VLC media player on the desktop" });
+    expect(raise.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(raise);
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
   it("still offers the raise without an app name", () => {
     const onCommand = vi.fn();
     const player = openPlayer(row("mpris.mpv", true, { app_name: null, can_raise: true }), onCommand);

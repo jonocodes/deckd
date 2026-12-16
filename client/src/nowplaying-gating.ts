@@ -27,7 +27,7 @@ export function isViewOnly(reading: Pick<MediaReading, "can_control">): boolean 
  *
  * - ``CanControl`` false disables everything.
  * - Previous / next follow ``CanGoPrevious`` / ``CanGoNext``; the ±10 s skips
- *   follow ``CanSeek``.
+ *   follow ``CanSeek``; bring-to-front follows ``can_raise`` (#233).
  * - Play-pause is disabled when the action it would take isn't allowed:
  *   ``CanPause`` while playing, ``CanPlay`` while paused or stopped. An
  *   unknown playback state counts as not playing, matching the Play icon the
@@ -46,5 +46,10 @@ export function commandEnabled(reading: MediaReading, command: NowPlayingCommand
       return reading.can_seek !== false;
     case "play-pause":
       return reading.playing === true ? reading.can_pause !== false : reading.can_play !== false;
+    case "raise":
+      // Unlike the flags above, ``can_raise`` is the daemon's own verdict
+      // (#233: a matching window, or MPRIS ``CanRaise``), so only an
+      // explicit ``true`` makes it live.
+      return reading.can_raise === true;
   }
 }
