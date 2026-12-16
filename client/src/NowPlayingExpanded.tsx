@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Monitor } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import { ArtSlot } from "./NowPlayingArt";
 import { isViewOnly } from "./nowplaying-gating";
@@ -17,7 +17,7 @@ import {
  * list inside the now-playing chrome view (the bottom chrome stays). The
  * vertical order mirrors ``docs/mockups/nowplaying-expanded.html``:
  *
- *   header      ‹ Players · app name
+ *   header      ‹ Players · app name (a bring-to-front button, #233)
  *   [banner]    view-only notice
  *   art         big cover (same ``ArtSlot`` / art proxy as the row)
  *   meta        title / artist / album · track
@@ -71,8 +71,7 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
           <ChevronLeft aria-hidden />
           <span>Players</span>
         </button>
-        {/* #233 turns this into the bring-to-front button. */}
-        <ExpandedAppName reading={reading} />
+        <ExpandedAppName id={id} reading={reading} onCommand={onCommand} />
       </div>
       {isViewOnly(reading) ? (
         <p className="nowplaying-banner" role="note">
@@ -106,9 +105,36 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
   );
 }
 
-/** Header app name (MPRIS ``Identity``); omitted when the player publishes
- * none. */
-function ExpandedAppName({ reading }: { reading: MediaReading }) {
+/** Header app name (MPRIS ``Identity``).
+ *
+ * While the daemon says it can bring the player forward (``can_raise``: the
+ * player's window is open, or it reports MPRIS ``CanRaise`` — #233) the name
+ * is a "show on desktop" button that sends ``raise``. Otherwise it is plain
+ * text, or nothing when the player publishes no name: a button that can't
+ * do anything is hidden rather than left disabled. */
+function ExpandedAppName({
+  id,
+  reading,
+  onCommand,
+}: {
+  id: string;
+  reading: MediaReading;
+  onCommand: (id: string, command: NowPlayingCommand) => void;
+}) {
+  if (reading.can_raise === true) {
+    return (
+      <button
+        type="button"
+        className="nowplaying-raise"
+        aria-label={`Show ${reading.app_name ?? "the player"} on the desktop`}
+        title="Show on desktop"
+        onClick={() => onCommand(id, "raise")}
+      >
+        <Monitor aria-hidden />
+        <span>{reading.app_name ?? "Show on desktop"}</span>
+      </button>
+    );
+  }
   if (!reading.app_name) return null;
   return <span className="nowplaying-xapp">{reading.app_name}</span>;
 }

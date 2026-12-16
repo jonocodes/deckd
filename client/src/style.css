@@ -2210,6 +2210,46 @@ img[data-icon-source="desktop"] {
   white-space: nowrap;
 }
 
+/* The app name as a "show on desktop" button (#233): a pill, so it reads
+   as tappable next to the plain ``‹ Players`` link. */
+.nowplaying-raise {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 44px;
+  /* Touch target floor (issue #61). */
+  min-height: 44px;
+  max-width: 60%;
+  padding: 0 14px;
+  border: 1px solid #2a333d;
+  border-radius: 999px;
+  background: #1b222a;
+  color: #e6edf3;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-raise span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nowplaying-raise svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.nowplaying-raise:active {
+  background: #2a333d;
+  color: #7dd3fc;
+}
+
 /* Big art: same ``ArtSlot`` as the row (the image fills it; the brand /
    disc fallback is 60% of it). Capped by height too, so a landscape
    surface still shows the transport without scrolling. */

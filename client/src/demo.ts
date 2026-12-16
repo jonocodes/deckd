@@ -216,8 +216,10 @@ const MPRIS: ServerDeck = {
  * ``mpris.<suffix>`` ids the daemon would emit. Mixed playback states
  * and capabilities so the art-fallback and gating acceptance criteria
  * have something to render, including a view-only (``CanControl = false``)
- * player. (Issue #58 removed the ``ordering`` knob;
- * the client no longer re-sorts by playback state.) */
+ * player. ``can_raise`` is false on the unknown player and the view-only
+ * kiosk, whose expanded headers then have no bring-to-front button (#233).
+ * (Issue #58 removed the ``ordering`` knob; the client no longer re-sorts
+ * by playback state.) */
 export const MPRIS_DEMO_STATES: MediaState[] = [
   {
     type: "media_state",
@@ -244,6 +246,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_control: true,
     can_play: true,
     can_pause: true,
+    can_raise: true,
   },
   {
     type: "media_state",
@@ -266,6 +269,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_control: true,
     can_play: true,
     can_pause: true,
+    can_raise: true,
   },
   {
     type: "media_state",
@@ -286,6 +290,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_control: true,
     can_play: true,
     can_pause: true,
+    can_raise: true,
   },
   // Unknown desktop entry exercises the disc-icon fallback in the art slot,
 // and with no ``duration`` (a live stream) it draws no progress line.
@@ -304,6 +309,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_control: true,
     can_play: true,
     can_pause: true,
+    can_raise: false,
   },
   // ``CanControl = false`` (#232): a view-only player. The row shows a
   // "view only" tag, the expanded player a banner, and every control is
@@ -327,6 +333,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_control: false,
     can_play: false,
     can_pause: false,
+    can_raise: false,
   },
 ];
 
@@ -458,10 +465,10 @@ const MEET: ServerDeck = {
  * Rate ranges are each player's real one (#230): only mpv's expanded player
  * gets speed chips; Rhythmbox and Chromium report a fixed 1/1. */
 export const SHOWCASE_MEDIA_STATES: MediaState[] = [
-  { type: "media_state", id: "mpris.spotify", available: true, stale: false, playing: true, title: "Open Roads", artist: "The Long Weekend", app_name: "Spotify", desktop_entry: "spotify", position: 83, duration: 245, rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true },
-  { type: "media_state", id: "mpris.rhythmbox", available: true, stale: false, playing: false, title: "Night Drive", artist: "Lumen Park", app_name: "Rhythmbox", desktop_entry: "rhythmbox", position: 190, duration: 274, rate: 1, minimum_rate: 1, maximum_rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true },
-  { type: "media_state", id: "mpris.firefox", available: true, stale: false, playing: false, title: "Ep. 112 — Small tools", artist: "Builder Radio", app_name: "Firefox", desktop_entry: "firefox", position: 2016, duration: 2406, rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true },
-  { type: "media_state", id: "mpris.mpv", available: true, stale: false, playing: false, title: "Signals, lecture 4", artist: "mpv", app_name: "mpv", desktop_entry: "mpv", position: 640, duration: 3010, rate: 1.5, minimum_rate: 0.01, maximum_rate: 100, can_go_next: false, can_go_previous: false, can_seek: true, can_control: true, can_play: true, can_pause: true },
+  { type: "media_state", id: "mpris.spotify", available: true, stale: false, playing: true, title: "Open Roads", artist: "The Long Weekend", app_name: "Spotify", desktop_entry: "spotify", position: 83, duration: 245, rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
+  { type: "media_state", id: "mpris.rhythmbox", available: true, stale: false, playing: false, title: "Night Drive", artist: "Lumen Park", app_name: "Rhythmbox", desktop_entry: "rhythmbox", position: 190, duration: 274, rate: 1, minimum_rate: 1, maximum_rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
+  { type: "media_state", id: "mpris.firefox", available: true, stale: false, playing: false, title: "Ep. 112 — Small tools", artist: "Builder Radio", app_name: "Firefox", desktop_entry: "firefox", position: 2016, duration: 2406, rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
+  { type: "media_state", id: "mpris.mpv", available: true, stale: false, playing: false, title: "Signals, lecture 4", artist: "mpv", app_name: "mpv", desktop_entry: "mpv", position: 640, duration: 3010, rate: 1.5, minimum_rate: 0.01, maximum_rate: 100, can_go_next: false, can_go_previous: false, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
   { type: "media_state", id: "mpris.audacity", available: true, stale: false, playing: false, title: "Interview, take 3", artist: "Audacity", app_name: "Audacity", desktop_entry: "audacity", position: 12, duration: 600, rate: 1, can_go_next: false, can_go_previous: false, can_seek: false, can_control: true, can_play: true, can_pause: true },
   { type: "media_state", id: "mpris.chromium", available: true, stale: false, playing: false, title: "Rain on a tin roof", artist: "Ambient Sounds", app_name: "Chromium", desktop_entry: "chromium", minimum_rate: 1, maximum_rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true },
 ];
