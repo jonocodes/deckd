@@ -111,6 +111,7 @@ between versions (e.g. Firefox 162.0 vs 162.0.1).
 - [ ] Volume: `busctl --user set-property $P $O $I Volume d 0.3`. Audible change? Does it read back? Change the volume in the app, then read again.
 - [ ] Rate: read `Rate MinimumRate MaximumRate`; `set-property … Rate d 1.5` (error, ignored, or applied?).
 - [ ] Raise: minimise the player, then `busctl --user call $P $O org.mpris.MediaPlayer2 Raise`. Focused / "is ready" notice / highlight / nothing?
+- [ ] Album / track: `playerctl -p NAME metadata` shows `xesam:album` and `xesam:trackNumber` (or VLC's `xesam:tracknumber`). The phone's expanded player shows `Album · Track N`, dropping whichever part is missing or empty, and no line at all when both are.
 - [ ] Phone: scrubber lands where released; ±10 s moves 10 s; the bar keeps pace after pause/resume and after seeking in the app.
 
 **Player-specific:**
@@ -119,8 +120,8 @@ between versions (e.g. Firefox 162.0 vs 162.0.1).
 - [ ] **Firefox volume**: set YouTube's slider to 30%; MPRIS still reads 1. Mute with YouTube's own button, then set Volume 0.6: does the audio stay muted?
 - [ ] **Chrome**: `Volume d 0.3` and `Rate d 2.0` both "succeed" and change nothing. `Raise` does nothing. Don't send `Seek x 0`: it trips an internal check in Chromium.
 - [ ] **Spotify**: does Position stay at 0 (old builds)? Does `Seeked` fire? `Seek` ±10 s? `SetPosition` with the `/com/spotify/track/<id>` trackid?
-- [ ] **Rhythmbox**: Position is whole seconds; `Seek x 500000` does nothing. **Never** send a negative `SetPosition`. It wraps to a huge seek.
-- [ ] **VLC**: mpris:length on a live stream (−1?); `Rate d 1.5` works; `Raise` works despite `CanRaise=false`.
+- [ ] **Rhythmbox**: a track with no number tag sends `xesam:trackNumber 0`: the phone shows no `Track`. Position is whole seconds; `Seek x 500000` does nothing. **Never** send a negative `SetPosition`. It wraps to a huge seek.
+- [ ] **VLC**: is `xesam:tracknumber` a string (`"3"` or `"3/12"`) and does the phone show `Track 3`? A file with no album tag sends `xesam:album ""`: no album on the phone. mpris:length on a live stream (−1?); `Rate d 1.5` works; `Raise` works despite `CanRaise=false`.
 - [ ] **mpv**: `CanSeek` is true even on a live stream; `Volume d 1.5` is silently ignored.
 - [ ] **Netflix / Disney+ / Prime Video** (login-gated, never inspected): capture `playerctl -p firefox metadata`, Position vs on-screen time, Seek ±10 s, SetPosition. On Prime Video, try SetPosition while paused and watch for a frozen frame.
 

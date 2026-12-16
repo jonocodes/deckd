@@ -43,14 +43,16 @@ export type DeckMessage = {
   app?: string;
 
   view?: string | null;
+
+  widgets: Record<string, unknown>[];
   /**
    * Overflow behaviour for the client's reflow (ADR-0010): ``clip`` drops
    * trailing widgets off-surface, ``shrink-to-fit`` shrinks cells below the
    * band floor so all fit. Relayed from the deck's ``overflow`` field.
    */
-  widgets: Record<string, unknown>[];
-
   overflow?: "clip" | "shrink-to-fit";
+
+  jogstrip_enabled?: boolean;
   /**
    * Chrome app badge (ADR-0007), relayed opaquely. The client renders a
    * branded pill in the always-on bottom strip from these three:
@@ -58,11 +60,11 @@ export type DeckMessage = {
    * the badge, ``icon`` is the ``{source, name}`` dispatch widgets use.
    * The daemon never interprets them.
    */
-  jogstrip_enabled?: boolean;
-
   display_name?: string | null;
 
   theme?: string | null;
+
+  icon?: Record<string, unknown> | null;
   /**
    * True when this deck was resolved as a *web app*: it matched the focused
    * browser's window title (a ``title:`` token) AND the focused app is a
@@ -70,13 +72,13 @@ export type DeckMessage = {
    * daemon, never authored in YAML — a plain title match on a non-browser
    * (or an app-identity match) leaves this false.
    */
-  icon?: Record<string, unknown> | null;
+  web_app?: boolean;
   /**
    * Non-null when the on-disk decks failed to load. The client renders the
    * message in place of the widget grid; the daemon keeps the last-good
    * decks live so a fix on disk restores service without a restart.
    */
-  web_app?: boolean;
+  error?: string | null;
   /**
    * Structured companions to ``error`` (issue #64): the human-readable
    * deck name and the offending widget, when the daemon could identify
@@ -85,9 +87,9 @@ export type DeckMessage = {
    * widget* in plain language. Both are ``None`` for non-deck errors
    * (e.g. a chrome-view not found) and when the location is unknown.
    */
-  error?: string | null;
-
   error_deck?: string | null;
+
+  error_widget?: string | null;
   /**
    * The currently focused app's identity, populated when the daemon has a
    * focus backend (never in headless mode). ``None`` before the first focus
@@ -95,7 +97,7 @@ export type DeckMessage = {
    * prefill ``match`` tokens for the detect-and-offer prompt and the
    * browser-vs-site branch.
    */
-  error_widget?: string | null;
+  focused_app?: FocusedAppInfo | null;
   /**
    * True only on a genuine focus-driven fallback to the default deck —
    * i.e. the resolution missed every loaded deck and ``store.default()``
@@ -106,8 +108,6 @@ export type DeckMessage = {
    * deck happens to be the default — a pin means "frozen, don't report
    * what's underneath".
    */
-  focused_app?: FocusedAppInfo | null;
-
   is_default?: boolean;
 };
 
@@ -182,6 +182,17 @@ export type MediaStateMessage = {
 
   album?: string | null;
   /**
+   * The track's 1-based number on its album (issue #231), shown as
+   * ``Album · Track 3`` in the expanded now-playing player. Filled from
+   * MPRIS ``xesam:trackNumber`` (or VLC's ``xesam:tracknumber`` string);
+   * ``None`` when unknown, and always ``None`` for the VLC widget path.
+   *
+   * constraint: gt=0
+   */
+  track_number?: number | null;
+
+  art_token?: string | null;
+  /**
    * MPRIS-only fields populated only for ``id == "mpris.<suffix>"``
    * state messages (issue #52). The VLC path leaves them ``None``.
    * ``desktop_entry`` is the bus's reported ``.desktop`` basename
@@ -191,23 +202,21 @@ export type MediaStateMessage = {
    * ``CanGoPrevious`` so the browser can grey out the matching
    * transport controls.
    */
-  art_token?: string | null;
-
   desktop_entry?: string | null;
 
   can_go_next?: boolean | null;
+
+  can_go_previous?: boolean | null;
   /**
    * MPRIS ``CanSeek``; ``False`` greys out the row's skip-back /
    * skip-forward (±10 s) buttons. ``None`` (unknown) leaves them live.
    */
-  can_go_previous?: boolean | null;
+  can_seek?: boolean | null;
   /**
    * The player's human-readable name from the MPRIS root interface's
    * ``Identity`` (e.g. "Firefox", "VLC media player"); the browser
    * renders it as a per-row header. ``None`` for the VLC widget path.
    */
-  can_seek?: boolean | null;
-
   app_name?: string | null;
 };
 
@@ -392,14 +401,14 @@ export type EventMessage = {
   name: string;
 
   ts: number;
-  /**
-   * : When the daemon had a correlation id for the originating
-   * : action / request, it rides along so a watcher can correlate the
-   * : event to log lines / ``/actions/recent`` entries / the
-   * : structured-log feed.
-   */
-  data: Record<string, unknown>;
 
+  data: Record<string, unknown>;
+  /**
+   * When the daemon had a correlation id for the originating
+   * action / request, it rides along so a watcher can correlate the
+   * event to log lines / ``/actions/recent`` entries / the
+   * structured-log feed.
+   */
   trace_id?: string | null;
 };
 
@@ -547,18 +556,20 @@ export type HelloMessage = {
   type: "hello";
 
   client?: string;
+
+  token?: string | null;
   /**
    * Shared password (issue #16). Required whenever the daemon runs with auth
    * on; validated by the server before the hello frame reaches ``_dispatch``.
    * Omitted only when the daemon was started with --no-auth.
    */
-  token?: string | null;
+  password?: string | null;
   /**
    * Optional demo pin (``?deck=<name>`` in the client URL): forces this one
    * session to the named deck regardless of host focus, so a demo device can
    * be parked on a view. Ignored if the name doesn't match a loaded deck.
    */
-  password?: string | null;
+  deck?: string | null;
   /**
    * Issue #73: client-supplied correlation id. When set, every
    * diagnostic surface touched by this session (recent-action
@@ -567,8 +578,6 @@ export type HelloMessage = {
    * ``X-Deckd-Trace`` upgrade header takes precedence when both are
    * present; absent both, the daemon mints a fresh short id.
    */
-  deck?: string | null;
-
   trace?: string | null;
 };
 
@@ -636,13 +645,13 @@ export type TypeMessage = {
 export type MediaCommandMessage = {
 
   type: "media_command";
+
+  id: string;
   /**
    * ``seek`` is the VLC card's absolute seek (seconds); ``seek-back`` /
    * ``seek-forward`` are the now-playing row's relative ±10 s skips
    * (MPRIS ``Seek``), value-less like the rest of the MPRIS transport.
    */
-  id: string;
-
   command: "volume" | "seek" | "rate" | "play-pause" | "next" | "previous" | "seek-back" | "seek-forward";
 
   value?: number | null;

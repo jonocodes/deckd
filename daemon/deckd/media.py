@@ -25,6 +25,9 @@ class MediaState:
     title: str | None = None
     artist: str | None = None
     album: str | None = None
+    # The track's position on its album, 1-based (issue #231). MPRIS-only
+    # for now: ``None`` when the player doesn't publish one.
+    track_number: int | None = None
     # A stable token derived from the current artwork, or None when the item
     # has no art. It changes when the art changes, so the client can point an
     # <img> at the daemon's art proxy and cache-bust on track change.

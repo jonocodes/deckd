@@ -80,6 +80,7 @@ async def test_media_state_and_command_cross_real_websocket_boundary(tmp_path: P
                 "title": None,
                 "artist": None,
                 "album": None,
+                "track_number": None,
                 "art_token": None,
                 "desktop_entry": None,
                 "can_go_next": None,

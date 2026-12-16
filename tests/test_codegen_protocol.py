@@ -158,6 +158,38 @@ def test_docstring_becomes_jsdoc() -> None:
     assert "FocusedAppInfo" in out
 
 
+def _jsdoc_above(out: str, field_line: str) -> str:
+    """Return the JSDoc block immediately above ``field_line`` in the
+    generated TS (empty string when the field has none)."""
+    lines = out.splitlines()
+    idx = next(i for i, line in enumerate(lines) if line.strip() == field_line)
+    if lines[idx - 1].strip() != "*/":
+        return ""
+    start = idx - 1
+    while not lines[start].strip().startswith("/**"):
+        start -= 1
+    return "\n".join(lines[start:idx])
+
+
+def test_field_comment_attaches_to_the_field_below_it() -> None:
+    """protocol.py writes field prose as a ``#`` block *above* the
+    field. The JSDoc must land on that field, not on the one before it
+    (the PR #236 review: ``track_number``'s comment was showing up on
+    ``album``)."""
+    out = _run_codegen()
+    album = _jsdoc_above(out, "album?: string | null;")
+    track = _jsdoc_above(out, "track_number?: number | null;")
+    app_name = _jsdoc_above(out, "app_name?: string | null;")
+    assert "track's 1-based number" not in album
+    assert "track's 1-based number" in track
+    # A constrained field keeps its constraint note alongside the prose.
+    assert "constraint: gt=0" in track
+    assert "Identity" in app_name
+    # ``#:`` (Sphinx-style) comments lose their marker, not just the ``#``.
+    trace = _jsdoc_above(out, "trace_id?: string | null;")
+    assert "* When the daemon had a correlation id" in trace
+
+
 def test_generated_output_is_parseable_typescript() -> None:
     """Pipe the output through ``tsc --noEmit`` to catch syntax bugs
     in the codegen itself — a one-character typo in the emitter would

@@ -2117,7 +2117,8 @@ img[data-icon-source="desktop"] {
  *               │   art   │
  *               └─────────┘
  *   Title
- *   Artist  [album · track — #231]
+ *   Artist
+ *   Album · Track 3
  *   [scrubber — #228]
  *   ⏮   ↺10   ( ▶/⏸ )   ↻10   ⏭
  *   [volume — #229]
@@ -2230,6 +2231,16 @@ img[data-icon-source="desktop"] {
 .nowplaying-xsubtitle {
   font-size: 13px;
   color: #8a96a3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ``Album · Track 3`` (issue #231): a quieter line under the artist. */
+.nowplaying-xalbum {
+  font-size: 12px;
+  color: #8a96a3;
+  opacity: 0.85;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
