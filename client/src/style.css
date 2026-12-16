@@ -2329,9 +2329,15 @@ img[data-icon-source="desktop"] {
   color: #0e1720;
 }
 
-.nowplaying-speed-chip:active:not([aria-pressed="true"]) {
+.nowplaying-speed-chip:active:not([aria-pressed="true"]):not(:disabled) {
   background: #2a333d;
   color: #7dd3fc;
+}
+
+/* View-only player (#232): the chips stay so the current speed reads. */
+.nowplaying-speed-chip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 /* ---------------------------------------------------------------------------

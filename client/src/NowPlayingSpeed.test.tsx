@@ -119,6 +119,24 @@ describe("NowPlayingSpeed", () => {
     expect(screen.getByRole("button", { name: "Speed 1×" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Speed 2×" }).getAttribute("aria-pressed")).toBe("false");
   });
+  it("view-only player (CanControl = false, #232): chips still show but are disabled", () => {
+    const onRate = vi.fn();
+    render(
+      <NowPlayingSpeed id="mpris.vlc" reading={reading({ can_control: false, rate: 1 })} onRate={onRate} />,
+    );
+    const chips = within(screen.getByRole("group", { name: "Playback speed" })).getAllByRole("button");
+    expect(chips.length).toBe(5);
+    for (const chip of chips) expect((chip as HTMLButtonElement).disabled).toBe(true);
+    // The current-rate highlight still reads.
+    expect(screen.getByRole("button", { name: "Speed 1×" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Speed 2×" }));
+    expect(onRate).not.toHaveBeenCalled();
+  });
+
+  it("an unknown CanControl keeps the chips live", () => {
+    render(<NowPlayingSpeed id="mpris.vlc" reading={reading({ can_control: null })} onRate={vi.fn()} />);
+    expect((screen.getByRole("button", { name: "Speed 2×" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });
 
 describe("speed in the expanded player", () => {
