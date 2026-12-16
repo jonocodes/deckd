@@ -42,8 +42,17 @@ async def fake_terminal(target: bool | str = True) -> None:
     print(f"  [fake-terminal] target={target!r}")
 
 
+async def fake_url(url: str) -> None:
+    called.append(f"__url__({url})")
+    print(f"  [fake-url] {url}")
+
+
+# Stub every primitive that reaches the real desktop. url: actions go through
+# _dispatch_url (xdg-open), not _run_shell — without this stub every smoke run
+# (and so every `just test-all`) opened a real browser tab.
 actions_mod._run_shell = fake_shell
 actions_mod.run_terminal = fake_terminal
+actions_mod._dispatch_url = fake_url
 
 
 class FakeScrollSink:
@@ -96,6 +105,7 @@ async def main(decks_dir: Path) -> None:
             await ws.send(json.dumps({"type": "press", "id": "open-url"}))
             await asyncio.sleep(0.05)
             print("shell called:", called)
+            assert "__url__(https://github.com)" in called, called
 
             await ws.send(json.dumps({"type": "press", "id": "open-terminal"}))
             await asyncio.sleep(0.05)
