@@ -416,8 +416,9 @@ export function App() {
   // ``media_command`` family keeps going to the VLC path. This
   // callback is the only thing the cell needs to know about the
   // wire surface. The expanded player's value-bearing controls (the
-  // speed chips' ``rate``, #230) reuse ``mediaCommand`` above — the same
-  // ``media_command`` + ``value`` the VLC widget sends.
+  // scrubber's absolute ``seek``, #228, and the speed chips' ``rate``,
+  // #230) reuse ``mediaCommand`` above — the same ``media_command`` +
+  // ``value`` the VLC widget sends.
   const nowPlayingCommand = (id: string, command: NowPlayingCommand) => {
     lastMediaCommandRef.current[id] = { command };
     send({ type: "media_command", id, command });

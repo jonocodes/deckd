@@ -43,8 +43,35 @@ export const Playing: Story = () => (
   </div>
 );
 
-/** A live stream: ``CanSeek`` false disables the ±10 s skips, and no
- * previous / next. */
+/** A track with a length whose player reports ``CanSeek`` false: the
+ * scrubber still shows the position but is disabled, as are the ±10 s
+ * skips. */
+export const SeekDisabled: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded
+      id="mpris.audacity"
+      reading={{
+        ...VLC,
+        id: "mpris.audacity",
+        playing: false,
+        title: "Interview, take 3",
+        artist: "Audacity",
+        app_name: "Audacity",
+        desktop_entry: "audacity",
+        position: 12,
+        duration: 600,
+        can_seek: false,
+        can_go_next: false,
+        can_go_previous: false,
+      }}
+      onCommand={noop}
+      onBack={noop}
+    />
+  </div>
+);
+
+/** A live stream: no length, so a LIVE marker instead of the scrubber.
+ * ``CanSeek`` false disables the ±10 s skips, and no previous / next. */
 export const LiveStream: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded

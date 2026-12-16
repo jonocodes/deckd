@@ -144,11 +144,15 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     await page.locator(".nowplaying-open").first().click();
     const player = page.locator(".nowplaying-expanded");
     await expect(player).toBeVisible();
-    const controls = player.locator("button");
-    const measured = await boxes(controls);
+    const buttons = await boxes(player.locator("button"));
     // ‹ Players, previous, back 10 s, play-pause, forward 10 s, next, and
     // the five speed chips (#230; the seed reports VLC's 0.032–32 range).
-    expect(measured).toHaveLength(11);
+    expect(buttons).toHaveLength(11);
+    // Plus the position scrubber (#228): a 44px tall hit area, the seed
+    // reports a length.
+    const sliders = await boxes(player.locator('input[type="range"]'));
+    expect(sliders).toHaveLength(1);
+    const measured = [...buttons, ...sliders];
     measured.forEach((box, i) => expectMinTarget(box, `expanded control ${i}`));
     expectNoOverlap(measured, "expanded player");
     // Every control is visible at 375x667 without scrolling: inside the

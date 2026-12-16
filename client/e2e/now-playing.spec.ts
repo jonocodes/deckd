@@ -105,6 +105,52 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(speed.getByRole("button", { name: "Speed 1×" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  test("the expanded player's scrubber sends one seek on release, not one per drag step", async ({ page, request }) => {
+    // The fake backend publishes a ``command`` diagnostic per media command
+    // (as the real one does), so the ring buffer shows exactly what the
+    // drag sent over the websocket. A seek never moves its seeded state.
+    const seeks = async () => {
+      const body = await (await request.get("/mpris/events/recent?limit=256")).json();
+      return (body.events as { kind: string; row_id: string; data: { command?: string; value?: number } }[])
+        .filter((e) => e.kind === "command" && e.data.command === "seek");
+    };
+    const before = (await seeks()).length;
+
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "now playing" }).click();
+    await page.getByRole("button", { name: /^Open VLC media player/ }).click();
+    const player = page.getByRole("region", { name: "VLC media player player" });
+    const scrubber = player.getByRole("slider", { name: "Playback position" });
+    await expect(scrubber).toBeEnabled();
+    // The seed: 30 s into a 200 s track.
+    await expect(scrubber).toHaveAttribute("max", "200");
+    const start = Number(await scrubber.inputValue());
+    expect(start).toBeGreaterThanOrEqual(30);
+    expect(start).toBeLessThan(40);
+
+    // Drag from the left third to three-quarters, in several steps.
+    const box = (await scrubber.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.3, y);
+    await page.mouse.down();
+    for (const f of [0.4, 0.5, 0.6, 0.7, 0.75]) {
+      await page.mouse.move(box.x + box.width * f, y, { steps: 3 });
+    }
+    // Mid-drag: the thumb follows the finger and nothing has been sent.
+    const dragged = Number(await scrubber.inputValue());
+    expect(dragged).toBeGreaterThan(120);
+    expect((await seeks()).length).toBe(before);
+    await page.mouse.up();
+
+    await expect.poll(async () => (await seeks()).length).toBe(before + 1);
+    const [sent] = (await seeks()).slice(before);
+    expect(sent.row_id).toBe("vlc");
+    expect(sent.data.value).toBeCloseTo(dragged, 0);
+    // The released thumb holds where it was dropped (the fake never
+    // confirms it, so it would fall back after a few seconds).
+    expect(Number(await scrubber.inputValue())).toBeGreaterThan(120);
+  });
+
   test("the playing row's progress line starts at the seeded position and advances", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "now playing" }).click();
