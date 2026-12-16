@@ -1477,7 +1477,7 @@ class DbusMprisBackend(MprisBackend):
                 )
             )
         except Exception as exc:
-            log.debug("MPRIS GetAll before seek on %s failed: %s", row_id, exc)
+            log.debug("MPRIS GetAll probe on %s failed: %s", row_id, exc)
             return None
         if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
             return None
@@ -1573,7 +1573,7 @@ class DbusMprisBackend(MprisBackend):
         except Exception as exc:
             log.warning(
                 "MPRIS %s.%s on %s failed: %s",
-                PLAYER_INTERFACE,
+                interface,
                 method,
                 row_id,
                 exc,
@@ -1588,7 +1588,7 @@ class DbusMprisBackend(MprisBackend):
             # A rejected method comes back as an ERROR *reply* (dbus-fast
             # returns it rather than raising), so checking the reply type
             # is the only way to notice it.
-            log.warning("MPRIS %s.%s on %s was rejected", PLAYER_INTERFACE, method, row_id)
+            log.warning("MPRIS %s.%s on %s was rejected", interface, method, row_id)
             self._emit_diagnostic(
                 "dbus_error",
                 row_id,

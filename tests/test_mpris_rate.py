@@ -218,15 +218,22 @@ async def test_rate_command_falls_back_to_the_cached_range_when_the_probe_fails(
 
 @requires_dbus
 @pytest.mark.asyncio
-async def test_rejected_rate_write_raises_for_feedback() -> None:
+async def test_rejected_rate_write_raises_for_feedback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     bus = FakeDbusBus()
     bus.set_player_properties(BUS, {"Rate": 1.0, **MPV_RANGE})
     bus.player_methods = lambda _dest, member: member != "Set"
     backend = _backend(bus)
 
-    with pytest.raises(MprisCommandError) as excinfo:
-        await backend.send_command("vlc", "rate", 1.5)
+    with caplog.at_level("WARNING", logger="deckd.mpris"):
+        with pytest.raises(MprisCommandError) as excinfo:
+            await backend.send_command("vlc", "rate", 1.5)
     assert excinfo.value.message == "player rejected the command"
+    # The log names the D-Bus call that was really made (Properties.Set),
+    # not a non-existent Player.Set.
+    assert f"{PROPERTIES_INTERFACE}.Set on vlc" in caplog.text
+    assert f"{PLAYER_INTERFACE}.Set" not in caplog.text
 
 
 @requires_dbus
