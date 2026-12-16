@@ -1900,6 +1900,22 @@ async def test_send_command_raise_calls_root_interface_raise() -> None:
     assert call["interface"] == ROOT_INTERFACE
     assert call["member"] == "Raise"
     assert call["body"] == []
+    # Raising a window doesn't move the playhead: no Position re-read.
+    assert "rhythmbox" not in backend._position_dirty
+
+
+@pytest.mark.asyncio
+async def test_send_command_skip_queues_a_position_reread() -> None:
+    """Player-interface commands can move the playhead without a
+    ``Seeked`` signal, so they mark the row for a ``Position`` re-read."""
+    bus = FakeDbusBus()
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = ["rhythmbox"]
+
+    await backend.send_command("rhythmbox", "next")
+
+    assert "rhythmbox" in backend._position_dirty
 
 
 @pytest.mark.asyncio

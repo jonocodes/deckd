@@ -1829,8 +1829,11 @@ class DbusMprisBackend(MprisBackend):
             raise MprisCommandError(row_id, "player rejected the command")
         # A seek or a skip moves the playhead, and a speed change re-times
         # it; not every player says so with ``Seeked`` — re-read
-        # ``Position`` on the next tick.
-        self._position_dirty.add(row_id)
+        # ``Position`` on the next tick. A root-interface command
+        # (``Raise``) leaves the playhead alone. (A ``rate`` write goes
+        # through the Properties interface and still counts.)
+        if interface != ROOT_INTERFACE:
+            self._position_dirty.add(row_id)
         self._emit_diagnostic("command", row_id, diagnostic)
 
 
