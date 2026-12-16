@@ -59,7 +59,8 @@ This document is the primary navigation map for AI agents (and human developers)
 │       ├── Trackpad.tsx    # Trackpad surface for manual control
 │       ├── ManualControl.tsx  # Combined trackpad + keyboard passthrough mode
 │       ├── MediaCell.tsx   # VLC media widget cell
-│       ├── NowPlayingCell.tsx  # Now playing row
+│       ├── NowPlayingCell.tsx  # Now playing list (rows + which player is expanded)
+│       ├── NowPlayingExpanded.tsx  # Full-screen player for one row (#227; slots for #228–#233)
 │       ├── MeterCell.tsx   # Live sensor meter widget
 │       ├── StatsCell.tsx   # Stats display cell
 │       ├── Settings.tsx    # Per-device client tuning panel

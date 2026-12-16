@@ -1248,8 +1248,9 @@ Art sources are chosen with `art_source` (default `[vlc]`):
 Now playing is a global media-control surface that works
 independently of the focused app: it lists every media player the
 system exposes over the session D-Bus (VLC, mpv, Spotify, Firefox
-audio, …) and gives each row a prev / back 10 s / play-pause /
-forward 10 s / next transport.
+audio, …) and gives each row a prev / play-pause / next transport.
+Tapping a row opens a full-screen player for it, with back 10 s /
+forward 10 s skips.
 It's a *chrome view* — a full-bleed panel that replaces the deck
 area — reached from the bottom chrome. It's deliberately separate
 from the VLC `media` widget (see [VLC media widgets](#vlc-media-widgets)):
@@ -1351,21 +1352,46 @@ header are three slots:
   exactly once.
 - **Title / subtitle** (centre) — `xesam:title` and `xesam:artist`
   from MPRIS `Metadata`. Unknown fields render as an em-dash.
-- **Transport** (right; on its own line under the title when the
-  view is narrower than ~520px, e.g. a portrait phone) — previous /
-  back 10 s / play-pause / forward 10 s / next buttons. The
+- **Transport** (right) — previous / play-pause / next buttons. The
   play-pause icon follows `PlaybackStatus`; previous and next are
   present but become non-reactive when the underlying player reports
-  `CanGoPrevious == false` / `CanGoNext == false`, and the two 10 s
-  skips likewise when it reports `CanSeek == false` (e.g. a live
-  stream). A player that doesn't report `CanSeek` keeps them live.
-  Play-pause is always reactive.
+  `CanGoPrevious == false` / `CanGoNext == false`. Play-pause is
+  always reactive. The row's buttons act in place.
 - **Progress line** (along the row's bottom edge) — a thin, passive
   bar showing how far into the track the player is. It appears only
   when the player reports a track length (`mpris:length > 0`), so a
   live stream gets no line. While playing, the phone moves it forward
   on its own between updates (`position + elapsed × rate`, capped at
   the track length) and snaps to each new update from the daemon.
+
+The view is always this list, even with a single player, so a paused
+player can be started straight from it.
+
+#### Expanded player
+
+Tapping a row's app name, art or title opens a **full-screen player**
+for that row (the bottom chrome stays). It shows a `‹ Players` back
+button and the app name, big cover art (same proxy as the row), the
+title and artist, and a larger transport: previous / back 10 s /
+play-pause / forward 10 s / next. The two 10 s skips become
+non-reactive when the player reports `CanSeek == false` (e.g. a live
+stream); a player that doesn't report `CanSeek` keeps them live.
+
+- The player follows its row by id, so track changes and play/pause
+  update it live. If the player quits while open, the view drops back
+  to the list.
+- `‹ Players` returns to the list. So does the **browser back button
+  or Android's back gesture**: opening the player adds a history entry
+  (same URL), so back closes the player first and a second back leaves
+  the now-playing view. Going back into the view from another chrome
+  view that way reopens the player; tapping the chrome icon always
+  shows the list.
+- Leaving the now-playing view (chrome icon, `Escape`) and coming back
+  shows the list.
+
+Scrubber, per-player volume, speed, album / track number and bring to
+front are being added to this view in the follow-ups of epic #225
+(design: [docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)).
 
 Tapping a transport button sends a typed `media_command` over the
 existing WebSocket — `play-pause` / `next` / `previous` /
@@ -1542,10 +1568,11 @@ transport), side by side and not interfering.
 #### Future follow-ups
 
 - **Volume, scrubber** — each now-playing row shows the transport
-  buttons (including the `CanSeek`-gated ±10 s skips) and a passive
-  progress line (#226), which only displays the relayed `Position` /
-  `mpris:length`. A draggable scrubber (`SetPosition`) and a volume
-  control are deferred to the expanded player (#228 and later).
+  buttons and a passive progress line (#226), which only displays the
+  relayed `Position` / `mpris:length`; the expanded player adds the
+  `CanSeek`-gated ±10 s skips. A draggable scrubber (`SetPosition`)
+  and a volume control are in progress under epic #225 (#228 and
+  later).
 - **Per-row select / raise** — the GNOME 50 media widget calls
   MPRIS `Raise` to bring the player to the foreground when the
   card is tapped. Out of scope for v1.
