@@ -120,13 +120,13 @@ All are read-only and unauthenticated unless noted.
 | `GET /metrics` | Prometheus text-format scrape target. Counters: `deckd_actions_total{primitive,outcome}`, `deckd_dbus_calls*`, `deckd_deck_reloads*`, `deckd_ws_sessions_active`, `deckd_mpris_*`, etc. |
 | `GET /decks` | Enumeration of every loaded deck with safe widget summaries (id, kind, label, grid, `has_action`; no raw shell/dbus/url/text command bodies). |
 | `GET /actions/recent?limit=N` | Bounded ring buffer of recent action attempts (id, outcome, timestamp; no command text). Default 64. |
-| `GET /mpris/players` | Redacted MPRIS player snapshot: playback and capability flags, plus `position` (seconds, as of the request), `duration` and `rate`. |
+| `GET /mpris/players` | Redacted MPRIS player snapshot: playback and capability flags, plus `position` (seconds, as of the request), `duration`, `rate` and its `minimum_rate` / `maximum_rate` range. |
 | `GET /mpris/events/recent?limit=N` | Bounded ring buffer of MPRIS subsystem events. Default 64. |
 | `POST /reload` | **Auth.** Reload all decks on disk, push to clients. |
 | `POST /deck/<id>` | **Auth.** Force-switch all clients to the named deck (runtime override, not sticky; singular `/deck` to distinguish from the write API below). |
 | `PUT /decks/<id>` | **Auth.** Idempotent full-snapshot save of an existing deck (issue #84). URL `<id>` must equal `match[0]`; `409` on a `match[0]` change (rename). `400` sanitized structured Pydantic errors (`loc`/`msg`/`type` only); `404` unknown id. `200` echoes the canonical re-read (`{ok, deck}`); atomic temp-write + `os.replace`, natural `watchfiles` reload. |
 | `POST /decks` | **Auth.** Create-on-first-save (issue #99). Body = a full deck snapshot; id/filename derived from slugified `match[0]`; `409` if the id (or slugified filename) already exists; `400` on validation failure / empty `match`; `200` echoes the canonical re-read. |
-| `POST /mpris/<row>/command` | **Auth.** Dispatch a `play-pause` / `next` / `previous` / `seek-back` / `seek-forward` (±10 s: MPRIS `SetPosition` from the current position, else `Seek`) command to the named MPRIS row. Body `{"command": "…"}`; `404` if the player vanished, `502` if it rejected the method; `raise` is reserved and returns `400`. |
+| `POST /mpris/<row>/command` | **Auth.** Dispatch a `play-pause` / `next` / `previous` / `seek-back` / `seek-forward` (±10 s: MPRIS `SetPosition` from the current position, else `Seek`) command to the named MPRIS row, or `rate` with a `value` (the playback speed: writes `Rate`, clamped to the player's `MinimumRate`..`MaximumRate`). Body `{"command": "…"}` or `{"command": "rate", "value": 1.5}`; `404` if the player vanished, `502` if it rejected the method, `422` for `rate` on a player with no usable speed range; `raise` is reserved and returns `400`. |
 | `GET /media/<widget_id>/art` | Proxy VLC album art. |
 | `GET /mpris/<row_id>/art` | Proxy MPRIS album art. |
 | `GET /desktop-apps` | **Auth.** Installed host apps with a resolvable icon (`{ok, apps: [{id, name}]}`), for the editor's icon picker (issue #187). Empty on macOS/Windows. |
@@ -193,7 +193,7 @@ Primary development operations. Run `just` (no args) to list all available recip
 - Client chrome: app badge, connection indicator, manual-control toggle, media icon, settings.
 - Scroll strip (persistent right-side jogstrip with release momentum, per-deck disable).
 - Manual control mode: combined trackpad + keyboard passthrough (IME → evdev).
-- Now playing (chrome view with per-player transport, a progress line per track, album art proxy, passive playback indicator).
+- Now playing (chrome view with per-player transport, a progress line per track, album art proxy, passive playback indicator; tap a player for ±10 s skips and, on VLC / mpv, speed chips).
 - VLC media widget (HTTP-backed live state, album art proxy).
 - Live `meter` / `stats` widgets (`cpu_percent`, `mem_percent`, `swap_percent`, `disk_percent` sensors).
 - Deck hot-reload (watches `decks/` directory; bad YAML surfaces as diagnostic on client).

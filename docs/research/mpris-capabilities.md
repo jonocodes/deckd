@@ -89,7 +89,11 @@ by hand**.
    ignored. Firefox's writes work, but it can't report the page's volume (the
    slider would always start at 100%), and a write un-mutes the tab.
 4. **Speed**: build it, knowing it will mainly appear for VLC and mpv. Web apps
-   keep their deck's keyboard shortcuts for speed.
+   keep their deck's keyboard shortcuts for speed. Built in #230: chips show
+   only when `MinimumRate < MaximumRate`, and a write is clamped to the range
+   (so never 0). Re-checked live on Firefox 162.0 (2026-12-16):
+   `Get MinimumRate` / `MaximumRate` both answer "not supported", and
+   `Rate` reads 1.
 5. **Raise**: go through deckd's own window raise (#122), not MPRIS `Raise`.
 6. **Gating (item 7)**: cheap but low-yield. Most players hard-code the flags.
    Done in #232; the client's `nowplaying-gating.ts` holds the rules.
