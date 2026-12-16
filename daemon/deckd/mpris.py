@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from .decks import NowPlayingEmptyState
 from .media import MediaState, _art_token, position_at
 from .mpris_art import is_supported_art_url
+from .player_raise import PlayerWindowHints
 
 if TYPE_CHECKING:
     from dbus_fast import BusType
@@ -53,6 +54,11 @@ _SEEK_OFFSETS_US: dict[str, int] = {
 # The ``media_error`` message for a ``rate`` command on a player with no
 # usable rate range (issue #230). Not retryable: the range won't change.
 _NO_SPEED_CONTROL = "player can't change speed"
+
+# ``raise`` -> the root interface's ``Raise`` (issue #233). The server only
+# sends it when deckd's own window raise can't find the player's window
+# and the player reports ``CanRaise``; see :mod:`deckd.player_raise`.
+_ROOT_COMMANDS: dict[str, str] = {"raise": "Raise"}
 
 # The MPRIS spec's "no track" sentinel; never a valid SetPosition target.
 _NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
@@ -511,6 +517,12 @@ class MprisBackend(Protocol):
         ``rate`` (#230); the transport verbs leave it ``None``."""
         ...
 
+    async def window_hints(self, row_id: str) -> PlayerWindowHints | None:
+        """What identifies the row's desktop window — ``DesktopEntry``,
+        ``Identity``, the bus owner's pid — plus MPRIS ``CanRaise``
+        (issue #233). ``None`` for an unknown row."""
+        ...
+
     def art_url(self, row_id: str) -> str | None:
         """The row's current ``mpris:artUrl`` (one of the proxy-servable
         shapes — ``file://`` / ``http(s)://`` / ``data:``), or ``None``
@@ -712,6 +724,20 @@ class FakeMprisBackend(MprisBackend):
             self.states[row_id] = replace(state, rate=rate)
         self._emit_diagnostic("command", row_id, data)
 
+    async def window_hints(self, row_id: str) -> PlayerWindowHints | None:
+        """No live bus: a seeded state's ``desktop_entry`` / ``app_name``
+        stand in for the root properties and its ``can_raise`` for MPRIS
+        ``CanRaise`` (issue #233). No pid."""
+        state = self.states.get(row_id)
+        if state is None:
+            return None
+        return PlayerWindowHints(
+            bus_suffix=row_id,
+            desktop_entry=getattr(state, "desktop_entry", None),
+            identity=getattr(state, "app_name", None),
+            can_raise=getattr(state, "can_raise", None),
+        )
+
     def art_url(self, row_id: str) -> str | None:
         """The row's current ``mpris:artUrl`` (one of the proxy-servable
         shapes — ``file://`` / ``http(s)://`` / ``data:``), or ``None``
@@ -856,6 +882,14 @@ class DbusMprisBackend(MprisBackend):
         # stable for a bus name, so it's fetched once on first read and
         # reused — a key absent from the dict means "not fetched yet".
         self._identities: dict[str, str | None] = {}
+        # Row suffix -> the rest of the root interface we use (#233):
+        # ``DesktopEntry`` and ``CanRaise``. Filled by the same one-off
+        # root ``GetAll`` as ``_identities`` and dropped with it.
+        self._root_props: dict[str, _RootProps] = {}
+        # Row suffix -> the bus name owner's pid, from
+        # ``GetConnectionUnixProcessID`` (``None`` when the bus wouldn't
+        # say). Read lazily, the first time a raise needs it.
+        self._pids: dict[str, int | None] = {}
         # ``list_names`` rebinds once ``start()`` has a live bus to a
         # coroutine that fetches via ``org.freedesktop.DBus.ListNames``;
         # tests override it to return a synchronous fixture list so
@@ -976,6 +1010,8 @@ class DbusMprisBackend(MprisBackend):
         self._owners = {}
         self._states = {}
         self._identities = {}
+        self._root_props = {}
+        self._pids = {}
         self._position_dirty = set()
         self._position_checked_at = {}
 
@@ -985,6 +1021,8 @@ class DbusMprisBackend(MprisBackend):
         self._owners.pop(row_id, None)
         self._states.pop(row_id, None)
         self._identities.pop(row_id, None)
+        self._root_props.pop(row_id, None)
+        self._pids.pop(row_id, None)
         self._position_dirty.discard(row_id)
         self._position_checked_at.pop(row_id, None)
 
@@ -1052,6 +1090,10 @@ class DbusMprisBackend(MprisBackend):
         self._identities = {
             k: v for k, v in self._identities.items() if k in self._owned_names
         }
+        self._root_props = {
+            k: v for k, v in self._root_props.items() if k in self._owned_names
+        }
+        self._pids = {k: v for k, v in self._pids.items() if k in self._owned_names}
         self._position_dirty &= set(self._owned_names)
         self._position_checked_at = {
             k: v for k, v in self._position_checked_at.items() if k in self._owned_names
@@ -1347,13 +1389,20 @@ class DbusMprisBackend(MprisBackend):
         if row_id not in self._owned_names or self._bus is None:
             return None
         app_name = await self._read_identity(row_id)
+        desktop_entry = self._root_props.get(row_id, _NO_ROOT_PROPS).desktop_entry
         cached = self._states.get(row_id)
         if cached is not None:
             # A signal-populated cache entry carries no app_name (the
             # Player interface doesn't expose Identity); stamp the cached
             # root-interface value on so the row header stays populated.
-            if cached.app_name != app_name:
-                cached = dataclasses.replace(cached, app_name=app_name)
+            # ``DesktopEntry`` is a root property too (#233).
+            stamped = dataclasses.replace(
+                cached,
+                app_name=app_name,
+                desktop_entry=desktop_entry or cached.desktop_entry,
+            )
+            if stamped != cached:
+                cached = stamped
                 self._states[row_id] = cached
             if self._position_due(row_id, cached):
                 cached = await self._resync_position(row_id, cached)
@@ -1377,7 +1426,11 @@ class DbusMprisBackend(MprisBackend):
         state, art_url = _properties_to_state(
             inner if isinstance(inner, dict) else {}, now=now
         )
-        state = dataclasses.replace(state, app_name=app_name)
+        state = dataclasses.replace(
+            state,
+            app_name=app_name,
+            desktop_entry=desktop_entry or state.desktop_entry,
+        )
         # ``art_url`` is already on the state from
         # ``_properties_to_state``; cache the state itself so the
         # proxy can read the URL from the same source the client
@@ -1514,6 +1567,7 @@ class DbusMprisBackend(MprisBackend):
         if row_id in self._identities:
             return self._identities[row_id]
         identity: str | None = None
+        root = _NO_ROOT_PROPS
         if self._bus is not None:
             from dbus_fast.message import Message
 
@@ -1533,10 +1587,62 @@ class DbusMprisBackend(MprisBackend):
                     value = inner.get("Identity")
                     if isinstance(value, str) and value:
                         identity = value
+                    root = _root_props_from(inner)
             except Exception as exc:
                 log.warning("MPRIS Identity read on %s failed: %s", row_id, exc)
         self._identities[row_id] = identity
+        self._root_props[row_id] = root
         return identity
+
+    async def _read_pid(self, row_id: str) -> int | None:
+        """The bus name owner's process id, cached per row (#233).
+
+        ``org.freedesktop.DBus.GetConnectionUnixProcessID`` accepts the
+        well-known name directly. A failure (or a Flatpak player, whose
+        connection is the ``xdg-dbus-proxy``) just means no pid: window
+        matching falls back to the names."""
+        if row_id in self._pids:
+            return self._pids[row_id]
+        pid: int | None = None
+        if self._bus is not None:
+            from dbus_fast import MessageType
+            from dbus_fast.message import Message
+
+            try:
+                reply = await self._bus.call(
+                    Message(
+                        destination=DBUS_INTERFACE,
+                        path="/org/freedesktop/DBus",
+                        interface=DBUS_INTERFACE,
+                        member="GetConnectionUnixProcessID",
+                        signature="s",
+                        body=[f"{MPRIS_BUS_PREFIX}.{row_id}"],
+                    )
+                )
+                if reply is not None and reply.message_type != MessageType.ERROR:
+                    value = _first_body_value(reply)
+                    if _is_number(value) and isinstance(value, int) and value > 0:
+                        pid = value
+            except Exception as exc:
+                log.debug("GetConnectionUnixProcessID for %s failed: %s", row_id, exc)
+        self._pids[row_id] = pid
+        return pid
+
+    async def window_hints(self, row_id: str) -> PlayerWindowHints | None:
+        """Root-interface ``DesktopEntry`` / ``Identity`` / ``CanRaise``
+        and the owner's pid for the row (#233), or ``None`` when the row
+        isn't on the bus. All cached after the first read."""
+        if row_id not in self._owned_names or self._bus is None:
+            return None
+        identity = await self._read_identity(row_id)
+        root = self._root_props.get(row_id, _NO_ROOT_PROPS)
+        return PlayerWindowHints(
+            bus_suffix=row_id,
+            desktop_entry=root.desktop_entry,
+            identity=identity,
+            pid=await self._read_pid(row_id),
+            can_raise=root.can_raise,
+        )
 
     def identity(self, row_id: str) -> str | None:
         """The row's cached MPRIS ``Identity`` (issue #64)."""
@@ -1676,6 +1782,9 @@ class DbusMprisBackend(MprisBackend):
                 "signature": "ssv",
                 "body": [PLAYER_INTERFACE, "Rate", Variant("d", rate)],
             }
+        elif command in _ROOT_COMMANDS:
+            method = _ROOT_COMMANDS[command]
+            interface = ROOT_INTERFACE
         else:
             method = _COMMANDS.get(command)
             if method is None:
@@ -1720,8 +1829,11 @@ class DbusMprisBackend(MprisBackend):
             raise MprisCommandError(row_id, "player rejected the command")
         # A seek or a skip moves the playhead, and a speed change re-times
         # it; not every player says so with ``Seeked`` — re-read
-        # ``Position`` on the next tick.
-        self._position_dirty.add(row_id)
+        # ``Position`` on the next tick. A root-interface command
+        # (``Raise``) leaves the playhead alone. (A ``rate`` write goes
+        # through the Properties interface and still counts.)
+        if interface != ROOT_INTERFACE:
+            self._position_dirty.add(row_id)
         self._emit_diagnostic("command", row_id, diagnostic)
 
 
@@ -1740,6 +1852,27 @@ def _play_pause_method(state: MediaState | None) -> str:
     if state is not None and state.can_pause is False and state.playing is not True:
         return "Play"
     return "PlayPause"
+
+
+@dataclass(frozen=True)
+class _RootProps:
+    """The root-interface properties besides ``Identity`` deckd uses
+    (issue #233): ``DesktopEntry`` and ``CanRaise``."""
+
+    desktop_entry: str | None = None
+    can_raise: bool | None = None
+
+
+_NO_ROOT_PROPS = _RootProps()
+
+
+def _root_props_from(properties: dict[str, Any]) -> _RootProps:
+    desktop_entry = properties.get("DesktopEntry")
+    can_raise = properties.get("CanRaise")
+    return _RootProps(
+        desktop_entry=desktop_entry if isinstance(desktop_entry, str) and desktop_entry else None,
+        can_raise=can_raise if isinstance(can_raise, bool) else None,
+    )
 
 
 def _playback_to_playing(

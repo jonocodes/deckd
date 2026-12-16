@@ -24,6 +24,7 @@ a headless box without a bus rather than failing spuriously.
 from __future__ import annotations
 
 import asyncio
+import os
 
 # The synthetic player advertises this bus-name suffix; the backend
 # surfaces MPRIS players keyed by the suffix after the well-known prefix.
@@ -40,11 +41,13 @@ SEEKED_TO_US = 95_250_000
 # The synthetic player's rate range (#230): VLC's real one.
 MIN_RATE = 0.032
 MAX_RATE = 32.0
+DESKTOP_ENTRY = "org.deckd.SmokePlayer"
 
 
 def _build_player_interfaces():
     """The two MPRIS interfaces the backend reads: the root's
-    ``Identity`` and the Player's ``PlaybackStatus`` / ``Metadata`` (incl.
+    ``Identity`` / ``DesktopEntry`` / ``CanRaise`` and recording ``Raise``
+    (#233), and the Player's ``PlaybackStatus`` / ``Metadata`` (incl.
     album and VLC's string ``xesam:tracknumber``, #231) /
     ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``CanControl`` /
     ``CanPlay`` / ``CanPause`` (#232) / ``Position`` /
@@ -65,9 +68,23 @@ def _build_player_interfaces():
         def __init__(self) -> None:
             super().__init__("org.mpris.MediaPlayer2")
 
+            self.raises = 0
+
         @dbus_property(access=PropertyAccess.READ)
         def Identity(self) -> "s":  # type: ignore[name-defined]
             return "deckd smoke player"
+
+        @dbus_property(access=PropertyAccess.READ)
+        def DesktopEntry(self) -> "s":  # type: ignore[name-defined]
+            return DESKTOP_ENTRY
+
+        @dbus_property(access=PropertyAccess.READ)
+        def CanRaise(self) -> "b":  # type: ignore[name-defined]
+            return True
+
+        @method()
+        def Raise(self) -> "":  # type: ignore[name-defined]
+            self.raises += 1
 
     class Player(ServiceInterface):
         def __init__(self) -> None:
@@ -249,6 +266,11 @@ async def _run() -> int:
                     failures.append(
                         f"expected can_control/can_play/can_pause (True, True, False), got {flags}"
                     )
+                # ``DesktopEntry`` is a root-interface property (#233).
+                if state.desktop_entry != DESKTOP_ENTRY:
+                    failures.append(
+                        f"expected desktop_entry {DESKTOP_ENTRY!r}, got {state.desktop_entry!r}"
+                    )
                 # Playhead (#226): Position / mpris:length (µs) arrive as
                 # seconds, Rate as-is.
                 expected_playhead = (
@@ -266,6 +288,23 @@ async def _run() -> int:
                     failures.append(
                         f"expected minimum/maximum rate {(MIN_RATE, MAX_RATE)}, got {rate_range}"
                     )
+            # Bring to front (#233): the window-matching hints come from the
+            # root interface plus the bus owner's pid — this very process.
+            hints = await backend.window_hints(ROW_SUFFIX)
+            print(f"window_hints({ROW_SUFFIX!r}) -> {hints}")
+            expected_hints = (DESKTOP_ENTRY, "deckd smoke player", True, os.getpid())
+            got_hints = (
+                (hints.desktop_entry, hints.identity, hints.can_raise, hints.pid)
+                if hints is not None
+                else None
+            )
+            if got_hints != expected_hints:
+                failures.append(f"expected window hints {expected_hints}, got {got_hints}")
+            # The MPRIS fallback: ``raise`` calls the root ``Raise``.
+            await backend.send_command(ROW_SUFFIX, "raise")
+            print(f"player received Raise x{root_iface.raises}")
+            if root_iface.raises != 1:
+                failures.append(f"expected one Raise call, got {root_iface.raises}")
             # ``Seeked`` is Position's only change signal: emit one over the
             # real bus and check the backend resyncs from its payload.
             # ``Position`` deliberately still reads 30 s, so landing on the
@@ -458,7 +497,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause and speed writes, and dropped it on quit")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause, speed writes and raise hints, and dropped it on quit")
     return 0
 
 

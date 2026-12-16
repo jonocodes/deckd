@@ -176,4 +176,25 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     expect(barBox!.y + barBox!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height + 1);
     expect(barBox!.y + barBox!.height).toBeGreaterThanOrEqual(rowBox!.y + rowBox!.height - 2);
   });
+
+  test("the expanded header's app name brings the player to the front", async ({ page }) => {
+    // --no-focus: no window list, so this is the MPRIS ``Raise`` fallback
+    // the seed's ``can_raise`` (CanRaise) allows (#233). The fake backend
+    // records the command and ``/metrics`` counts it.
+    const raises = async () => {
+      const text = await (await page.request.get("/metrics")).text();
+      return Number(text.match(/deckd_mpris_command_total\{command="raise"\} (\d+)/)?.[1] ?? 0);
+    };
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    const before = await raises();
+    await page.getByRole("button", { name: "now playing" }).click();
+    await page
+      .getByRole("region", { name: "now playing" })
+      .getByRole("button", { name: /^Open VLC media player/ })
+      .click();
+    const raise = page.getByRole("button", { name: "Show VLC media player on the desktop" });
+    await expect(raise).toHaveText("VLC media player");
+    await raise.click();
+    await expect.poll(raises).toBe(before + 1);
+  });
 });

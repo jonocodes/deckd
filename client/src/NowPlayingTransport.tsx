@@ -2,10 +2,11 @@ import { Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from "lucide-
 import type { MediaReading } from "./media-store";
 import { commandEnabled } from "./nowplaying-gating";
 
-/** The value-less transport verbs a now-playing control can send.
+/** The value-less verbs a now-playing control can send.
  * ``seek-back`` / ``seek-forward`` jump ∓``SEEK_STEP_SECONDS`` (the daemon
- * sends MPRIS ``SetPosition``, falling back to ``Seek``). */
-export type NowPlayingCommand = "play-pause" | "next" | "previous" | "seek-back" | "seek-forward";
+ * sends MPRIS ``SetPosition``, falling back to ``Seek``). ``raise`` brings
+ * the player's window to the front (#233; the expanded header only). */
+export type NowPlayingCommand = "play-pause" | "next" | "previous" | "seek-back" | "seek-forward" | "raise";
 
 /** The value-bearing ``media_command`` verbs the expanded player sends —
  * the same wire surface as the VLC widget. ``seek`` is absolute seconds

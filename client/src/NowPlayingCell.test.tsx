@@ -696,3 +696,70 @@ describe("NowPlayingCell — control flags", () => {
     expect(screen.getByRole("button", { name: "Play" }).hasAttribute("disabled")).toBe(false);
   });
 });
+
+describe("NowPlayingCell — bring to front (issue #233)", () => {
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/");
+  });
+
+  function openPlayer(reading: MediaReading, onCommand = vi.fn()) {
+    render(
+      <NowPlayingCell widget={WIDGET} states={{ [reading.id]: reading }} onCommand={onCommand} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Open / }));
+    return screen.getByRole("region");
+  }
+
+  it("turns the header app name into a button that sends raise when the daemon can raise it", () => {
+    const onCommand = vi.fn();
+    const player = openPlayer(
+      row("mpris.vlc", true, { app_name: "VLC media player", can_raise: true }),
+      onCommand,
+    );
+    const raise = within(player).getByRole("button", { name: "Show VLC media player on the desktop" });
+    expect(raise.textContent).toBe("VLC media player");
+    fireEvent.click(raise);
+    expect(onCommand).toHaveBeenCalledWith("mpris.vlc", "raise");
+  });
+
+  it("keeps the app name as plain text when nothing can raise the player", () => {
+    for (const can_raise of [false, null, undefined]) {
+      const player = openPlayer(row("mpris.vlc", true, { app_name: "VLC media player", can_raise }));
+      expect(within(player).queryByRole("button", { name: /on the desktop$/ })).toBeNull();
+      expect(within(player).getByText("VLC media player")).toBeTruthy();
+      cleanup();
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("disables the raise on a view-only player (CanControl false, #232)", () => {
+    const onCommand = vi.fn();
+    const player = openPlayer(
+      row("mpris.vlc", true, { app_name: "VLC media player", can_raise: true, can_control: false }),
+      onCommand,
+    );
+    const raise = within(player).getByRole("button", { name: "Show VLC media player on the desktop" });
+    expect(raise.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(raise);
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it("still offers the raise without an app name", () => {
+    const onCommand = vi.fn();
+    const player = openPlayer(row("mpris.mpv", true, { app_name: null, can_raise: true }), onCommand);
+    fireEvent.click(within(player).getByRole("button", { name: "Show the player on the desktop" }));
+    expect(onCommand).toHaveBeenCalledWith("mpris.mpv", "raise");
+  });
+
+  it("never puts the raise on a list row", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player", can_raise: true }) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /on the desktop$/ })).toBeNull();
+  });
+});

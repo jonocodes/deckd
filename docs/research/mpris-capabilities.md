@@ -95,6 +95,13 @@ by hand**.
    `Get MinimumRate` / `MaximumRate` both answer "not supported", and
    `Rate` reads 1.
 5. **Raise**: go through deckd's own window raise (#122), not MPRIS `Raise`.
+   Built in #233: match the window by the bus owner's pid, then
+   `DesktopEntry`, the bus-name stem and `Identity`; fall back to MPRIS
+   `Raise` only when `CanRaise` is true. `DesktopEntry` and `CanRaise` sit
+   on the root `org.mpris.MediaPlayer2` interface, not on Player. Observed
+   live (Firefox 162, GNOME Wayland, 2026-12-16): `DesktopEntry = "firefox"`,
+   `CanRaise = true`, `Identity = "Mozilla firefox"`, and the window's
+   `wm_class` is `firefox`, so the window match works without a pid.
 6. **Gating (item 7)**: cheap but low-yield. Most players hard-code the flags.
    Done in #232; the client's `nowplaying-gating.ts` holds the rules.
 

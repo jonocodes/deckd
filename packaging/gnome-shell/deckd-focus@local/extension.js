@@ -3,7 +3,7 @@ import GLib from "gi://GLib";
 import Meta from "gi://Meta";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import {Extension} from "resource:///org/gnome/shell/extensions/extension.js";
-import {activeWindowPayload, resolveWindowActors, windowPayload} from "./wire-shape.js";
+import {activeWindowPayload, mostRecentlyUsedFirst, resolveWindowActors, windowPayload} from "./wire-shape.js";
 
 const BUS_NAME = "org.deckd.Focus";
 const OBJECT_PATH = "/org/deckd/Focus";
@@ -38,7 +38,6 @@ export default class DeckdFocusExtension extends Extension {
     // cadence) and pruned when a window is unmanaged. RaiseWindow(id)
     // resolves through this table; a retired id returns false (#122).
     this._windowMap = new Map();
-    this._windowEntries = new Map();
     // Per-window ``unmanaging`` handler ids so we can disconnect on
     // disable() and when a window retires — no leaked signal handlers.
     this._unmanagingIds = new Map();
@@ -86,10 +85,6 @@ export default class DeckdFocusExtension extends Extension {
       this._windowMap.clear();
       this._windowMap = null;
     }
-    if (this._windowEntries) {
-      this._windowEntries.clear();
-      this._windowEntries = null;
-    }
     if (this._focusSignalId) {
       global.display.disconnect(this._focusSignalId);
       this._focusSignalId = 0;
@@ -109,7 +104,8 @@ export default class DeckdFocusExtension extends Extension {
   }
 
 // Stage 2 (#120 / #126): JSON snapshot of every open window,
-// MRU-sorted by ``global.display.focus_window`` first. The daemon
+// most-recently-used first: the focused window, then by last user
+// interaction (``mostRecentlyUsedFirst``, wire-shape.js). The daemon
 // polls this at the same ~100ms cadence as ``GetActiveWindow``;
 // ``window_id`` is the stringified ``Meta.Window.get_id()`` — stable
 // for the window's lifetime, opaque to the daemon and the client
@@ -118,6 +114,10 @@ export default class DeckdFocusExtension extends Extension {
 // #122); closing the window drops it from the snapshot on the next
 // enumeration tick.
 ListWindows() {
+    return JSON.stringify(this._sortedWindowEntries());
+  }
+
+  _sortedWindowEntries() {
     // Actor-source selection + loud-fail on a missing enumeration API lives
     // in ``resolveWindowActors`` (wire-shape.js, tested without a compositor).
     // The latch keeps the warning to once per ``enable()`` rather than every
@@ -128,24 +128,19 @@ ListWindows() {
         this._enumerationApiWarned = true;
       }
     });
-    const focused = global.display.focus_window;
-    const entries = [];
+    // ``actors`` is stacking order (bottom first), not use order; the
+    // sort below makes it most-recently-used first.
+    const rows = [];
     for (const actor of actors) {
       const metaWindow = actor.meta_window;
       if (!metaWindow) continue;
       const entry = this._windowJson(metaWindow);
       if (entry) {
-        entries.push(entry);
+        rows.push({entry, userTime: this._callOrNull(metaWindow, "get_user_time")});
         this._trackWindow(entry.window_id, metaWindow);
-        this._windowEntries.set(entry.window_id, entry);
       }
     }
-    entries.sort((a, b) => {
-      if (a.window_id === this._focusedWindowId(focused)) return -1;
-      if (b.window_id === this._focusedWindowId(focused)) return 1;
-      return 0;
-    });
-    return JSON.stringify(entries);
+    return mostRecentlyUsedFirst(rows, this._focusedWindowId(global.display.focus_window));
   }
 
   // Raise (activate) the window carrying ``window_id``. Returns true when
@@ -164,8 +159,7 @@ ListWindows() {
   // application id exactly matches the configured identity.
   RaiseApp(identity) {
     if (!this._windowMap) return false;
-    this.ListWindows();
-    for (const entry of this._windowEntries.values()) {
+    for (const entry of this._sortedWindowEntries()) {
       if (![entry.wm_class, entry.gtk_application_id, entry.sandboxed_app_id].includes(identity)) continue;
       const metaWindow = this._windowMap.get(entry.window_id);
       if (!metaWindow) continue;

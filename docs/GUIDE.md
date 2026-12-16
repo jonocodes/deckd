@@ -1446,7 +1446,51 @@ Chrome and Rhythmbox report a fixed 1×, so they get no chips. For web
 apps, use the deck's own speed shortcuts instead. On a view-only
 player the chips are shown but disabled.
 
-Per-player volume and bring to front are being added to this view in the follow-ups of epic #225
+**Bring to front.** The app name in the player's header is a button
+(a pill with a monitor icon) that shows the player on the desktop. The
+daemon tries two ways, in order:
+
+1. **deckd's own window raise** — the same one the
+   [running programs list](#running-programs-list-stage-2-of-the-switcher-design)
+   uses (GNOME extension or KWin script). The daemon looks for the
+   player's window in the open-windows list: by process id first (the
+   MPRIS bus name's owner, when the extension reports window pids),
+   then by the player's `DesktopEntry`, then by its bus name without
+   the `.instance…` tail (`vlc.instance1234` → `vlc`), then by its
+   `Identity` against the window's app name. Matching ignores case and
+   a `.desktop` suffix. When several windows match, the one used most
+   recently wins.
+2. **MPRIS `Raise`** — only when no window matched (or the window raise
+   failed) and the player reports `CanRaise`.
+
+With neither, the app name stays plain text: the button only appears
+while the daemon says it can raise the player (`can_raise` on the row's
+`media_state`, re-checked every second, so it follows the window
+opening and closing). On a view-only player the button is shown but
+disabled, like the rest of its controls. Things to know:
+
+- **Locked screen.** Like every other window raise, it is refused
+  while the desktop is locked (the phone shows the lock view; the
+  daemon answers `screen_locked`). `--allow-while-locked` lifts it.
+- **Browsers** come forward as a whole: Firefox or Chrome raises its
+  most recently used window, which may not be the window or tab that
+  is playing.
+- **MPRIS `Raise` is unreliable**, which is why it is only the
+  fallback: Chrome, Spotify and mpv answer success and do nothing; on
+  Wayland a compositor may only highlight the window, because MPRIS has
+  no way to pass an activation token. VLC reports `CanRaise = false`,
+  so without its window in the list it gets no button.
+- **Window pids** need the GNOME extension at version 7 or later (or
+  the current KWin script). An older one still works; matching just
+  skips the pid step.
+- **Which window when several match.** The extension lists windows
+  focused first, then by last use (the same order as GNOME's alt-tab);
+  the KWin script lists them focused first, then topmost first. Before
+  GNOME extension version 7 and KWin script 1.1, only the focused
+  window was in order and the rest came in stacking or creation order,
+  so a browser could bring forward a window buried at the back.
+
+Per-player volume is being added to this view in the follow-ups of epic #225
 (design: [docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)).
 
 Tapping a transport button sends a typed `media_command` over the
@@ -1657,9 +1701,9 @@ transport), side by side and not interfering.
   `CanSeek`-gated ±10 s skips, the length-gated position scrubber
   (#228) and the range-gated speed chips (#230). A per-player volume
   control is in progress under epic #225 (#229).
-- **Per-row select / raise** — the GNOME 50 media widget calls
-  MPRIS `Raise` to bring the player to the foreground when the
-  card is tapped. Out of scope for v1.
+- **Raise from the list** — the GNOME 50 media widget calls MPRIS
+  `Raise` when a card is tapped. In deckd a row tap opens the expanded
+  player, whose header app name does the raise (#233, above).
 
 See ADR-0008 for the chrome-view carve-out (the `select_view` /
 `clear_view` mechanism, the `view` field on `DeckMessage`, and how

@@ -95,6 +95,10 @@ class WindowInfo:
     workspace: int | None
     minimized: bool
     app_name: str | None = None
+    # The window's process id, when the backend reports one (the GNOME
+    # extension and KWin script since #233). Lets a now-playing row find
+    # its player's window by the MPRIS bus owner's pid.
+    pid: int | None = None
 
 
 @dataclass(frozen=True)
@@ -521,8 +525,12 @@ class PlatformBackend:
         list simply stays in its "unsupported on this platform" empty
         state (issue #120, decision 8).
 
-        The yielded snapshot is MRU-ordered (most-recently-focused
-        first) by the backend's own comparator. The per-window
+        The yielded snapshot is most-recently-used first: the focused
+        window, then the rest by last use (GNOME: ``get_user_time()``,
+        as Mutter's own alt-tab list; KDE: stacking order, topmost
+        first; macOS: front-to-back). Callers that take the first
+        matching window (``raise_app``, the now-playing raise, #233)
+        rely on it. The per-window
         ``window_id`` is the platform's stable underlying id (e.g.
         ``Meta.Window.get_id()`` on GNOME, stringified for transport)
         — stable for the window's lifetime, opaque to the daemon and
@@ -895,6 +903,7 @@ def _window_info_from_payload(data: dict) -> WindowInfo:
     contract stays one-way extensible without a coordinated rollout.
     """
     workspace = data.get("workspace")
+    pid = data.get("pid")
     return WindowInfo(
         window_id=str(data.get("window_id", "")),
         wm_class=data.get("wm_class"),
@@ -904,6 +913,7 @@ def _window_info_from_payload(data: dict) -> WindowInfo:
         title=data.get("title"),
         workspace=int(workspace) if isinstance(workspace, int) else None,
         minimized=bool(data.get("minimized", False)),
+        pid=pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None,
     )
 
 

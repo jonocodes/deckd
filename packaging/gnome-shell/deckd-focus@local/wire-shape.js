@@ -40,6 +40,10 @@ export function activeWindowPayload(window, callOrNull) {
   };
 }
 
+function positivePid(pid) {
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
 export function windowPayload(metaWindow, callOrNull, sandboxedAppId) {
   const id = callOrNull(metaWindow, "get_id");
   if (id === null) return null;
@@ -56,5 +60,34 @@ export function windowPayload(metaWindow, callOrNull, sandboxedAppId) {
     title: callOrNull(metaWindow, "get_title"),
     workspace: workspace !== null && typeof workspace.index === "number" ? workspace.index : null,
     minimized: callOrNull(metaWindow, "minimized") === true,
+    // Lets the daemon find a now-playing player's window by the MPRIS bus
+    // owner's pid (#233). Mutter answers -1 / 0 when it doesn't know.
+    pid: positivePid(callOrNull(metaWindow, "get_pid")),
   };
+}
+
+// Order the ListWindows snapshot most-recently-used first (#119, #233).
+//
+// ``rows`` is ``[{entry, userTime}]`` in ``get_window_actors()`` order,
+// which is Mutter's stacking order, bottom first — NOT use order. The
+// focused window leads; the rest sort by ``Meta.Window.get_user_time()``
+// newest first, the same key Mutter's own MRU list (``mru_cmp`` behind
+// ``get_tab_list``) uses. Equal times (e.g. windows never interacted
+// with, time 0) fall back to stacking order, topmost first. The daemon
+// relies on this order when several windows match one player or deck
+// identity: the first match is the one the user was in last.
+export function mostRecentlyUsedFirst(rows, focusedId) {
+  const ranked = rows.map((row, stackIndex) => ({
+    entry: row.entry,
+    userTime: Number.isFinite(row.userTime) ? row.userTime : 0,
+    stackIndex,
+  }));
+  ranked.sort((a, b) => {
+    const aFocused = focusedId !== null && a.entry.window_id === focusedId;
+    const bFocused = focusedId !== null && b.entry.window_id === focusedId;
+    if (aFocused !== bFocused) return aFocused ? -1 : 1;
+    if (a.userTime !== b.userTime) return b.userTime - a.userTime;
+    return b.stackIndex - a.stackIndex;
+  });
+  return ranked.map((row) => row.entry);
 }

@@ -145,9 +145,11 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     const player = page.locator(".nowplaying-expanded");
     await expect(player).toBeVisible();
     const buttons = await boxes(player.locator("button"));
-    // ‹ Players, previous, back 10 s, play-pause, forward 10 s, next, and
-    // the five speed chips (#230; the seed reports VLC's 0.032–32 range).
-    expect(buttons).toHaveLength(11);
+    // ‹ Players, the app name's bring-to-front button (#233; the seed
+    // reports CanRaise), previous, back 10 s, play-pause, forward 10 s,
+    // next, and the five speed chips (#230; the seed reports VLC's
+    // 0.032–32 range).
+    expect(buttons).toHaveLength(12);
     // Plus the position scrubber (#228): a 44px tall hit area, the seed
     // reports a length.
     const sliders = await boxes(player.locator('input[type="range"]'));

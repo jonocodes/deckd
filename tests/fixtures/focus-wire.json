@@ -13,6 +13,7 @@
     "app_name": "Firefox",
     "title": "YouTube - Mozilla Firefox",
     "workspace": 1,
-    "minimized": false
+    "minimized": false,
+    "pid": 4242
   }
 }

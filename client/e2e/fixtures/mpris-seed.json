@@ -16,6 +16,8 @@
     "can_seek": true,
     "can_control": true,
     "can_play": true,
-    "can_pause": true
+    "can_pause": true,
+    "desktop_entry": "vlc",
+    "can_raise": true
   }
 }

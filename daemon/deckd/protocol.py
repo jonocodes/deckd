@@ -186,6 +186,11 @@ class MediaStateMessage(BaseModel):
     # ``Identity`` (e.g. "Firefox", "VLC media player"); the browser
     # renders it as a per-row header. ``None`` for the VLC widget path.
     app_name: str | None = None
+    # Whether deckd can bring the player to the front (#233): its window
+    # is in the running-windows list, or it reports MPRIS ``CanRaise``.
+    # The expanded player's app name is a "show on desktop" button only
+    # while this is ``True``. ``None`` for the VLC widget path.
+    can_raise: bool | None = None
 
 
 class ErrorMessage(BaseModel):
@@ -556,9 +561,12 @@ class MediaCommandMessage(BaseModel):
     # ``mpris.*`` ids (MPRIS ``SetPosition``, clamped to the track — #228).
     # ``seek-back`` / ``seek-forward`` are the expanded player's relative
     # ±10 s skips, value-less like the rest of the MPRIS transport.
+    # ``raise`` brings an ``mpris.*`` row's player to the front (#233):
+    # deckd's own window raise, else MPRIS ``Raise``; refused while the
+    # screen is locked. Ignored for any other id.
     command: Literal[
         "volume", "seek", "rate", "play-pause", "next", "previous",
-        "seek-back", "seek-forward",
+        "seek-back", "seek-forward", "raise",
     ]
     value: float | None = None
 
@@ -567,7 +575,8 @@ class MediaCommandMessage(BaseModel):
         if self.command in {"volume", "seek", "rate"} and self.value is None:
             raise ValueError(f"media command {self.command} requires a value")
         if (
-            self.command in {"play-pause", "next", "previous", "seek-back", "seek-forward"}
+            self.command
+            in {"play-pause", "next", "previous", "seek-back", "seek-forward", "raise"}
             and self.value is not None
         ):
             raise ValueError(f"media command {self.command} does not accept a value")
@@ -678,15 +687,15 @@ class DisableEventsMessage(BaseModel):
 class MprisCommandRequest(BaseModel):
     """Body for ``POST /mpris/{row}/command`` (issue #72).
 
-    Only ``play-pause``, ``next``, ``previous``, ``seek-back`` and
+    ``play-pause``, ``next``, ``previous``, ``seek-back`` and
     ``seek-forward`` (±10 s), plus ``rate`` with a ``value`` (the
     playback speed, clamped to the player's range — #230), are
-    dispatched to the MPRIS backend — the dispatch table is intentionally small enough
-    that a bug or a typo in the wire shape can't invoke arbitrary
-    D-Bus methods. ``raise`` is accepted at the validation layer
-    (the spec's acceptance criterion mentions it) but currently
-    rejected with 400; the dispatch will land alongside MPRIS
-    Raise() support in a follow-up.
+    dispatched to the MPRIS backend — the dispatch table is
+    intentionally small enough that a bug or a typo in the wire shape
+    can't invoke arbitrary D-Bus methods. ``raise`` brings the player to
+    the front (#233): deckd's own window raise when the player's window
+    is open, else MPRIS ``Raise`` when the player reports ``CanRaise``;
+    409 when neither is possible, 423 while the screen is locked.
     """
 
     model_config = ConfigDict(extra="forbid")

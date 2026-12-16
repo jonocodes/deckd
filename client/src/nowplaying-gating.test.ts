@@ -88,4 +88,14 @@ describe("commandEnabled", () => {
     const noSeek = enabled(reading({ can_seek: false }));
     expect([noSeek["seek-back"], noSeek["seek-forward"]]).toEqual([false, false]);
   });
+
+  it("raise is live only when the daemon says it can raise the player, and never on a view-only one", () => {
+    expect(commandEnabled(reading({ can_raise: true }), "raise")).toBe(true);
+    expect(commandEnabled(reading({ can_raise: false }), "raise")).toBe(false);
+    expect(commandEnabled(reading({ can_raise: null }), "raise")).toBe(false);
+    expect(commandEnabled(reading(), "raise")).toBe(false);
+    // #232: CanControl false disables every expanded-player control,
+    // bring-to-front included (the mockup's kiosk player).
+    expect(commandEnabled(reading({ can_raise: true, can_control: false }), "raise")).toBe(false);
+  });
 });

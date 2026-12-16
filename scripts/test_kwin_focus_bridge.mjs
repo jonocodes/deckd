@@ -9,7 +9,7 @@
 //   * the initial UpdateActiveWindow + UpdateWindowList pushes,
 //   * the per-window enumeration wire shape (matches the GNOME window shape),
 //   * the taskbar/resourceClass filter (panels excluded),
-//   * focused-first ordering,
+//   * most-recently-used ordering (focused first, then topmost first),
 //   * the QTimer raise poll: a DrainPendingRaises reply activates the
 //     matching window via workspace.activeWindow.
 //
@@ -55,7 +55,7 @@ function fakeWindow(id, resourceClass, caption, opts = {}) {
 
 // Build the sandbox and evaluate main.js in it. Returns handles for driving
 // signals and inspecting captured D-Bus traffic.
-function loadBridge(windows, activeIndex) {
+function loadBridge(windows, activeIndex, stackingOrder = undefined) {
   const dbusPushes = []; // {method, payload}
   let pendingRaiseReply = "[]";
   let timerHandler = null;
@@ -85,6 +85,8 @@ function loadBridge(windows, activeIndex) {
 
   const workspace = {
     windowList: () => windows,
+    // Bottom-to-top, like KWin's property; undefined = a KWin without it.
+    stackingOrder,
     get activeWindow() {
       return activeWindow;
     },
@@ -175,6 +177,7 @@ assert.deepEqual(firefoxEntry, {
   title: "deckd — GitHub",
   workspace: 1, // x11DesktopNumber 2 → 0-based 1, matching GNOME's index
   minimized: true,
+  pid: 1000,
 });
 const dolphinEntry = list.find((w) => w.window_id === "w-dolphin");
 assert.equal(dolphinEntry.minimized, false);
@@ -191,6 +194,24 @@ assert.deepEqual(
   ["w-dolphin", "w-firefox", "w-none"],
   "windowActivated re-pushes the list, now focused-first on dolphin",
 );
+
+// --- 4b. After the focused window, topmost first (#233) ------------------
+
+// Two Firefox windows: A stacked above B (used more recently), a terminal
+// focused. windowList() is creation order (B first), so only stacking
+// order puts A, the one the user was in last, ahead of B. The daemon
+// raises the first matching window for a player.
+{
+  const ffB = fakeWindow("w-ff-B", "firefox", "Older window");
+  const ffA = fakeWindow("w-ff-A", "firefox", "Newer window");
+  const konsole = fakeWindow("w-konsole", "konsole", "Shell");
+  const stacked = loadBridge([ffB, ffA, konsole], 2, [ffB, ffA, konsole]);
+  assert.deepEqual(
+    JSON.parse(stacked.lastPush("UpdateWindowList").payload).map((w) => w.window_id),
+    ["w-konsole", "w-ff-A", "w-ff-B"],
+    "active first, then the rest topmost-first by stackingOrder",
+  );
+}
 
 // --- 5. Raise poll: a DrainPendingRaises reply activates the window ------
 

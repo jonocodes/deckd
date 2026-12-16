@@ -25,6 +25,8 @@
 //                                   assigning raises + focuses the window
 //   workspace.windowList()        — every managed window (Plasma 6 name;
 //                                   the Plasma 5 clientList() was removed)
+//   workspace.stackingOrder       — windows bottom-to-top; orders the
+//                                   list most-recently-used first
 //   workspace.windowActivated     — signal fired on every focus change
 //   workspace.windowAdded/Removed — signals fired on open/close
 //   win.desktopFileName           — .desktop basename (KDE's app_id);
@@ -159,6 +161,9 @@ function windowSnapshot(win) {
         title: win.caption || null,
         workspace: ws,
         minimized: win.minimized === true,
+        // Lets the daemon find a now-playing player's window by the MPRIS
+        // bus owner's pid (#233). KWin 5.20+.
+        pid: win.pid > 0 ? win.pid : null,
     };
 }
 
@@ -205,6 +210,24 @@ function trackWindow(win, id) {
     if (win.desktopsChanged) win.desktopsChanged.connect(pushWindowList);
 }
 
+// window_id -> position in workspace.stackingOrder (0 = bottom). A KWin
+// without the property yields an empty map, and the sort below keeps
+// windowList() order.
+function stackingRanks() {
+    const ranks = {};
+    const order = workspace.stackingOrder;
+    if (!order || typeof order.length !== "number") return ranks;
+    for (let i = 0; i < order.length; i++) {
+        const id = windowId(order[i]);
+        if (id !== null) ranks[id] = i;
+    }
+    return ranks;
+}
+
+function rankOf(ranks, id) {
+    return Object.prototype.hasOwnProperty.call(ranks, id) ? ranks[id] : -1;
+}
+
 function pushWindowList() {
     const wins = enumerableWindows();
     const activeId = windowId(workspace.activeWindow);
@@ -215,12 +238,18 @@ function pushWindowList() {
         entries.push(entry);
         trackWindow(wins[i], entry.window_id);
     }
-    // Focused-first (the MRU primary sort the GNOME extension applies), so
-    // the active window heads the chrome list.
+    // Most-recently-used first, like the GNOME extension: the active
+    // window, then the rest topmost first. windowList() is in no use
+    // order, but KWin raises a window when it is activated, so stacking
+    // order (bottom first; reversed here) tracks use order. The daemon
+    // relies on this when several windows match one player (#233) or
+    // deck identity — the first match is the one used last.
+    const stackRank = stackingRanks();
     entries.sort(function (a, b) {
-        if (a.window_id === activeId) return -1;
-        if (b.window_id === activeId) return 1;
-        return 0;
+        const aActive = a.window_id === activeId;
+        const bActive = b.window_id === activeId;
+        if (aActive !== bActive) return aActive ? -1 : 1;
+        return rankOf(stackRank, b.window_id) - rankOf(stackRank, a.window_id);
     });
     try {
         callDBus(BUS_NAME, OBJ_PATH, IFACE, METHOD_PUSH_LIST, JSON.stringify(entries));

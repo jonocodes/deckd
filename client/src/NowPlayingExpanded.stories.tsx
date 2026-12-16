@@ -32,11 +32,13 @@ const VLC: MediaReading = {
   can_control: true,
   can_play: true,
   can_pause: true,
+  can_raise: true,
 };
 
 /** Playing, every transport button live, with the ``Album · Track N`` line
  * (#231) and speed chips at 1× (#230). The art falls back to the VLC brand
- * icon (no ``art_token``). */
+ * icon (no ``art_token``). The header's app name is a bring-to-front
+ * button (``can_raise``, #233). */
 export const Playing: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded id="mpris.vlc" reading={VLC} onCommand={noop} onBack={noop} />
@@ -71,7 +73,9 @@ export const SeekDisabled: Story = () => (
 );
 
 /** A live stream: no length, so a LIVE marker instead of the scrubber.
- * ``CanSeek`` false disables the ±10 s skips, and no previous / next. */
+ * ``CanSeek`` false disables the ±10 s skips, and no previous / next.
+ * Nothing can raise the player (no window, no ``CanRaise``), so the app
+ * name stays plain text. */
 export const LiveStream: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded
@@ -94,6 +98,7 @@ export const LiveStream: Story = () => (
         duration: null,
         can_go_next: false,
         can_go_previous: false,
+        can_raise: false,
       }}
       onCommand={noop}
       onBack={noop}
@@ -102,7 +107,8 @@ export const LiveStream: Story = () => (
 );
 
 /** A long YouTube title wraps to two lines; no ``Identity`` means no app
- * name in the header. */
+ * name in the header, so the bring-to-front button reads "Show on
+ * desktop". */
 export const LongTitleNoAppName: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded
