@@ -1,9 +1,17 @@
 import { useMemo, useState } from "react";
-import { Disc, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { Disc, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from "lucide-react";
 import { Icon } from "./Icon";
 import type { MediaReading } from "./media-store";
 import type { NowPlayingEmptyState, Widget } from "./protocol";
 import { DESKTOP_ICONS } from "./nowplaying-icons";
+
+/** The value-less transport verbs a row can send. ``seek-back`` /
+ * ``seek-forward`` jump ∓``SEEK_STEP_SECONDS`` via MPRIS ``Seek``. */
+export type NowPlayingCommand = "play-pause" | "next" | "previous" | "seek-back" | "seek-forward";
+
+/** Display-only mirror of the daemon's ``deckd.mpris.SEEK_STEP_SECONDS``:
+ * the daemon owns the actual offset, this only labels the buttons. */
+export const SEEK_STEP_SECONDS = 10;
 
 type Props = {
   widget: Widget;
@@ -11,7 +19,7 @@ type Props = {
    * to ids starting with ``mpris.`` — every other id belongs to a different
    * widget (e.g. the VLC media card) and is not shown here. */
   states: Record<string, MediaReading>;
-  onCommand: (id: string, command: "play-pause" | "next" | "previous") => void;
+  onCommand: (id: string, command: NowPlayingCommand) => void;
 };
 
 type Row = {
@@ -106,6 +114,18 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
             </button>
             <button
               type="button"
+              className="nowplaying-skip nowplaying-seek"
+              aria-label={`Back ${SEEK_STEP_SECONDS} seconds`}
+              disabled={reading.can_seek === false}
+              onClick={() => onCommand(id, "seek-back")}
+            >
+              <RotateCcw aria-hidden />
+              <span className="nowplaying-seek-label" aria-hidden>
+                {SEEK_STEP_SECONDS}
+              </span>
+            </button>
+            <button
+              type="button"
               className="nowplaying-play"
               data-autofocus
               aria-label={reading.playing ? "Pause" : "Play"}
@@ -113,6 +133,18 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
               onClick={() => onCommand(id, "play-pause")}
             >
               {reading.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+            </button>
+            <button
+              type="button"
+              className="nowplaying-skip nowplaying-seek"
+              aria-label={`Forward ${SEEK_STEP_SECONDS} seconds`}
+              disabled={reading.can_seek === false}
+              onClick={() => onCommand(id, "seek-forward")}
+            >
+              <RotateCw aria-hidden />
+              <span className="nowplaying-seek-label" aria-hidden>
+                {SEEK_STEP_SECONDS}
+              </span>
             </button>
             <button
               type="button"

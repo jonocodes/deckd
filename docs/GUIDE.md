@@ -1248,7 +1248,8 @@ Art sources are chosen with `art_source` (default `[vlc]`):
 Now playing is a global media-control surface that works
 independently of the focused app: it lists every media player the
 system exposes over the session D-Bus (VLC, mpv, Spotify, Firefox
-audio, …) and gives each row a prev / play-pause / next transport.
+audio, …) and gives each row a prev / back 10 s / play-pause /
+forward 10 s / next transport.
 It's a *chrome view* — a full-bleed panel that replaces the deck
 area — reached from the bottom chrome. It's deliberately separate
 from the VLC `media` widget (see [VLC media widgets](#vlc-media-widgets)):
@@ -1350,18 +1351,31 @@ header are three slots:
   exactly once.
 - **Title / subtitle** (centre) — `xesam:title` and `xesam:artist`
   from MPRIS `Metadata`. Unknown fields render as an em-dash.
-- **Transport** (right) — previous / play-pause / next buttons. The
+- **Transport** (right; on its own line under the title when the
+  view is narrower than ~520px, e.g. a portrait phone) — previous /
+  back 10 s / play-pause / forward 10 s / next buttons. The
   play-pause icon follows `PlaybackStatus`; previous and next are
   present but become non-reactive when the underlying player reports
-  `CanGoPrevious == false` / `CanGoNext == false`. Play-pause is
-  always reactive.
+  `CanGoPrevious == false` / `CanGoNext == false`, and the two 10 s
+  skips likewise when it reports `CanSeek == false` (e.g. a live
+  stream). A player that doesn't report `CanSeek` keeps them live.
+  Play-pause is always reactive.
 
 Tapping a transport button sends a typed `media_command` over the
-existing WebSocket — `play-pause` / `next` / `previous` keyed by
-`mpris.<row-suffix>`. The daemon routes the message to the right
-MPRIS bus name (`org.mpris.MediaPlayer2.<suffix>`) and the right
-Player-interface method (`PlayPause` / `Next` / `Previous`). Volume
-and seek are deferred follow-ups.
+existing WebSocket — `play-pause` / `next` / `previous` /
+`seek-back` / `seek-forward` keyed by `mpris.<row-suffix>`. The daemon
+routes the message to the right MPRIS bus name
+(`org.mpris.MediaPlayer2.<suffix>`) and the right Player-interface
+method (`PlayPause` / `Next` / `Previous`). The ±10 s skips are a
+fixed step the daemon owns, so the wire commands stay value-less. The
+daemon reads the player's current `Position` and sends an absolute
+`SetPosition` clamped to the track, because MPRIS `Seek(offset)` isn't
+delivered faithfully: YouTube steps 5 s whatever the offset, Chromium
+drops it, and Firefox caps it at 10 s. When the player reports no
+position or length (a live stream), it falls back to `Seek(∓10 s)`. See
+[docs/research/mpris-capabilities.md](research/mpris-capabilities.md)
+for what each player supports. Volume and a scrubber are deferred
+follow-ups.
 
 The view persists across focus changes until cleared — a user who
 tapped the icon wants the now-playing view to stay put even if they
@@ -1423,7 +1437,8 @@ the bus, not a snapshot.
 The forwarded state subset is the documented one: `PlaybackStatus`,
 `xesam:title`, `xesam:artist`, `mpris:artUrl` (hashed into a stable
 `art_token` the client stamps on the cover-art proxy, see [Album
-art](#album-art)), `DesktopEntry`, `CanGoNext`, `CanGoPrevious` from
+art](#album-art)), `DesktopEntry`, `CanGoNext`, `CanGoPrevious`,
+`CanSeek` from
 the Player interface, plus `Identity` (the `app_name` header) from
 the root `org.mpris.MediaPlayer2` interface — a separate `GetAll`
 fetched once per player and cached, since the name is stable for a
@@ -1500,9 +1515,10 @@ transport), side by side and not interfering.
 
 #### Future follow-ups
 
-- **Volume, seek, scrubber** — the v1 now-playing view exposes the three
-  transport buttons only. Volume and seek controls (and the
-  capability-gated `CanSeek` honouring) are deferred.
+- **Volume, scrubber** — the now-playing view exposes the transport
+  buttons (including the `CanSeek`-gated ±10 s skips) only. A volume
+  control and a position scrubber (`Position` / `mpris:length` /
+  `SetPosition`) are deferred.
 - **Per-row select / raise** — the GNOME 50 media widget calls
   MPRIS `Raise` to bring the player to the foreground when the
   card is tapped. Out of scope for v1.

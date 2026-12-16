@@ -43,5 +43,8 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(region.getByRole("button", { name: "Pause" })).toBeVisible();
     await expect(region.getByRole("button", { name: "Previous" })).toBeEnabled();
     await expect(region.getByRole("button", { name: "Next" })).toBeEnabled();
+    // ±10 s skips (MPRIS Seek); the seed reports CanSeek = true.
+    await expect(region.getByRole("button", { name: "Back 10 seconds" })).toBeEnabled();
+    await expect(region.getByRole("button", { name: "Forward 10 seconds" })).toBeEnabled();
   });
 });

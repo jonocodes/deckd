@@ -596,6 +596,7 @@ async def build_mpris_diag(backend: "MprisBackend | None") -> dict[str, Any]:
                     "state": "unknown",
                     "can_go_next": None,
                     "can_go_previous": None,
+                    "can_seek": None,
                     "playing": None,
                 }
             )
@@ -617,6 +618,7 @@ async def build_mpris_diag(backend: "MprisBackend | None") -> dict[str, Any]:
                 "playing": state.playing,
                 "can_go_next": state.can_go_next,
                 "can_go_previous": state.can_go_previous,
+                "can_seek": state.can_seek,
                 "app_name": state.app_name,
             }
         )
@@ -701,7 +703,8 @@ async def build_mpris_players_snapshot(
     endpoint, not a duplicate of the per-row ``media_state`` stream.
     Returns a redacted view per row: identity fields
     (``app_name`` / ``desktop_entry``), the playback flag, the
-    capability flags (``can_go_next`` / ``can_go_previous``), and a
+    capability flags (``can_go_next`` / ``can_go_previous`` /
+    ``can_seek``), and a
     metadata age bucket (``fresh`` / ``stale``). ``art_url`` is
     intentionally NOT included — it's a server-only value the proxy
     resolves; the client always pulls it via ``/mpris/{row}/art``.
@@ -732,6 +735,7 @@ async def build_mpris_players_snapshot(
                 "desktop_entry": state.desktop_entry,
                 "can_go_next": state.can_go_next,
                 "can_go_previous": state.can_go_previous,
+                "can_seek": state.can_seek,
                 "has_art": state.art_url is not None,
             }
         )

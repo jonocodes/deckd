@@ -335,7 +335,8 @@ widgets:
         await test_server.close()
 
 
-async def test_mpris_command_dispatch_with_fake_backend(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("command", ["play-pause", "seek-back", "seek-forward"])
+async def test_mpris_command_dispatch_with_fake_backend(monkeypatch, tmp_path, command) -> None:
     from aiohttp.test_utils import TestServer
     from deckd.media import MediaState
     from deckd.mpris import FakeMprisBackend
@@ -361,12 +362,12 @@ async def test_mpris_command_dispatch_with_fake_backend(monkeypatch, tmp_path) -
         async with aiohttp.ClientSession() as http:
             async with http.post(
                 f"http://127.0.0.1:{ts.port}/mpris/vlc/command",
-                json={"command": "play-pause"},
+                json={"command": command},
             ) as r:
                 assert r.status == 200
                 body = await r.json()
-        assert body == {"ok": True, "row_id": "vlc", "command": "play-pause"}
-        assert fake.commands == [("vlc", "play-pause")]
+        assert body == {"ok": True, "row_id": "vlc", "command": command}
+        assert fake.commands == [("vlc", command)]
     finally:
         await ts.close()
 

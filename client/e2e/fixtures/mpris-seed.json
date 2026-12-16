@@ -5,6 +5,7 @@
     "artist": "The Drift Guards",
     "app_name": "VLC media player",
     "can_go_next": true,
-    "can_go_previous": true
+    "can_go_previous": true,
+    "can_seek": true
   }
 }

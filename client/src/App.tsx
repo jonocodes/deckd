@@ -5,7 +5,7 @@ import { useDeckdSocket } from "./socket";
 import { ButtonGrid } from "./ButtonGrid";
 import { JogStrip } from "./JogStrip";
 import { ManualControl } from "./ManualControl";
-import { NowPlayingCell } from "./NowPlayingCell";
+import { NowPlayingCell, type NowPlayingCommand } from "./NowPlayingCell";
 import { RunningWindowsList } from "./RunningWindowsList";
 import { Tooltip } from "./Tooltip";
 import { PasswordGate } from "./PasswordGate";
@@ -398,13 +398,13 @@ export function App() {
     send({ type: "media_command", id, command, value });
   };
   // Now-playing per-row transport (issue #54): the cell sends
-  // three value-less commands — ``play-pause`` / ``next`` / ``previous``
-  // — keyed by the row's ``mpris.<suffix>`` id. The server routes the
+  // value-less commands — ``play-pause`` / ``next`` / ``previous`` and
+  // the ±10 s ``seek-back`` / ``seek-forward`` — keyed by the row's ``mpris.<suffix>`` id. The server routes the
   // ``mpris.`` prefix to the MPRIS backend and the rest of the
   // ``media_command`` family keeps going to the VLC path. This
   // callback is the only thing the cell needs to know about the
   // wire surface.
-  const nowPlayingCommand = (id: string, command: "play-pause" | "next" | "previous") => {
+  const nowPlayingCommand = (id: string, command: NowPlayingCommand) => {
     lastMediaCommandRef.current[id] = { command };
     send({ type: "media_command", id, command });
   };
