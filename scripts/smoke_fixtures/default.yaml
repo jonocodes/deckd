@@ -17,9 +17,9 @@ jogstrip: true
 widgets:
   # Pressed by the smoke test as ``press: open-url`` — exercises the
   # ``url:`` action primitive. The URL doesn't need to be live; the
-  # daemon's url action just shells out to ``xdg-open`` (or
-  # platform-equivalent) and the smoke test overrides run_shell to a
-  # fake, so no browser opens.
+  # daemon's url action hands it to ``xdg-open`` (or platform-equivalent)
+  # via ``_dispatch_url``, which the smoke test replaces with a fake, so
+  # no browser opens.
   - id: open-url
     kind: button
     icon:
