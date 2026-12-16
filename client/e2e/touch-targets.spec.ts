@@ -155,6 +155,19 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     const measured = [...buttons, ...sliders];
     measured.forEach((box, i) => expectMinTarget(box, `expanded control ${i}`));
     expectNoOverlap(measured, "expanded player");
+    // The whole 44px box takes the touch, not just its bounding box: the
+    // elapsed / remaining times tuck under the slider (negative margin), so
+    // nothing painted on top may swallow a tap near its edges.
+    const [slider] = sliders;
+    for (const dy of [2, slider.height / 2, slider.height - 2]) {
+      for (const dx of [8, slider.width / 2, slider.width - 8]) {
+        const hit = await page.evaluate(
+          ([x, y]) => document.elementFromPoint(x, y)?.className ?? null,
+          [slider.x + dx, slider.y + dy] as const,
+        );
+        expect(hit, `scrubber hit at (+${dx}, +${dy})`).toContain("nowplaying-scrub-input");
+      }
+    }
     // Every control is visible at 375x667 without scrolling: inside the
     // viewport and above the bottom chrome.
     const chrome = (await page.locator(".chrome-bottom").boundingBox()) as Box;

@@ -2319,6 +2319,10 @@ img[data-icon-source="desktop"] {
   display: flex;
   justify-content: space-between;
   margin-top: -10px;
+  /* The times tuck under the slider's 44px hit box and paint on top of
+     it; they're display-only (aria-hidden), so let taps fall through to
+     the slider (issue #61). */
+  pointer-events: none;
   font-size: 11px;
   color: #8a96a3;
   font-variant-numeric: tabular-nums;
