@@ -2850,6 +2850,8 @@ class Server:
                 if self.mpris is None:
                     return
                 try:
+                    # ``value`` rides along: the expanded player's scrubber
+                    # sends ``seek`` with absolute seconds (#228).
                     await self.mpris.send_command(
                         media_command.id.removeprefix("mpris."),
                         media_command.command,

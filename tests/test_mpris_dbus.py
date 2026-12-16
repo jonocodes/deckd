@@ -42,7 +42,9 @@ from deckd.mpris import (
     PROPERTIES_INTERFACE,
     ROOT_INTERFACE,
     SEEK_STEP_SECONDS,
+    _plan_absolute_seek,
     _plan_relative_seek,
+    _unwrap,
     connect_mpris_backend,
 )
 
@@ -665,6 +667,171 @@ def test_plan_relative_seek(props: dict[str, Any] | None, expected_member: str) 
         assert body == ["/com/spotify/track/abc123", 40_000_000]
     else:
         assert (signature, body) == ("x", [10_000_000])
+
+
+# ---------------------------------------------------------------------------
+# Absolute seek — the expanded player's scrubber (issue #228)
+# ---------------------------------------------------------------------------
+
+_TRACK = "/org/videolan/vlc/playlist/7"
+
+
+def _scrub_props(**metadata: Any) -> dict[str, Any]:
+    """Player properties for a 180 s track, 60 s in, with a VLC trackid."""
+    return {
+        "PlaybackStatus": "Playing",
+        "Position": 60_000_000,
+        "Metadata": {"mpris:trackid": _TRACK, "mpris:length": 180_000_000, **metadata},
+    }
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected_us"),
+    [
+        # Seconds on the wire -> microseconds on the bus, rounded.
+        (42.5, 42_500_000),
+        (0.0, 0),
+        (90.0000004, 90_000_000),
+        # Clamped to [0, length]: Rhythmbox wraps a negative SetPosition
+        # into a huge seek, and the spec ignores one past the end.
+        (-5.0, 0),
+        (999.0, 180_000_000),
+    ],
+)
+def test_plan_absolute_seek_sets_a_clamped_position(seconds: float, expected_us: int) -> None:
+    assert _plan_absolute_seek(_scrub_props(), seconds) == (
+        "SetPosition",
+        "ox",
+        [_TRACK, expected_us],
+    )
+
+
+def test_plan_absolute_seek_retypes_a_string_trackid_as_an_object_path() -> None:
+    """Rhythmbox and Spotify publish ``mpris:trackid`` typed ``s``; it is
+    still sent as ``o``."""
+    from dbus_fast.signature import Variant
+
+    props = _unwrap(_scrub_props(**{"mpris:trackid": Variant("s", "/com/spotify/track/abc123")}))
+    assert _plan_absolute_seek(props, 30.0) == (
+        "SetPosition",
+        "ox",
+        ["/com/spotify/track/abc123", 30_000_000],
+    )
+
+
+@pytest.mark.parametrize(
+    "props",
+    [
+        # Old Spotify builds: a URI, not an object path.
+        _scrub_props(**{"mpris:trackid": "spotify:track:abc123"}),
+        _scrub_props(**{"mpris:trackid": "/org/mpris/MediaPlayer2/TrackList/NoTrack"}),
+        {**_scrub_props(), "Metadata": {"mpris:length": 180_000_000}},
+    ],
+)
+def test_plan_absolute_seek_falls_back_to_a_relative_seek_without_a_trackid(
+    props: dict[str, Any],
+) -> None:
+    """No usable trackid but a known Position: ``Seek`` by the difference,
+    still clamped to the track."""
+    assert _plan_absolute_seek(props, 75.0) == ("Seek", "x", [15_000_000])
+    assert _plan_absolute_seek(props, -10.0) == ("Seek", "x", [-60_000_000])
+    assert _plan_absolute_seek(props, 500.0) == ("Seek", "x", [120_000_000])
+
+
+@pytest.mark.parametrize(
+    ("props", "seconds"),
+    [
+        # Nothing to aim from: no Position and no SetPosition target.
+        (None, 30.0),
+        ({"PlaybackStatus": "Playing"}, 30.0),
+        ({**_scrub_props(**{"mpris:trackid": "spotify:x"}), "Position": None}, 30.0),
+        # Not a number a client can legitimately send.
+        (_scrub_props(), float("nan")),
+        (_scrub_props(), float("inf")),
+        # Already there: never send ``Seek(0)`` (it trips a check in Chromium).
+        (_scrub_props(**{"mpris:trackid": "spotify:x"}), 60.0),
+    ],
+)
+def test_plan_absolute_seek_returns_none_when_there_is_nothing_to_send(
+    props: dict[str, Any] | None, seconds: float
+) -> None:
+    assert _plan_absolute_seek(props, seconds) is None
+
+
+def test_plan_absolute_seek_without_a_length_never_sets_position() -> None:
+    """No usable ``mpris:length`` (VLC's -1 for a live stream): the client
+    hides the scrubber, and a stray seek falls back to ``Seek`` rather
+    than ``SetPosition``."""
+    props = {**_scrub_props(), "Metadata": {"mpris:trackid": _TRACK, "mpris:length": -1}}
+    assert _plan_absolute_seek(props, 75.0) == ("Seek", "x", [15_000_000])
+
+
+@pytest.mark.asyncio
+async def test_send_command_seek_passes_the_value_through_as_set_position() -> None:
+    """The scrubber's ``media_command`` ``seek`` (absolute seconds) reaches
+    the player as one ``SetPosition`` aimed at a fresh ``GetAll``'s
+    trackid."""
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.vlc", _scrub_props())
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+    seen: list[tuple[str, str | None, dict[str, Any]]] = []
+    backend.set_diagnostic_listener(lambda kind, row, data: seen.append((kind, row, data)))
+
+    await backend.send_command("vlc", "seek", 123.25)
+    assert bus.calls[0]["member"] == "GetAll"
+    [call] = _seek_calls(bus)
+    assert (call["member"], call["signature"], call["body"]) == (
+        "SetPosition",
+        "ox",
+        [_TRACK, 123_250_000],
+    )
+    assert seen == [("command", "vlc", {"command": "seek", "value": 123.25})]
+    # Like the ±10 s skips, it queues a Position re-read.
+    assert "vlc" in backend._position_dirty
+
+
+@pytest.mark.asyncio
+async def test_send_command_seek_without_a_value_is_a_noop() -> None:
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.vlc", _scrub_props())
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    await backend.send_command("vlc", "seek")
+    assert bus.calls == []
+
+
+@pytest.mark.asyncio
+async def test_send_command_seek_that_cannot_be_planned_reports_it() -> None:
+    """A player that publishes neither a trackid + length nor a Position
+    can't be aimed: say so (not retryable) rather than drop the release."""
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing"})
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    with pytest.raises(MprisCommandError) as excinfo:
+        await backend.send_command("vlc", "seek", 30.0)
+    assert excinfo.value.retryable is False
+    assert _seek_calls(bus) == []
+
+
+@pytest.mark.asyncio
+async def test_fake_backend_records_the_seek_value() -> None:
+    fake = FakeMprisBackend()
+    seen: list[tuple[str, str | None, dict[str, Any]]] = []
+    fake.set_diagnostic_listener(lambda kind, row, data: seen.append((kind, row, data)))
+    await fake.send_command("vlc", "next")
+    await fake.send_command("vlc", "seek", 42.0)
+    assert fake.commands == [("vlc", "next"), ("vlc", "seek", 42.0)]
+    assert seen == [
+        ("command", "vlc", {"command": "next"}),
+        ("command", "vlc", {"command": "seek", "value": 42.0}),
+    ]
 
 
 @pytest.mark.asyncio

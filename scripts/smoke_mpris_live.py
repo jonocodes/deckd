@@ -51,8 +51,9 @@ def _build_player_interfaces():
     ``Rate`` (writable, with ``MinimumRate`` / ``MaximumRate`` — #230),
     the ``Seeked`` signal (#226), plus
     ``Play`` / ``PlayPause`` / ``Seek`` / ``SetPosition`` methods that record
-    what they receive so the ±10 s skips, play-pause and the speed writes can
-    be checked over the real wire. ``position_known``
+    what they receive so the ±10 s skips, the scrubber (#228), play-pause
+    and the speed writes can be checked over the real wire;
+    ``trackid_type`` publishes the trackid as ``o`` or ``s``. ``position_known``
     toggles whether Position / length / trackid are published, which
     decides between deckd's SetPosition and Seek paths. dbus_fast serves the
     ``org.freedesktop.DBus.Properties.GetAll`` the backend calls for
@@ -74,6 +75,9 @@ def _build_player_interfaces():
             self.seeks: list[int] = []
             self.set_positions: list[tuple[str, int]] = []
             self.position_known = True
+            # The D-Bus type ``mpris:trackid`` is published as: ``o`` per
+            # the spec, ``s`` like Rhythmbox and Spotify.
+            self.trackid_type = "o"
             # The payload the next ``Seeked`` emission carries.
             self.seeked_to_us = 0
             # #232: distinct values so a mix-up between the three flags
@@ -143,7 +147,7 @@ def _build_player_interfaces():
                 "xesam:tracknumber": Variant("s", TRACK_NUMBER_VLC),
             }
             if self.position_known:
-                meta["mpris:trackid"] = Variant("o", TRACK_ID)
+                meta["mpris:trackid"] = Variant(self.trackid_type, TRACK_ID)
                 meta["mpris:length"] = Variant("x", TRACK_LENGTH_US)
             return meta
 
@@ -341,6 +345,31 @@ async def _run() -> int:
                     f"expected cached rate 1.25 after the write, got "
                     f"{getattr(rate_state, 'rate', None)}"
                 )
+            # The scrubber (#228): ``seek`` with absolute seconds is one
+            # SetPosition, clamped to [0, length]. Then the same with the
+            # trackid published typed ``s`` (Rhythmbox, Spotify): the
+            # player's SetPosition only accepts ``ox``, so a call that lands
+            # proves deckd re-typed it as an object path.
+            before = len(player_iface.set_positions)
+            await backend.send_command(ROW_SUFFIX, "seek", 123.4)
+            await backend.send_command(ROW_SUFFIX, "seek", -3.0)
+            await backend.send_command(ROW_SUFFIX, "seek", 999.0)
+            player_iface.trackid_type = "s"
+            await backend.send_command(ROW_SUFFIX, "seek", 50.0)
+            player_iface.trackid_type = "o"
+            scrubs = player_iface.set_positions[before:]
+            print(f"player received scrub SetPosition: {scrubs}")
+            expected_scrubs = [
+                (TRACK_ID, 123_400_000),
+                (TRACK_ID, 0),
+                (TRACK_ID, TRACK_LENGTH_US),
+                (TRACK_ID, 50_000_000),
+            ]
+            if scrubs != expected_scrubs or player_iface.seeks:
+                failures.append(
+                    f"expected scrub SetPosition {expected_scrubs} and no Seek, got "
+                    f"{scrubs} / Seek {player_iface.seeks}"
+                )
             # Unknown position (no length / trackid): fall back to a
             # relative Seek(x) with a signed microsecond offset.
             player_iface.position_known = False
@@ -393,7 +422,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, play-pause and speed writes, and dropped it on quit")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause and speed writes, and dropped it on quit")
     return 0
 
 

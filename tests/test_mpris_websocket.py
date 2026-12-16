@@ -68,6 +68,45 @@ widgets:
         await test_server.close()
 
 
+async def test_mpris_seek_value_crosses_websocket_boundary(tmp_path: Path) -> None:
+    """The scrubber's value-bearing ``seek`` (#228) reaches the MPRIS
+    backend with its absolute seconds intact — the MPRIS path used to drop
+    ``value``."""
+    (tmp_path / "default.yaml").write_text(
+        """
+match: [default]
+widgets:
+  - id: browser
+    kind: nowplaying
+    size: [4, 2]
+"""
+    )
+    backend = FakeMprisBackend(
+        {"vlc": MediaState(available=True, stale=False, playing=True, title="VLC", duration=200.0)}
+    )
+    server, *_ = make_test_server(decks_dir=tmp_path, mpris_backend=backend)
+    test_server = TestServer(server.app, host="127.0.0.1")
+    await test_server.start_server()
+    server.start_media_pump()
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{test_server.port}/ws") as ws:
+            assert json.loads(await asyncio.wait_for(ws.recv(), 2))["type"] == "deck"
+            await ws.send(
+                json.dumps(
+                    {"type": "media_command", "id": "mpris.vlc", "command": "seek", "value": 87.5}
+                )
+            )
+            for _ in range(40):
+                if backend.commands:
+                    break
+                await asyncio.sleep(0.01)
+        assert backend.commands == [("vlc", "seek", 87.5)]
+        assert server.metrics.mpris_command_total == {"seek": 1}
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
 async def test_mpris_rows_flow_when_browser_is_a_non_current_view(
     tmp_path: Path,
 ) -> None:
