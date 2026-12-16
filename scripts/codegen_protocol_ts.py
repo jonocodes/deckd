@@ -204,9 +204,7 @@ def _emit_class(cls: ast.ClassDef) -> str:
         out.append(_emit_jsdoc(doc, ""))
     out.append(f"export type {cls.name} = {{")
     fields = [s for s in cls.body if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)]
-    class_end = getattr(cls, "end_lineno", None)
-    for i, stmt in enumerate(fields):
-        next_stmt = fields[i + 1] if i + 1 < len(fields) else None
+    for stmt in fields:
         field_name = stmt.target.id
         ts_type = _annotation_to_ts(stmt.annotation)
         # Pydantic: ``field: Type = "value"`` is a default;
@@ -229,13 +227,15 @@ def _emit_class(cls: ast.ClassDef) -> str:
         # accepts both forms.
         optional = has_default
         constraints = _field_constraints(stmt)
-        jsdoc = ""
-        if constraints:
-            jsdoc = _emit_jsdoc(f"constraint: {constraints}", "  ")
-        else:
-            comment = _trailing_comment(stmt, next_stmt, upper_bound=class_end)
-            if comment:
-                jsdoc = _emit_jsdoc(comment, "  ")
+        doc_parts = [
+            part
+            for part in (
+                _leading_comment(stmt),
+                f"constraint: {constraints}" if constraints else None,
+            )
+            if part
+        ]
+        jsdoc = _emit_jsdoc("\n\n".join(doc_parts), "  ") if doc_parts else ""
         marker = "?" if optional else ""
         out.append(jsdoc)
         out.append(f"  {field_name}{marker}: {ts_type};")
@@ -243,56 +243,37 @@ def _emit_class(cls: ast.ClassDef) -> str:
     return "\n".join(out)
 
 
-def _trailing_comment(
-    stmt: ast.AnnAssign,
-    next_stmt: ast.stmt | None = None,
-    upper_bound: int | None = None,
-) -> str | None:
-    """Best-effort: a ``#`` comment between an annotation and the next
-    statement in the source. ``ast`` doesn't carry comments, so we re-read
-    the source and look at the line range. protocol.py places the prose
-    on the lines between the field's annotation and the next field's
-    annotation — grab exactly that window.
+def _leading_comment(stmt: ast.AnnAssign) -> str | None:
+    """The ``#`` comment block directly above a field annotation.
 
-    ``upper_bound`` is the class body's ``end_lineno`` so the scan
-    stops before the closing ``}`` — without it, the LAST field of a
-    class borrows the next class's first comment."""
+    ``ast`` doesn't carry comments, so we re-read the source. protocol.py
+    writes a field's prose as a comment block *above* the field, so walk
+    upward from the line before the annotation and collect contiguous
+    comment lines; the first non-comment line (the previous field, a
+    blank separator, ``model_config``, the docstring) ends the block.
+    Sphinx-style ``#:`` markers are stripped along with the ``#``."""
     lines = _source_lines
     if lines is None:
         return None
-    end = getattr(stmt, "end_lineno", None)
-    if end is None:
+    start = getattr(stmt, "lineno", None)
+    if start is None:
         return None
-    # The next sibling's ``lineno`` (1-indexed) tells us where its
-    # annotation starts. Cap our scan there so we don't borrow the
-    # next field's leading comment.
-    next_start: int | None = None
-    if next_stmt is not None:
-        next_start = getattr(next_stmt, "lineno", None)
-        if next_start is not None:
-            next_start -= 1  # convert to 0-indexed
-    if next_start is not None:
-        upper = next_start
-    elif upper_bound is not None:
-        upper = upper_bound
-    else:
-        upper = min(end + 20, len(lines))
     collected: list[str] = []
-    for i in range(end, upper):
-        line = lines[i]
-        stripped = line.lstrip()
+    i = start - 2  # 0-indexed line just above the annotation
+    while i >= 0:
+        stripped = lines[i].strip()
         if not stripped.startswith("#"):
-            if collected:
-                # Comment block ended; stop walking even if blank lines
-                # follow — protocol.py uses comments + a blank separator,
-                # so a blank line signals end-of-comment.
-                break
-            continue
-        collected.append(stripped.lstrip("# ").rstrip())
+            break
+        text = stripped[1:]
+        if text.startswith(":"):
+            text = text[1:]
+        collected.append(text.strip())
+        i -= 1
+    collected.reverse()
     return "\n".join(collected) if collected else None
 
 
-# Populated by ``generate()`` so ``_trailing_comment`` can index into
+# Populated by ``generate()`` so ``_leading_comment`` can index into
 # the source without re-reading it on every call.
 _source_lines: list[str] | None = None
 
