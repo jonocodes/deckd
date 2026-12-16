@@ -77,6 +77,8 @@ async def test_media_state_and_command_cross_real_websocket_boundary(tmp_path: P
                 "duration": 20.0,
                 "volume": 30,
                 "rate": None,
+                "minimum_rate": None,
+                "maximum_rate": None,
                 "title": None,
                 "artist": None,
                 "album": None,
