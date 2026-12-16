@@ -27,7 +27,7 @@ observable, not on the `Can*` flags**:
 | Speed | `MinimumRate < MaximumRate`, both readable. Clamp to the range and never send 0 | Firefox (Min/Max missing, `Rate` write errors), Chrome (Min = Max = 1, writes ignored), Rhythmbox (fixed rate). **In practice only VLC and mpv get speed controls** |
 | Album / track no. | Non-empty `xesam:album`. `xesam:trackNumber` > 0 (also accept VLC's lower-case string `xesam:tracknumber`) | Empty strings: Firefox and VLC send `""` |
 | Raise | Use **deckd's own window raise** (the running-windows backend, #122), matching on `DesktopEntry` / identity. Use MPRIS `Raise` only as a fallback where `CanRaise` is true | MPRIS `Raise` on Wayland: MPRIS has no way to pass an activation token, so compositors may just highlight the window. Chrome and Spotify: `Raise` is a no-op that returns success. VLC reports `CanRaise=false`, but Raise works |
-| CanControl / CanPlay / CanPause | Wire them up (cheap) | They're effectively constant `true` everywhere surveyed. This gating will rarely change what's shown |
+| CanControl / CanPlay / CanPause | Wired up in #232: `CanControl` false makes the row and expanded player view-only; `CanPause` false (while playing) or `CanPlay` false (while paused / stopped) disables play-pause. Unreported = live | They're effectively constant `true` everywhere surveyed. This gating will rarely change what's shown |
 
 Two side findings:
 
@@ -92,6 +92,7 @@ by hand**.
    keep their deck's keyboard shortcuts for speed.
 5. **Raise**: go through deckd's own window raise (#122), not MPRIS `Raise`.
 6. **Gating (item 7)**: cheap but low-yield. Most players hard-code the flags.
+   Done in #232; the client's `nowplaying-gating.ts` holds the rules.
 
 ## Manual test checklist
 
@@ -104,7 +105,7 @@ between versions (e.g. Firefox 162.0 vs 162.0.1).
 
 **Every player:**
 
-- [ ] `busctl --user call $P $O org.freedesktop.DBus.Properties GetAll s $I`: save the baseline. Check the type of `mpris:trackid` (`o` or `s`) and of `mpris:length` (`x` or `t`).
+- [ ] `busctl --user call $P $O org.freedesktop.DBus.Properties GetAll s $I`: save the baseline. Check the type of `mpris:trackid` (`o` or `s`) and of `mpris:length` (`x` or `t`). Note `CanControl` / `CanPlay` / `CanPause`: if any is `false`, the phone should show that row as "view only" (CanControl) or grey out play-pause in that direction (CanPlay / CanPause), and `GET /mpris/players` should report the same values.
 - [ ] Position: `for i in $(seq 5); do busctl --user get-property $P $O $I Position; sleep 1; done` while playing (~+1 s per line), then while paused (frozen).
 - [ ] Seek: `busctl --user call $P $O $I Seek x 10000000`, then `x -10000000`. Did it move exactly 10 s?
 - [ ] SetPosition: `busctl --user call $P $O $I SetPosition ox <trackid> 60000000` → lands at 1:00?
