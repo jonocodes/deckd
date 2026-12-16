@@ -1360,6 +1360,12 @@ header are three slots:
   skips likewise when it reports `CanSeek == false` (e.g. a live
   stream). A player that doesn't report `CanSeek` keeps them live.
   Play-pause is always reactive.
+- **Progress line** (along the row's bottom edge) — a thin, passive
+  bar showing how far into the track the player is. It appears only
+  when the player reports a track length (`mpris:length > 0`), so a
+  live stream gets no line. While playing, the phone moves it forward
+  on its own between updates (`position + elapsed × rate`, capped at
+  the track length) and snaps to each new update from the daemon.
 
 Tapping a transport button sends a typed `media_command` over the
 existing WebSocket — `play-pause` / `next` / `previous` /
@@ -1376,6 +1382,23 @@ position or length (a live stream), it falls back to `Seek(∓10 s)`. See
 [docs/research/mpris-capabilities.md](research/mpris-capabilities.md)
 for what each player supports. Volume and a scrubber are deferred
 follow-ups.
+
+**Where the progress line comes from.** Each row's `media_state` carries
+`position` and `duration` in seconds (MPRIS `Position` and
+`mpris:length`, both microseconds) and `rate` (`Rate`). A missing,
+zero or negative length means "unknown" (mpv omits it, VLC sends −1 and
+Rhythmbox 0 for streams, and Chromium sends a huge sentinel for live
+media). A rate of 0 is ignored too, since Firefox reports it while
+paused; `PlaybackStatus` alone decides paused vs playing. MPRIS never
+announces `Position` changes, so the daemon re-reads it on every
+play/pause, track or rate change, takes the microsecond position a
+`Seeked` signal carries (browsers send one on play/pause and rate
+changes as well as real seeks), and re-reads it every 5 s while a player
+is playing, because Spotify's `Seeked` is unconfirmed. Firefox and
+Rhythmbox round `Position` to whole seconds, so their line can lag by up
+to a second until the next `Seeked`. Every frame leaves the daemon with
+the position as of the moment it is sent, and `GET /mpris/players` shows
+the same `position` / `duration` / `rate` for checking a player by hand.
 
 The view persists across focus changes until cleared — a user who
 tapped the icon wants the now-playing view to stay put even if they
