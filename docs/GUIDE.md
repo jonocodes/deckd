@@ -1394,7 +1394,10 @@ announces `Position` changes, so the daemon re-reads it on every
 play/pause, track or rate change, takes the microsecond position a
 `Seeked` signal carries (browsers send one on play/pause and rate
 changes as well as real seeks), and re-reads it every 5 s while a player
-is playing, because Spotify's `Seeked` is unconfirmed. Firefox and
+is playing, because Spotify's `Seeked` is unconfirmed. Each re-read
+gives up after 1 s, so a player that is frozen but still on the bus
+loses its progress line (until the next try) instead of stalling the
+other rows. Firefox and
 Rhythmbox round `Position` to whole seconds, so their line can lag by up
 to a second until the next `Seeked`. Every frame leaves the daemon with
 the position as of the moment it is sent, and `GET /mpris/players` shows
@@ -1538,10 +1541,11 @@ transport), side by side and not interfering.
 
 #### Future follow-ups
 
-- **Volume, scrubber** — the now-playing view exposes the transport
-  buttons (including the `CanSeek`-gated ±10 s skips) only. A volume
-  control and a position scrubber (`Position` / `mpris:length` /
-  `SetPosition`) are deferred.
+- **Volume, scrubber** — each now-playing row shows the transport
+  buttons (including the `CanSeek`-gated ±10 s skips) and a passive
+  progress line (#226), which only displays the relayed `Position` /
+  `mpris:length`. A draggable scrubber (`SetPosition`) and a volume
+  control are deferred to the expanded player (#228 and later).
 - **Per-row select / raise** — the GNOME 50 media widget calls
   MPRIS `Raise` to bring the player to the foreground when the
   card is tapped. Out of scope for v1.

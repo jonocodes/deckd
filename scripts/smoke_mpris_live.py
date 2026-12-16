@@ -210,6 +210,17 @@ async def _run() -> int:
                     f"expected SetPosition {expected_sets} and no Seek, got "
                     f"{player_iface.set_positions} / Seek {player_iface.seeks}"
                 )
+            # A seek command queues a ``Properties.Get(Position)`` re-read
+            # (bounded by a timeout, so a frozen player can't stall the
+            # pump). The synthetic player still reports 30 s, so the cache
+            # moving off the Seeked payload proves the Get went over the wire.
+            reread = await backend.read_state(ROW_SUFFIX)
+            print(f"after seek -> Get(Position) re-read -> position {getattr(reread, 'position', None)}")
+            if reread is None or reread.position != START_POSITION_US / 1e6:
+                failures.append(
+                    f"expected re-read position {START_POSITION_US / 1e6}, got "
+                    f"{getattr(reread, 'position', None)}"
+                )
             # Unknown position (no length / trackid): fall back to a
             # relative Seek(x) with a signed microsecond offset.
             player_iface.position_known = False

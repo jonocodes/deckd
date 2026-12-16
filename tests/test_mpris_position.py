@@ -19,6 +19,7 @@ rules under test come straight from the issue and from
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any
@@ -438,6 +439,138 @@ async def test_start_subscribes_to_seeked() -> None:
         )
     finally:
         await backend.stop()
+
+
+# ---------------------------------------------------------------------------
+# Backend: the Position re-read is a round trip, and the bus keeps moving
+# ---------------------------------------------------------------------------
+
+
+class _InterleavingBus(FakeDbusBus):
+    """A bus whose ``Get(Position)`` reply lands after ``before_reply``
+    has run — the signals a single-loop player (Firefox, Chromium) sends
+    while it handles a track change ahead of answering the Get. With
+    ``hang`` set, the reply never comes at all (a frozen player that still
+    owns its bus name)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.before_reply: Any = None
+        self.hang = False
+
+    async def call(self, message: Any) -> Any:
+        is_position_get = message.member == "Get" and list(message.body or []) == [
+            PLAYER_INTERFACE,
+            "Position",
+        ]
+        if is_position_get and self.hang:
+            self.calls.append({"member": "Get", "body": list(message.body)})
+            await asyncio.Event().wait()
+        if is_position_get and self.before_reply is not None:
+            hook, self.before_reply = self.before_reply, None
+            hook()
+        return await super().call(message)
+
+
+async def _interleaving_backend(
+    clock: FakeClock,
+) -> tuple[DbusMprisBackend, _InterleavingBus]:
+    bus = _InterleavingBus()
+    bus.set_player_properties(
+        BUS, {**PLAYING, "Metadata": {"xesam:title": "Old", "mpris:length": 200_000_000}}
+    )
+    bus.set_owner(BUS, ":1.42")
+    backend = DbusMprisBackend(clock=clock)
+    backend._bus = bus
+    backend._owned_names = ["vlc"]
+    backend._owners = {"vlc": ":1.42"}
+    bus.add_message_handler(backend._on_message)
+    assert await backend.read_state("vlc") is not None
+    return backend, bus
+
+
+@requires_dbus
+async def test_a_track_change_during_the_position_read_survives() -> None:
+    """The cache is re-read after the ``Get(Position)`` round trip: a
+    ``PropertiesChanged(Metadata)`` that arrives while the read is in
+    flight keeps its new title and length; only the position is merged
+    in."""
+    clock = FakeClock()
+    backend, bus = await _interleaving_backend(clock)
+    bus.set_player_properties(BUS, {**PLAYING, "Position": 2_000_000})
+    bus.before_reply = lambda: bus.emit_properties_changed(
+        BUS,
+        PLAYER_INTERFACE,
+        {"Metadata": {"xesam:title": "New", "mpris:length": 90_000_000}},
+    )
+
+    clock.advance(POSITION_RESYNC_SECONDS)
+    state = await backend.read_state("vlc")
+
+    assert state is not None
+    assert state.title == "New"
+    assert state.duration == 90.0
+    assert state.position == 2.0
+    assert backend._states["vlc"] == state
+
+
+@requires_dbus
+async def test_a_player_that_leaves_during_the_position_read_stays_gone() -> None:
+    """A ``NameOwnerChanged`` removal that lands mid-read must not be
+    undone by the read's write-back — otherwise a player restarting under
+    the same well-known name would hit a stale cache instead of a fresh
+    ``GetAll``."""
+    clock = FakeClock()
+    backend, bus = await _interleaving_backend(clock)
+    bus.before_reply = lambda: bus.emit_name_owner_changed(BUS, ":1.42", None)
+
+    clock.advance(POSITION_RESYNC_SECONDS)
+    state = await backend.read_state("vlc")
+
+    assert state is None
+    assert "vlc" not in backend._states
+    assert "vlc" not in backend._position_checked_at
+
+
+@requires_dbus
+async def test_a_player_handed_off_during_the_position_read_keeps_a_clean_cache() -> None:
+    """A handoff (same name, new owner) mid-read drops the old owner's
+    cache; the old owner's position must not be written back over it."""
+    clock = FakeClock()
+    backend, bus = await _interleaving_backend(clock)
+    bus.before_reply = lambda: bus.emit_name_owner_changed(BUS, ":1.42", ":1.77")
+
+    clock.advance(POSITION_RESYNC_SECONDS)
+    assert await backend.read_state("vlc") is None
+    assert "vlc" not in backend._states
+    assert backend._owners["vlc"] == ":1.77"
+
+
+@requires_dbus
+async def test_a_frozen_player_does_not_stall_read_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``MessageBus.call`` has no timeout and dbus-broker enforces none,
+    so a player that owns its name but never answers would block the media
+    pump — and every other row with it. The read is bounded; a timeout is
+    a failed read (position unknown, back off until the next poll)."""
+    import deckd.mpris as mpris
+
+    monkeypatch.setattr(mpris, "POSITION_READ_TIMEOUT_SECONDS", 0.05)
+    clock = FakeClock()
+    backend, bus = await _interleaving_backend(clock)
+    bus.hang = True
+
+    clock.advance(POSITION_RESYNC_SECONDS)
+    state = await asyncio.wait_for(backend.read_state("vlc"), timeout=2.0)
+
+    assert state is not None
+    assert state.title == "Old"
+    assert state.position is None
+    assert state.position_sampled_at is None
+    clock.advance(1.0)
+    await asyncio.wait_for(backend.read_state("vlc"), timeout=2.0)
+    assert len(_position_gets(bus)) == 1
 
 
 # ---------------------------------------------------------------------------

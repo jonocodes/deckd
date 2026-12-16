@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 import math
@@ -56,6 +57,13 @@ _NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
 # player would never be corrected. Paused rows are never polled. The
 # client extrapolates between frames, so this only bounds drift.
 POSITION_RESYNC_SECONDS = 5.0
+
+# Upper bound on one ``Get(Position)`` round trip. dbus_fast's
+# ``MessageBus.call`` has no timeout and dbus-broker enforces no reply
+# timeout, so a player that still owns its name but never answers (a hung
+# browser main thread, a SIGSTOPped app) would otherwise stall the media
+# pump — and every other row with it. A timeout is a failed read.
+POSITION_READ_TIMEOUT_SECONDS = 1.0
 
 # A track longer than this is a live-stream sentinel, not a length:
 # Chromium publishes ``TimeDelta::Max()`` (int64 max µs) for live media.
@@ -1212,7 +1220,9 @@ class DbusMprisBackend(MprisBackend):
         checked = self._position_checked_at.get(row_id)
         return checked is None or self._clock() - checked >= POSITION_RESYNC_SECONDS
 
-    async def _resync_position(self, row_id: str, state: MediaState) -> MediaState:
+    async def _resync_position(
+        self, row_id: str, state: MediaState
+    ) -> MediaState | None:
         """Re-read ``Position`` and cache it as a fresh sample.
 
         ``Properties.Get`` rather than a whole ``GetAll``: everything
@@ -1220,18 +1230,38 @@ class DbusMprisBackend(MprisBackend):
         malformed read leaves the position unknown — a stale sample would
         keep extrapolating from the wrong place — and waits out the poll
         interval before trying again.
+
+        The read is a round trip, and the bus reader keeps running while
+        it is in flight: a ``PropertiesChanged`` (a track change), a
+        ``Seeked`` or a ``NameOwnerChanged`` can land before the reply.
+        So the position is merged into the cache entry as it stands
+        *after* the await, never written back over the ``state`` snapshot
+        it started from. If the row left (or changed owner) meanwhile,
+        nothing is written and ``None`` is returned, like any unknown row.
         """
+        owner = self._owners.get(row_id)
         self._position_dirty.discard(row_id)
         position = await self._read_position(row_id)
+        current = self._states.get(row_id)
+        if (
+            current is None
+            or row_id not in self._owned_names
+            or self._owners.get(row_id) != owner
+        ):
+            return None
         now = self._clock()
         self._position_checked_at[row_id] = now
-        state = dataclasses.replace(
-            state,
+        if position is None and current.position_sampled_at != state.position_sampled_at:
+            # The read failed, but a signal (``Seeked``) sampled the
+            # playhead while it was in flight — that sample is good.
+            return current
+        current = dataclasses.replace(
+            current,
             position=position,
             position_sampled_at=now if position is not None else None,
         )
-        self._states[row_id] = state
-        return state
+        self._states[row_id] = current
+        return current
 
     async def _read_position(self, row_id: str) -> float | None:
         """``Properties.Get(Player, "Position")`` in seconds, or ``None``."""
@@ -1241,17 +1271,20 @@ class DbusMprisBackend(MprisBackend):
         from dbus_fast.message import Message
 
         try:
-            reply = await self._bus.call(
-                Message(
-                    destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
-                    path=MPRIS_OBJECT_PATH,
-                    interface=PROPERTIES_INTERFACE,
-                    member="Get",
-                    signature="ss",
-                    body=[PLAYER_INTERFACE, "Position"],
-                )
+            reply = await asyncio.wait_for(
+                self._bus.call(
+                    Message(
+                        destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
+                        path=MPRIS_OBJECT_PATH,
+                        interface=PROPERTIES_INTERFACE,
+                        member="Get",
+                        signature="ss",
+                        body=[PLAYER_INTERFACE, "Position"],
+                    )
+                ),
+                timeout=POSITION_READ_TIMEOUT_SECONDS,
             )
-        except Exception as exc:
+        except Exception as exc:  # includes TimeoutError
             log.debug("MPRIS Position read on %s failed: %s", row_id, exc)
             return None
         if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
