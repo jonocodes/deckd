@@ -11,7 +11,7 @@ import platform
 import secrets
 import socket
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as dataclass_replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Sequence
 
@@ -44,6 +44,7 @@ from .mpris import (
     connect_mpris_backend,
 )
 from .mpris_art import resolve_mpris_art_async
+from .player_raise import RaisePlan, plan_player_raise
 from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, DesktopIconIndex
 from .diagnostics import (
     ActionRecord,
@@ -1311,6 +1312,16 @@ class Server:
         reply so a client that missed the state transition still
         surfaces something real to the user (#160).
         """
+        self._record_lock_refusal(what, primitive)
+        try:
+            await session.send(p.ErrorMessage(type="error", reason="screen_locked"))
+        except (ConnectionResetError, RuntimeError, ConnectionError):
+            pass
+
+    def _record_lock_refusal(self, what: str, primitive: str) -> None:
+        """The ring-buffer + metric half of :meth:`_refuse_locked`, shared
+        with the HTTP surface (which answers with a status code instead of
+        an ``error`` frame)."""
         log.info("[gate] refusing %r %s; session locked", what, primitive)
         self.metrics.record_action(primitive, "lock_dropped")
         self.recent_actions.add(
@@ -1324,10 +1335,6 @@ class Server:
                 error="session locked",
             )
         )
-        try:
-            await session.send(p.ErrorMessage(type="error", reason="screen_locked"))
-        except (ConnectionResetError, RuntimeError, ConnectionError):
-            pass
 
     async def _report_permission_denied(
         self,
@@ -1735,7 +1742,7 @@ class Server:
                 if self.mpris is not None and self._has_nowplaying():
                     row_ids = self.mpris.row_ids()
                     for row_id in row_ids:
-                        state = await self.mpris.read_state(row_id)
+                        state = await self._mpris_row_state(row_id)
                         if state is None or last.get(f"mpris.{row_id}") == state:
                             continue
                         if await self._broadcast_media_state(f"mpris.{row_id}", state, []):
@@ -1749,6 +1756,82 @@ class Server:
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             return
+
+    # -- bring an MPRIS player to the front (issue #233) ----------------------
+
+    def _raisable_windows(self) -> "list[WindowInfo] | None":
+        """The running-windows snapshot, when the focus backend can raise
+        one of its windows; ``None`` otherwise (X11, macOS, headless, or no
+        snapshot yet), which leaves only MPRIS ``Raise``."""
+        backend = self.focus_backend
+        if backend is None or "raise_window" not in backend.capabilities():
+            return None
+        return self._last_running_windows
+
+    async def _mpris_raise_plan(self, row_id: str) -> RaisePlan | None:
+        """How the row's player would be raised right now — its window,
+        MPRIS ``Raise``, or neither — or ``None`` for an unknown row."""
+        window_hints = getattr(self.mpris, "window_hints", None)
+        if window_hints is None:
+            return None
+        hints = await window_hints(row_id)
+        if hints is None:
+            return None
+        return plan_player_raise(hints, self._raisable_windows())
+
+    async def _mpris_row_state(self, row_id: str) -> MediaState | None:
+        """``read_state`` plus ``can_raise`` for the wire. Recomputed on
+        every pump tick, so the button follows the player's window opening
+        and closing."""
+        if self.mpris is None:
+            return None
+        state = await self.mpris.read_state(row_id)
+        if state is None:
+            return None
+        plan = await self._mpris_raise_plan(row_id)
+        can_raise = plan.available if plan is not None else None
+        if state.can_raise != can_raise:
+            state = dataclass_replace(state, can_raise=can_raise)
+        return state
+
+    async def _raise_mpris_row(self, row_id: str) -> str:
+        """Bring the row's player to the front; return how (``"window"``
+        or ``"mpris"``).
+
+        deckd's own window raise first. If it fails (the window closed
+        since the snapshot, the extension went away) and the player
+        reports ``CanRaise``, MPRIS ``Raise`` gets a go. Raises
+        :class:`MprisCommandError` for an unknown row, a failed raise, or
+        a player neither path can reach (not retryable). The caller owns
+        the locked-screen gate.
+        """
+        from .platform import RaiseWindowFailed
+
+        plan = await self._mpris_raise_plan(row_id)
+        if plan is None or self.mpris is None:
+            raise MprisCommandError(row_id, "player disappeared")
+        if plan.window_id is not None and self.focus_backend is not None:
+            try:
+                await self.focus_backend.raise_window(plan.window_id)
+            except Exception as exc:
+                reason = "declined" if isinstance(exc, RaiseWindowFailed) else "error"
+                log.warning("raising %s's window %r failed: %s", row_id, plan.window_id, exc)
+                await self._emit_raise_failed(plan.window_id, reason)
+                if not plan.mpris_fallback:
+                    raise MprisCommandError(
+                        row_id, "couldn't bring the player to the front"
+                    ) from exc
+            else:
+                self._on_mpris_diagnostic_event(
+                    "command", row_id, {"command": "raise", "via": "window"}
+                )
+                return "window"
+        if plan.mpris_fallback:
+            await self.mpris.send_command(row_id, "raise")
+            return "mpris"
+        raise MprisCommandError(
+            row_id, "this player can't be brought to the front", retryable=False
+        )
 
     def _media_message(
         self, widget_id: str, state: MediaState, art_sources: list[str]
@@ -1946,7 +2029,7 @@ class Server:
         if self.mpris is None or not self._has_nowplaying():
             return
         for row_id in self.mpris.row_ids():
-            state = await self.mpris.read_state(row_id)
+            state = await self._mpris_row_state(row_id)
             if state is None:
                 continue
             with contextlib.suppress(
@@ -2313,8 +2396,15 @@ class Server:
         # with redacted state and metadata. ``art_url`` itself never
         # leaves the daemon (the proxy resolves it). Mirrors
         # ``/health``'s open-auth stance.
-        body = await build_mpris_players_snapshot(self.mpris)
+        body = await build_mpris_players_snapshot(self.mpris, raise_via=self._mpris_raise_via)
         return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+
+    async def _mpris_raise_via(self, row_id: str) -> str | None:
+        """``"window"`` / ``"mpris"`` / ``None`` — how ``raise`` would
+        bring the row's player forward right now (#233), for
+        ``/mpris/players``."""
+        plan = await self._mpris_raise_plan(row_id)
+        return plan.via if plan is not None and plan.available else None
 
     async def _mpris_events_recent(self, req: web.Request) -> web.Response:
         # Issue #72: bounded history of MPRIS subsystem events.
@@ -2333,8 +2423,8 @@ class Server:
         # (``play-pause`` / ``next`` / ``previous`` / ``seek-back`` /
         # ``seek-forward`` / ``rate`` + ``value`` / ``raise``); anything
         # else is a 400, so a bug in a caller can't invoke an arbitrary
-        # D-Bus method. ``raise`` is reserved for future MPRIS Raise()
-        # support and currently returns 400 (no-op).
+        # D-Bus method. ``raise`` (#233) brings the player to the front:
+        # 423 while the screen is locked, 409 when nothing can raise it.
         if not self._http_authorized(req):
             self.metrics.http_auth_failures_total += 1
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
@@ -2347,16 +2437,10 @@ class Server:
             return web.json_response(
                 {"ok": False, "error": f"invalid body: {exc}"}, status=400
             )
-        if payload.command == "raise":
-            # Kept in the model on purpose; the spec's acceptance
-            # criterion mentions ``raise`` so callers sending the
-            # literal get a meaningful ``400`` instead of a 422 from
-            # pydantic. Will land in a follow-up alongside the
-            # MPRIS Raise() support ticket.
-            return web.json_response(
-                {"ok": False, "error": "raise not implemented"}, status=400
-            )
         trace = req.headers.get("X-Deckd-Trace") or new_correlation_id()
+        if payload.command == "raise":
+            with correlation_scope(trace):
+                return await self._mpris_raise_response(row_id)
         with correlation_scope(trace):
             try:
                 await self.mpris.send_command(row_id, payload.command, payload.value)
@@ -2384,6 +2468,32 @@ class Server:
                 return web.json_response(
                     {"ok": False, "error": repr(exc)}, status=502
                 )
+
+    async def _mpris_raise_response(self, row_id: str) -> web.Response:
+        """``POST /mpris/<row>/command {"command": "raise"}`` (#233)."""
+        if self._lock_gate_active():
+            self._record_lock_refusal(f"mpris.{row_id}", "raise")
+            return web.json_response({"ok": False, "error": "screen locked"}, status=423)
+        try:
+            via = await self._raise_mpris_row(row_id)
+        except MprisCommandError as exc:
+            self.metrics.record_mpris_command("raise", ok=False)
+            log.info("MPRIS raise on %s failed: %s", row_id, exc)
+            if exc.message == "player disappeared":
+                status = 404
+            elif not exc.retryable:
+                status = 409
+            else:
+                status = 502
+            return web.json_response({"ok": False, "error": exc.message}, status=status)
+        except Exception as exc:
+            self.metrics.record_mpris_command("raise", ok=False)
+            log.warning("MPRIS raise on %s failed: %s", row_id, exc)
+            return web.json_response({"ok": False, "error": repr(exc)}, status=502)
+        self.metrics.record_mpris_command("raise", ok=True)
+        return web.json_response(
+            {"ok": True, "row_id": row_id, "command": "raise", "via": via}
+        )
 
     async def _media_art(self, req: web.Request) -> web.StreamResponse:
         widget = self._find_widget(req.match_info["widget_id"])
@@ -2849,14 +2959,22 @@ class Server:
             if media_command.id.startswith("mpris."):
                 if self.mpris is None:
                     return
+                row_id = media_command.id.removeprefix("mpris.")
+                if media_command.command == "raise" and self._lock_gate_active():
+                    # Issue #233: like every other window raise (#160), the
+                    # shield won't hand focus over — refuse explicitly.
+                    await self._refuse_locked(session, media_command.id, "raise")
+                    return
                 try:
-                    # ``value`` rides along: the expanded player's scrubber
-                    # sends ``seek`` with absolute seconds (#228).
-                    await self.mpris.send_command(
-                        media_command.id.removeprefix("mpris."),
-                        media_command.command,
-                        media_command.value,
-                    )
+                    if media_command.command == "raise":
+                        await self._raise_mpris_row(row_id)
+                    else:
+                        # ``value`` rides along: the expanded player's
+                        # scrubber sends ``seek`` with absolute seconds
+                        # (#228), the speed chips ``rate`` (#230).
+                        await self.mpris.send_command(
+                            row_id, media_command.command, media_command.value
+                        )
                     self.metrics.record_mpris_command(media_command.command, ok=True)
                 except MprisCommandError as exc:
                     # Issue #64: tell the *requesting* session which player
@@ -2875,6 +2993,10 @@ class Server:
                 except Exception as exc:
                     self.metrics.record_mpris_command(media_command.command, ok=False)
                     log.warning("MPRIS command %s failed: %s", media_command.command, exc)
+                return
+            if media_command.command == "raise":
+                # Only an MPRIS row has a player window to raise (#233).
+                log.debug("ignoring raise for non-MPRIS id %r", media_command.id)
                 return
             widget = self._find_widget(media_command.id)
             if widget is None or self.media is None or widget.media_http is None:

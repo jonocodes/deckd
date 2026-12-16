@@ -25,7 +25,7 @@ import dataclasses
 import logging
 import socket
 import time
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from . import __version__
 from .media import position_at
@@ -703,6 +703,8 @@ def _widget_kind_specific(widget: Any) -> dict[str, Any]:
 
 async def build_mpris_players_snapshot(
     backend: "MprisBackend | None",
+    *,
+    raise_via: "Callable[[str], Awaitable[str | None]] | None" = None,
 ) -> dict[str, Any]:
     """Snapshot each player's safe state for ``GET /mpris/players``.
 
@@ -714,7 +716,9 @@ async def build_mpris_players_snapshot(
     ``can_seek`` / ``can_control`` / ``can_play`` / ``can_pause``), the playhead (``position`` as of the request,
     ``duration``, ``rate`` — #226 — and the rate range,
     ``minimum_rate`` / ``maximum_rate`` — #230), and a
-    metadata age bucket (``fresh`` / ``stale``). ``art_url`` is
+    metadata age bucket (``fresh`` / ``stale``), and — when the server
+    passes ``raise_via`` — how ``raise`` would bring the player forward
+    (``"window"`` / ``"mpris"`` / ``null``, #233). ``art_url`` is
     intentionally NOT included — it's a server-only value the proxy
     resolves; the client always pulls it via ``/mpris/{row}/art``.
 
@@ -759,6 +763,8 @@ async def build_mpris_players_snapshot(
                 "has_art": state.art_url is not None,
             }
         )
+        if raise_via is not None:
+            players[-1]["raise"] = await raise_via(row_id)
     return {"ok": True, "available": True, "players": players}
 
 
