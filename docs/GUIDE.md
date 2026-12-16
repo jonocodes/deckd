@@ -1430,7 +1430,8 @@ Chrome / Chromium and the other Chromium browsers): Chrome's value is a
 constant and it ignores writes, and Firefox can't report a page's
 volume and un-mutes the tab on a write. So a YouTube tab has no slider;
 use the page's own control or the system volume. The slider follows
-volume changes made in the player itself.
+volume changes made in the player itself. On a view-only player
+(`CanControl == false`) the slider is shown but disabled.
 
 - The player follows its row by id, so track changes and play/pause
   update it live. If the player quits while open, the view drops back

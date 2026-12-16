@@ -331,6 +331,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     position: 95,
     duration: 600,
     rate: 1,
+    volume: 50,
     can_go_next: false,
     can_go_previous: false,
     can_seek: false,

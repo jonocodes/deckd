@@ -13,6 +13,8 @@
  *    the picked value is held until the daemon confirms it, or for
  *    ``VOLUME_HOLD_MS`` — then whatever the daemon reports wins. Never
  *    under a finger that is still on the slider.
+ *  - A view-only player (``CanControl = false``, #232) keeps the slider,
+ *    disabled, like every other expanded-player control.
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -177,6 +179,29 @@ describe("NowPlayingVolume", () => {
       ["mpris.vlc", 60],
       ["mpris.vlc", 10],
     ]);
+  });
+
+  it("view-only player (CanControl = false, #232): the slider still shows the volume but is disabled", () => {
+    const onVolume = vi.fn();
+    render(
+      <NowPlayingVolume
+        id="mpris.vlc"
+        reading={reading({ volume: 70, can_control: false })}
+        onVolume={onVolume}
+      />,
+    );
+    expect(slider().value).toBe("70");
+    expect(slider().disabled).toBe(true);
+    fireEvent.change(slider(), { target: { value: "30" } });
+    act(() => vi.advanceTimersByTime(VOLUME_SEND_INTERVAL_MS * 2));
+    expect(onVolume).not.toHaveBeenCalled();
+  });
+
+  it("an unknown CanControl keeps the slider live", () => {
+    render(
+      <NowPlayingVolume id="mpris.vlc" reading={reading({ volume: 70, can_control: null })} onVolume={vi.fn()} />,
+    );
+    expect(slider().disabled).toBe(false);
   });
 });
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { Volume, Volume1, Volume2, VolumeX } from "lucide-react";
 import type { MediaReading } from "./media-store";
+import { isViewOnly } from "./nowplaying-gating";
 
 /** Minimum gap between two ``volume`` commands while a finger drags the
  * slider. Each one is a D-Bus write plus a read-back on the daemon, so a
@@ -28,19 +29,30 @@ type Props = {
  * renders when the daemon sends a ``volume`` for the row: the daemon leaves
  * it out when the player reports none, and for browser players
  * (``firefox.*`` / ``chromium.*``), whose value is fake and whose writes
- * misbehave. So the browser rule lives daemon-side and this just hides. */
+ * misbehave. So the browser rule lives daemon-side and this just hides.
+ * A view-only player (``CanControl = false``, #232) keeps the slider so its
+ * volume still reads, but disabled. */
 export function NowPlayingVolume({ id, reading, onVolume }: Props) {
   if (reading.volume == null) return null;
-  return <VolumeSlider id={id} reported={reading.volume} onVolume={onVolume} />;
+  return (
+    <VolumeSlider
+      id={id}
+      reported={reading.volume}
+      disabled={isViewOnly(reading)}
+      onVolume={onVolume}
+    />
+  );
 }
 
 function VolumeSlider({
   id,
   reported,
+  disabled,
   onVolume,
 }: {
   id: string;
   reported: number;
+  disabled: boolean;
   onVolume: Props["onVolume"];
 }) {
   // The value under the finger, or just released and not yet confirmed.
@@ -139,6 +151,7 @@ function VolumeSlider({
   );
 
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (disabled) return;
     const value = Number(event.target.value);
     setHeld(value);
     queueSend(value);
@@ -158,6 +171,7 @@ function VolumeSlider({
         value={value}
         aria-label="Volume"
         aria-valuetext={`${value} percent`}
+        disabled={disabled}
         onChange={onChange}
         onPointerDown={onPointerDown}
       />

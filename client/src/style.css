@@ -2479,6 +2479,12 @@ img[data-icon-source="desktop"] {
   cursor: pointer;
 }
 
+/* View-only player (#232): the slider stays so the volume reads. */
+.nowplaying-volume input[type="range"]:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .nowplaying-volume output {
   flex: 0 0 auto;
   width: 3ch;
