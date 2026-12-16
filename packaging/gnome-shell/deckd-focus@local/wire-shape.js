@@ -40,6 +40,10 @@ export function activeWindowPayload(window, callOrNull) {
   };
 }
 
+function positivePid(pid) {
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
 export function windowPayload(metaWindow, callOrNull, sandboxedAppId) {
   const id = callOrNull(metaWindow, "get_id");
   if (id === null) return null;
@@ -56,5 +60,8 @@ export function windowPayload(metaWindow, callOrNull, sandboxedAppId) {
     title: callOrNull(metaWindow, "get_title"),
     workspace: workspace !== null && typeof workspace.index === "number" ? workspace.index : null,
     minimized: callOrNull(metaWindow, "minimized") === true,
+    // Lets the daemon find a now-playing player's window by the MPRIS bus
+    // owner's pid (#233). Mutter answers -1 / 0 when it doesn't know.
+    pid: positivePid(callOrNull(metaWindow, "get_pid")),
   };
 }

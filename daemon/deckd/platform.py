@@ -95,6 +95,10 @@ class WindowInfo:
     workspace: int | None
     minimized: bool
     app_name: str | None = None
+    # The window's process id, when the backend reports one (the GNOME
+    # extension and KWin script since #233). Lets a now-playing row find
+    # its player's window by the MPRIS bus owner's pid.
+    pid: int | None = None
 
 
 @dataclass(frozen=True)
@@ -895,6 +899,7 @@ def _window_info_from_payload(data: dict) -> WindowInfo:
     contract stays one-way extensible without a coordinated rollout.
     """
     workspace = data.get("workspace")
+    pid = data.get("pid")
     return WindowInfo(
         window_id=str(data.get("window_id", "")),
         wm_class=data.get("wm_class"),
@@ -904,6 +909,7 @@ def _window_info_from_payload(data: dict) -> WindowInfo:
         title=data.get("title"),
         workspace=int(workspace) if isinstance(workspace, int) else None,
         minimized=bool(data.get("minimized", False)),
+        pid=pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None,
     )
 
 

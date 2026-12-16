@@ -448,6 +448,7 @@ def test_focus_wire_fixture_parses_into_both_domain_models() -> None:
         title="YouTube - Mozilla Firefox",
         workspace=1,
         minimized=False,
+        pid=4242,
     )
 
 
@@ -535,3 +536,14 @@ async def test_watch_active_app_survives_transient_backend_errors() -> None:
     assert first.wm_class == "firefox"
     assert backend.calls == 4
     assert backend._focus_query_error is None  # cleared on recovery
+
+
+def test_window_info_from_payload_drops_an_unknown_pid() -> None:
+    """Mutter answers ``get_pid()`` with -1 / 0 when it doesn't know the
+    process (#233); an old extension sends no pid at all. Both parse as
+    ``None`` so a now-playing row never matches a window on a bogus pid."""
+    base = {"window_id": "1", "wm_class": "vlc", "minimized": False}
+    assert plat._window_info_from_payload({**base, "pid": -1}).pid is None
+    assert plat._window_info_from_payload({**base, "pid": 0}).pid is None
+    assert plat._window_info_from_payload(base).pid is None
+    assert plat._window_info_from_payload({**base, "pid": 31337}).pid == 31337

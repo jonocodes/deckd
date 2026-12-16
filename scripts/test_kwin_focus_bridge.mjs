@@ -175,6 +175,7 @@ assert.deepEqual(firefoxEntry, {
   title: "deckd — GitHub",
   workspace: 1, // x11DesktopNumber 2 → 0-based 1, matching GNOME's index
   minimized: true,
+  pid: 1000,
 });
 const dolphinEntry = list.find((w) => w.window_id === "w-dolphin");
 assert.equal(dolphinEntry.minimized, false);

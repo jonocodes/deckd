@@ -21,7 +21,7 @@
     },
     "window": {
       "type": "object",
-      "required": ["window_id", "wm_class", "gtk_application_id", "sandboxed_app_id", "app_name", "title", "workspace", "minimized"],
+      "required": ["window_id", "wm_class", "gtk_application_id", "sandboxed_app_id", "app_name", "title", "workspace", "minimized", "pid"],
       "properties": {
         "window_id": { "type": "string" },
         "wm_class": { "type": ["string", "null"] },
@@ -30,7 +30,8 @@
         "app_name": { "type": ["string", "null"] },
         "title": { "type": ["string", "null"] },
         "workspace": { "type": ["integer", "null"] },
-        "minimized": { "type": "boolean" }
+        "minimized": { "type": "boolean" },
+        "pid": { "type": ["integer", "null"] }
       },
       "additionalProperties": false
     }

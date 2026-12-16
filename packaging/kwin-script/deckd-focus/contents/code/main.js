@@ -159,6 +159,9 @@ function windowSnapshot(win) {
         title: win.caption || null,
         workspace: ws,
         minimized: win.minimized === true,
+        // Lets the daemon find a now-playing player's window by the MPRIS
+        // bus owner's pid (#233). KWin 5.20+.
+        pid: win.pid > 0 ? win.pid : null,
     };
 }
 
