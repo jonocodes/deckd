@@ -1373,11 +1373,19 @@ player can be started straight from it.
 Tapping a row's app name, art or title opens a **full-screen player**
 for that row (the bottom chrome stays). It shows a `‹ Players` back
 button and the app name, big cover art (same proxy as the row), the
-title and artist, and a larger transport: previous / back 10 s /
-play-pause / forward 10 s / next. The two 10 s skips become
+title and artist, an `Album · Track 3` line, and a larger transport:
+previous / back 10 s / play-pause / forward 10 s / next. The two 10 s skips become
 non-reactive when the player reports `CanSeek == false` (e.g. a live
 stream); a player that doesn't report `CanSeek` keeps them live.
 
+- The album / track line drops whichever part the player didn't
+  publish, and disappears when it published neither. The album is
+  MPRIS `xesam:album`; an empty one (Firefox and VLC send `""`) counts
+  as none. The track number is `xesam:trackNumber`, or VLC's lower-case
+  string `xesam:tracknumber` (`"3"` or `"3/12"`, both shown as
+  `Track 3`); 0 (Rhythmbox's "unknown") or anything unparsable is
+  hidden. Browsers and mpv never send a track number. The list rows
+  don't show either.
 - The player follows its row by id, so track changes and play/pause
   update it live. If the player quits while open, the view drops back
   to the list within about a second. The daemon notices the player
@@ -1391,7 +1399,7 @@ stream); a player that doesn't report `CanSeek` keeps them live.
   view) and coming back shows the list, whether you return with the
   chrome icon or the back gesture.
 
-Scrubber, per-player volume, speed, album / track number and bring to
+Scrubber, per-player volume, speed and bring to
 front are being added to this view in the follow-ups of epic #225
 (design: [docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)).
 
@@ -1489,7 +1497,9 @@ without a fresh `Properties.GetAll` round-trip. The view reflects
 the bus, not a snapshot.
 
 The forwarded state subset is the documented one: `PlaybackStatus`,
-`xesam:title`, `xesam:artist`, `mpris:artUrl` (hashed into a stable
+`xesam:title`, `xesam:artist`, `xesam:album` and the track number
+(`album` / `track_number`, see [Expanded player](#expanded-player)),
+`mpris:artUrl` (hashed into a stable
 `art_token` the client stamps on the cover-art proxy, see [Album
 art](#album-art)), `DesktopEntry`, `CanGoNext`, `CanGoPrevious`,
 `CanSeek` from
