@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { MediaReading } from "./media-store";
+import { isViewOnly } from "./nowplaying-gating";
 import { extrapolatePosition, formatTime, usePlaybackPosition } from "./playback-position";
 
 /** How long a released thumb holds where it was dropped while waiting for
@@ -44,8 +45,9 @@ function confirmsHold(reading: MediaReading, held: Held): boolean {
  * - **No ``duration``** (``mpris:length`` missing or ``<= 0``): a live
  *   stream. Show a LIVE marker and no slider — Firefox and mpv report
  *   ``CanSeek = true`` even then, so the flag can't decide.
- * - **``can_seek === false``**: the slider still shows the position but is
- *   disabled.
+ * - **``can_seek === false``**, or a view-only player (``CanControl =
+ *   false``, #232 — ``isViewOnly``): the slider still shows the position
+ *   but is disabled.
  *
  * Sending is release-only: dragging moves the thumb and previews the times
  * locally, and the browser's ``change`` event (fired when the finger lifts,
@@ -145,7 +147,7 @@ export function NowPlayingScrubber({ reading, onSeek }: Props) {
         step="any"
         value={value}
         style={fill}
-        disabled={reading.can_seek === false}
+        disabled={reading.can_seek === false || isViewOnly(reading)}
         onChange={(event) => {
           // The native ``change`` (release) is handled above; this is a
           // drag step.

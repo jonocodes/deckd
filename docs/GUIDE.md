@@ -1410,8 +1410,9 @@ banner under the header.
   that doesn't say — the view shows a red **● LIVE** tag instead. This
   goes by the length, not `CanSeek`, because Firefox and mpv report
   `CanSeek == true` even for live streams. A player that reports
-  `CanSeek == false` for a track with a length gets the scrubber
-  disabled: it still shows the position.
+  `CanSeek == false` for a track with a length, or a view-only player
+  (`CanControl == false`), gets the scrubber disabled: it still shows
+  the position.
 
 - The album / track line drops whichever part the player didn't
   publish, and disappears when it published neither. The album is

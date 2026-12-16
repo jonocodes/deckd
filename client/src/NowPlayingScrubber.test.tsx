@@ -154,6 +154,12 @@ describe("NowPlayingScrubber", () => {
     expect(Number(slider().value)).toBe(50);
   });
 
+  it("is disabled, still showing the position, on a view-only player (CanControl false, #232)", () => {
+    render(<NowPlayingScrubber reading={reading({ can_control: false, can_seek: true })} onSeek={vi.fn()} />);
+    expect(slider().disabled).toBe(true);
+    expect(Number(slider().value)).toBe(50);
+  });
+
   it.each([
     ["no length (a live stream)", { duration: null }],
     ["a zero length", { duration: 0 }],
