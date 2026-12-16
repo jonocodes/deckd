@@ -2266,8 +2266,6 @@ img[data-icon-source="desktop"] {
   white-space: nowrap;
 }
 
-/* prev / −10 / play-pause / +10 / next spread across the width, with a
-   bigger play-pause. Each keeps its 44x44 floor from the row rules. */
 /* View-only notice (CanControl = false, #232), under the header. */
 .nowplaying-banner {
   margin: 0;
@@ -2279,6 +2277,8 @@ img[data-icon-source="desktop"] {
   text-align: center;
 }
 
+/* prev / −10 / play-pause / +10 / next spread across the width, with a
+   bigger play-pause. Each keeps its 44x44 floor from the row rules. */
 .nowplaying-xtransport {
   justify-content: space-between;
   padding: 0 4px;
