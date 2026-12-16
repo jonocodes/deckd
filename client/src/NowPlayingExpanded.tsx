@@ -40,11 +40,14 @@ export function NowPlayingExpanded({ id, reading, onCommand, onBack }: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   // Opening the player is a view change: put focus on its primary control
   // (play-pause), as App does for the chrome views, so a keyboard / switch
-  // user isn't left on the now-unmounted row.
+  // user isn't left on the now-unmounted row. Play-pause can be disabled
+  // (view-only player, #232), so fall back to ‹ Players, which never is.
   useEffect(() => {
-    sectionRef.current
-      ?.querySelector<HTMLElement>("[data-autofocus]:not([disabled])")
-      ?.focus({ preventScroll: true });
+    const section = sectionRef.current;
+    const target =
+      section?.querySelector<HTMLElement>("[data-autofocus]:not([disabled])") ??
+      section?.querySelector<HTMLElement>(".nowplaying-back");
+    target?.focus({ preventScroll: true });
   }, []);
   return (
     <section

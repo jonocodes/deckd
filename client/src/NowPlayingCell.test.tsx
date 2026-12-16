@@ -637,6 +637,18 @@ describe("NowPlayingCell — control flags", () => {
     expect(within(player).getByRole("button", { name: "Back to players" }).hasAttribute("disabled")).toBe(false);
   });
 
+  it("CanControl false: opening still moves focus into the player (‹ Players)", async () => {
+    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": KIOSK }} onCommand={vi.fn()} />);
+    const open = screen.getByRole("button", { name: /^Open Kiosk player/ });
+    open.focus();
+    fireEvent.click(open);
+    // Play-pause is disabled, so focus falls back to the back button
+    // rather than dropping to <body> when the row's button unmounts.
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to players"),
+    );
+  });
+
   it("no banner when CanControl is true or unknown", () => {
     render(
       <NowPlayingCell
