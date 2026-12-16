@@ -78,6 +78,13 @@ POSITION_RESYNC_SECONDS = 5.0
 # pump — and every other row with it. A timeout is a failed read.
 POSITION_READ_TIMEOUT_SECONDS = 1.0
 
+# Upper bound on one command's D-Bus call (a transport verb, a seek or the
+# volume ``Set``). Same reason as above, but the stall would be worse: the
+# server dispatches ``media_command`` inline in the session's receive loop,
+# so a player that never answers would freeze every later press from that
+# phone. A timeout raises a retryable ``player did not answer``.
+COMMAND_TIMEOUT_SECONDS = 2.0
+
 # A track longer than this is a live-stream sentinel, not a length:
 # Chromium publishes ``TimeDelta::Max()`` (int64 max µs) for live media.
 # A week clears any real recording, so the row gets no progress line.
@@ -1794,17 +1801,20 @@ class DbusMprisBackend(MprisBackend):
         from dbus_fast.message import Message
 
         try:
-            reply = await self._bus.call(
-                Message(
-                    destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
-                    path=MPRIS_OBJECT_PATH,
-                    interface=PROPERTIES_INTERFACE,
-                    member="GetAll",
-                    signature="s",
-                    body=[PLAYER_INTERFACE],
-                )
+            reply = await asyncio.wait_for(
+                self._bus.call(
+                    Message(
+                        destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
+                        path=MPRIS_OBJECT_PATH,
+                        interface=PROPERTIES_INTERFACE,
+                        member="GetAll",
+                        signature="s",
+                        body=[PLAYER_INTERFACE],
+                    )
+                ),
+                timeout=POSITION_READ_TIMEOUT_SECONDS,
             )
-        except Exception as exc:
+        except Exception as exc:  # includes TimeoutError
             log.debug("MPRIS GetAll probe on %s failed: %s", row_id, exc)
             return None
         if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
@@ -1946,15 +1956,32 @@ class DbusMprisBackend(MprisBackend):
 
     async def _call_player(self, row_id: str, command: str, message: Any) -> None:
         """Send one command's D-Bus call to the row's player, turning a
-        failure — a raised call or an ERROR reply — into
-        :class:`MprisCommandError` (issue #64) after logging it and
-        publishing a ``dbus_error`` diagnostic."""
+        failure — a raised call, an ERROR reply, or no reply within
+        ``COMMAND_TIMEOUT_SECONDS`` — into :class:`MprisCommandError`
+        (issue #64) after logging it and publishing a ``dbus_error``
+        diagnostic."""
         from dbus_fast import MessageType
 
         assert self._bus is not None
         method = message.member
         try:
-            reply = await self._bus.call(message)
+            reply = await asyncio.wait_for(
+                self._bus.call(message), timeout=COMMAND_TIMEOUT_SECONDS
+            )
+        except TimeoutError as exc:
+            log.warning(
+                "MPRIS %s.%s on %s got no reply in %ss",
+                message.interface,
+                method,
+                row_id,
+                COMMAND_TIMEOUT_SECONDS,
+            )
+            self._emit_diagnostic(
+                "dbus_error",
+                row_id,
+                {"command": command, "error": "no reply"},
+            )
+            raise MprisCommandError(row_id, "player did not answer") from exc
         except Exception as exc:
             log.warning(
                 "MPRIS %s.%s on %s failed: %s",

@@ -441,6 +441,63 @@ async def test_a_signal_before_the_first_read_still_gets_the_volume() -> None:
     assert [c for c in bus.calls[calls_before:] if c["member"] == "GetAll"] == []
 
 
+@requires_dbus
+@pytest.mark.asyncio
+async def test_a_player_that_never_answers_the_write_does_not_hang(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A player that owns its name but never replies (SIGSTOPped, hung):
+    the ``Set`` gives up after ``COMMAND_TIMEOUT_SECONDS`` with a retryable
+    error, so the session's dispatch loop moves on."""
+    import deckd.mpris as mpris_module
+    from test_mpris_dbus import FakeDbusBus
+
+    monkeypatch.setattr(mpris_module, "COMMAND_TIMEOUT_SECONDS", 0.05)
+    bus = FakeDbusBus()
+    bus.set_player_properties(VLC, {"PlaybackStatus": "Playing", "Volume": 0.7})
+    backend = _backend(bus, "vlc")
+    await backend.read_state("vlc")
+    real_call = bus.call
+
+    async def call(message: Any) -> Any:
+        if message.member == "Set":
+            await asyncio.Event().wait()
+        return await real_call(message)
+
+    bus.call = call  # type: ignore[method-assign]
+
+    with pytest.raises(MprisCommandError) as excinfo:
+        await asyncio.wait_for(backend.send_command("vlc", "volume", 20), timeout=2)
+    assert excinfo.value.message == "player did not answer"
+    assert excinfo.value.retryable is True
+    assert _volume_gets(bus) == []
+
+
+@requires_dbus
+@pytest.mark.parametrize("command", ["play-pause", "seek-forward"])
+@pytest.mark.asyncio
+async def test_a_player_that_never_answers_a_transport_verb_does_not_hang(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    import deckd.mpris as mpris_module
+    from test_mpris_dbus import FakeDbusBus
+
+    monkeypatch.setattr(mpris_module, "COMMAND_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(mpris_module, "POSITION_READ_TIMEOUT_SECONDS", 0.05)
+    bus = FakeDbusBus()
+    bus.set_player_properties(VLC, {"PlaybackStatus": "Playing"})
+    backend = _backend(bus, "vlc")
+
+    async def call(message: Any) -> Any:
+        await asyncio.Event().wait()
+
+    bus.call = call  # type: ignore[method-assign]
+
+    with pytest.raises(MprisCommandError) as excinfo:
+        await asyncio.wait_for(backend.send_command("vlc", command), timeout=2)
+    assert excinfo.value.message == "player did not answer"
+
+
 # ---------------------------------------------------------------------------
 # Fake backend, server routing and diagnostics
 # ---------------------------------------------------------------------------
