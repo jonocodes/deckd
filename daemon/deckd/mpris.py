@@ -611,12 +611,12 @@ class FakeMprisBackend(MprisBackend):
             # Mirror the real backend's rule (#230) so the e2e fixture and
             # the tests see the highlighted chip follow a write.
             state = self.states.get(row_id)
-            rate = (
-                _plan_rate_write(state.minimum_rate, state.maximum_rate, value)
-                if state is not None
-                else None
-            )
-            if state is None or rate is None:
+            if state is None:
+                # Like the real backend: an unknown row is a player that
+                # quit (retryable, 404 over REST), not a missing range.
+                raise MprisCommandError(row_id, "player disappeared")
+            rate = _plan_rate_write(state.minimum_rate, state.maximum_rate, value)
+            if rate is None:
                 raise MprisCommandError(row_id, _NO_SPEED_CONTROL, retryable=False)
             self.states[row_id] = replace(state, rate=rate)
 

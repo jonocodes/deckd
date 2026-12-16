@@ -277,6 +277,16 @@ async def test_fake_backend_refuses_a_rate_without_a_range() -> None:
     assert excinfo.value.retryable is False
 
 
+async def test_fake_backend_rate_on_an_unknown_row_is_a_disappeared_player() -> None:
+    """Like the real backend: a row that isn't there is a retryable
+    "player disappeared" (404 over REST), not a "can't change speed"."""
+    fake = FakeMprisBackend({})
+    with pytest.raises(MprisCommandError) as excinfo:
+        await fake.send_command("gone", "rate", 1.5)
+    assert excinfo.value.message == "player disappeared"
+    assert excinfo.value.retryable is True
+
+
 # ---------------------------------------------------------------------------
 # Wire: media_state fields, media_command over the websocket, REST
 # ---------------------------------------------------------------------------
