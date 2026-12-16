@@ -108,6 +108,32 @@ describe("NowPlayingVolume", () => {
     expect(slider().value).toBe("25");
   });
 
+  it("only takes a read-back that arrived after the last send as confirmation", () => {
+    // Keyboard nudge 70 → 69 → 70: the 69 goes out at once, the 70 waits
+    // out the throttle. ``reported`` is still the pre-change 70, which is
+    // not a read-back of anything sent — the hold must not end on it, or a
+    // stale 69 frame (daemon handled 69 but not yet 70) moves the slider.
+    const onVolume = vi.fn();
+    const view = render(
+      <NowPlayingVolume id="mpris.vlc" reading={reading({ volume: 70 })} onVolume={onVolume} />,
+    );
+    fireEvent.change(slider(), { target: { value: "69" } });
+    fireEvent.change(slider(), { target: { value: "70" } });
+    expect(onVolume.mock.calls).toEqual([["mpris.vlc", 69]]);
+    act(() => vi.advanceTimersByTime(VOLUME_SEND_INTERVAL_MS));
+    expect(onVolume.mock.calls).toEqual([
+      ["mpris.vlc", 69],
+      ["mpris.vlc", 70],
+    ]);
+    view.rerender(<NowPlayingVolume id="mpris.vlc" reading={reading({ volume: 69 })} onVolume={onVolume} />);
+    expect(slider().value).toBe("70");
+    // The real read-back of the last send confirms it.
+    view.rerender(<NowPlayingVolume id="mpris.vlc" reading={reading({ volume: 70 })} onVolume={onVolume} />);
+    expect(slider().value).toBe("70");
+    view.rerender(<NowPlayingVolume id="mpris.vlc" reading={reading({ volume: 55 })} onVolume={onVolume} />);
+    expect(slider().value).toBe("55");
+  });
+
   it("shows the value read back when the player ignores or clamps the write", () => {
     const view = render(
       <NowPlayingVolume id="mpris.vlc" reading={reading({ volume: 70 })} onVolume={vi.fn()} />,

@@ -51,6 +51,11 @@ function VolumeSlider({
   const sendTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSentAt = useRef(-Infinity);
   const pending = useRef<number | null>(null);
+  // Whether ``reported`` has changed since the last command went out. Only
+  // such a value can be the daemon's read-back of what was sent; the one
+  // showing when the user moved the slider is not, even if it matches.
+  const freshSinceSend = useRef(false);
+  const lastReported = useRef(reported);
   const send = useRef({ id, onVolume });
   send.current = { id, onVolume };
 
@@ -59,6 +64,7 @@ function VolumeSlider({
     const value = pending.current;
     if (value === null) return;
     pending.current = null;
+    freshSinceSend.current = false;
     lastSentAt.current = Date.now();
     send.current.onVolume(send.current.id, value);
   }, []);
@@ -85,9 +91,15 @@ function VolumeSlider({
     }, VOLUME_HOLD_MS);
   }, []);
 
-  // The daemon confirmed the value we sent: stop holding.
+  // The daemon confirmed the value we sent: stop holding. A value still
+  // waiting out the throttle has not been sent, so nothing confirms it yet.
   useEffect(() => {
+    if (reported !== lastReported.current) {
+      lastReported.current = reported;
+      freshSinceSend.current = true;
+    }
     if (held === null || pointerDown.current || reported !== held) return;
+    if (!freshSinceSend.current || pending.current !== null) return;
     if (holdTimer.current !== null) clearTimeout(holdTimer.current);
     holdTimer.current = null;
     setHeld(null);
