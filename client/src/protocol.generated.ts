@@ -176,6 +176,11 @@ export type MediaStateMessage = {
    */
   rate?: number | null;
   /**
+   * MPRIS ``MinimumRate`` / ``MaximumRate`` (issue #230). The expanded
+   * player shows speed chips only when both are present and
+   * ``minimum_rate < maximum_rate``, and only the chips inside the range.
+   * ``None`` for the VLC widget path and for players without a range.
+   *
    * constraint: gt=0
    */
   minimum_rate?: number | null;
