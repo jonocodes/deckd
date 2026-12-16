@@ -33,12 +33,14 @@ TRACK_ARTIST = "The Live Bus"
 TRACK_ID = "/org/deckd/smoke/track/1"
 TRACK_LENGTH_US = 200_000_000
 START_POSITION_US = 30_000_000
+SEEKED_TO_US = 95_250_000
 
 
 def _build_player_interfaces():
     """The two MPRIS interfaces the backend reads: the root's
     ``Identity`` and the Player's ``PlaybackStatus`` / ``Metadata`` /
-    ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``Position``, plus
+    ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``Position`` /
+    ``Rate``, the ``Seeked`` signal (#226), plus
     ``Seek`` / ``SetPosition`` methods that record what they receive so
     the ±10 s skips can be checked over the real wire. ``position_known``
     toggles whether Position / length / trackid are published, which
@@ -46,7 +48,7 @@ def _build_player_interfaces():
     ``org.freedesktop.DBus.Properties.GetAll`` the backend calls for
     free once these are exported."""
     from dbus_fast import PropertyAccess, Variant
-    from dbus_fast.service import ServiceInterface, dbus_property, method
+    from dbus_fast.service import ServiceInterface, dbus_property, method, signal
 
     class Root(ServiceInterface):
         def __init__(self) -> None:
@@ -62,6 +64,8 @@ def _build_player_interfaces():
             self.seeks: list[int] = []
             self.set_positions: list[tuple[str, int]] = []
             self.position_known = True
+            # The payload the next ``Seeked`` emission carries.
+            self.seeked_to_us = 0
 
         @method()
         def Seek(self, offset: "x") -> "":  # type: ignore[name-defined]
@@ -74,6 +78,14 @@ def _build_player_interfaces():
         @dbus_property(access=PropertyAccess.READ)
         def Position(self) -> "x":  # type: ignore[name-defined]
             return START_POSITION_US if self.position_known else 0
+
+        @dbus_property(access=PropertyAccess.READ)
+        def Rate(self) -> "d":  # type: ignore[name-defined]
+            return 1.0
+
+        @signal()
+        def Seeked(self) -> "x":  # type: ignore[name-defined]
+            return self.seeked_to_us
 
         @dbus_property(access=PropertyAccess.READ)
         def PlaybackStatus(self) -> "s":  # type: ignore[name-defined]
@@ -153,6 +165,37 @@ async def _run() -> int:
                     )
                 if state.can_seek is not True:
                     failures.append(f"expected can_seek=True, got {state.can_seek!r}")
+                # Playhead (#226): Position / mpris:length (µs) arrive as
+                # seconds, Rate as-is.
+                expected_playhead = (
+                    START_POSITION_US / 1e6,
+                    TRACK_LENGTH_US / 1e6,
+                    1.0,
+                )
+                playhead = (state.position, state.duration, state.rate)
+                if playhead != expected_playhead:
+                    failures.append(
+                        f"expected position/duration/rate {expected_playhead}, got {playhead}"
+                    )
+            # ``Seeked`` is Position's only change signal: emit one over the
+            # real bus and check the backend resyncs from its payload.
+            # ``Position`` deliberately still reads 30 s, so landing on the
+            # payload proves the signal (and its AddMatch rule) got through
+            # rather than a re-read.
+            player_iface.seeked_to_us = SEEKED_TO_US
+            player_iface.Seeked()
+            seeked_state = None
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                seeked_state = await backend.read_state(ROW_SUFFIX)
+                if seeked_state is not None and seeked_state.position == SEEKED_TO_US / 1e6:
+                    break
+            print(f"after Seeked({SEEKED_TO_US}) -> position {getattr(seeked_state, 'position', None)}")
+            if seeked_state is None or seeked_state.position != SEEKED_TO_US / 1e6:
+                failures.append(
+                    f"expected position {SEEKED_TO_US / 1e6} after Seeked, got "
+                    f"{getattr(seeked_state, 'position', None)}"
+                )
             # Known position: the ±10 s skips become absolute SetPosition
             # calls deckd computes from a fresh Position read.
             await backend.send_command(ROW_SUFFIX, "seek-back")
@@ -185,7 +228,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata and seeks")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, playhead and seeks")
     return 0
 
 

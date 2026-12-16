@@ -161,6 +161,30 @@ class FakeDbusBus:
             return _ok(signature="a{sv}", body=[dict(row_props)])
 
         if (
+            record["interface"] == PROPERTIES_INTERFACE
+            and record["member"] == "Get"
+        ):
+            # ``Properties.Get(interface, name)`` — the Position re-read
+            # (#226). A property the row doesn't publish answers with an
+            # ERROR reply, as a real player does (Rhythmbox errors when
+            # nothing is loaded).
+            from dbus_fast.signature import Variant
+
+            interface, name = (record["body"] + ["", ""])[:2]
+            row_props = self._properties.get(record["destination"], {})
+            if interface != PLAYER_INTERFACE or name not in row_props:
+                return Message(
+                    message_type=MessageType.ERROR,
+                    reply_serial=message.serial or 1,
+                    error_name="org.freedesktop.DBus.Error.InvalidArgs",
+                    body=[f"no property {name}"],
+                )
+            value = row_props[name]
+            if not isinstance(value, Variant):
+                value = Variant("x", value) if name == "Position" else value
+            return _ok(signature="v", body=[value])
+
+        if (
             record["interface"] == PLAYER_INTERFACE
             and record["member"] in {"Play", "Pause", "PlayPause", "Next", "Previous", "Seek", "SetPosition"}
         ):
@@ -229,6 +253,24 @@ class FakeDbusBus:
             )
             reply.sender = sender
             handler(reply)
+
+    def emit_seeked(self, bus_name: str, body: list[Any]) -> None:
+        """Push an MPRIS ``Player.Seeked(x position)`` signal from the
+        row's current owner. ``body`` is passed through as-is so a test
+        can also send a malformed payload."""
+        from dbus_fast.message import Message
+
+        sender = self._owners.get(bus_name, ":1.0")
+        for handler in list(self.message_handlers):
+            signal = Message.new_signal(
+                path=MPRIS_OBJECT_PATH,
+                interface=PLAYER_INTERFACE,
+                member="Seeked",
+                signature="x" if body else "",
+                body=list(body),
+            )
+            signal.sender = sender
+            handler(signal)
 
 
 # ---------------------------------------------------------------------------
@@ -755,9 +797,13 @@ async def test_properties_changed_updates_cached_state() -> None:
     state = await backend.read_state("vlc")
     assert state is not None
     assert state.playing is True
-    # No new D-Bus calls: the signal refreshed the Player cache and the
-    # Identity is cached from the first read.
-    assert len(bus.calls) == 2
+    # No new GetAll: the signal refreshed the Player cache and the
+    # Identity is cached from the first read. The only new call is the
+    # single ``Position`` re-read a playback transition triggers (#226),
+    # since Position itself never signals.
+    new_calls = bus.calls[2:]
+    assert [c["member"] for c in new_calls] == ["Get"]
+    assert new_calls[0]["body"] == [PLAYER_INTERFACE, "Position"]
 
 
 # ---------------------------------------------------------------------------
@@ -797,9 +843,10 @@ async def test_read_state_extracts_documented_field_subset() -> None:
     assert state.desktop_entry == "vlc.desktop"
     assert state.can_go_next is True
     assert state.can_go_previous is False
-    # ``Rate`` and ``Volume`` are *not* part of the v1 browser subset;
-    # they must stay ``None`` rather than leaking through.
-    assert state.rate is None
+    # ``Rate`` drives the client's position extrapolation (#226), so it
+    # rides along now. ``Volume`` is still outside the subset: it must
+    # stay ``None`` rather than leaking through.
+    assert state.rate == 1.5
     assert state.volume is None
 
 
