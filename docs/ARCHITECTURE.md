@@ -92,7 +92,7 @@ graph TB
 
 4. **Manual control**: Client sends `pad`, `pad_tap`, `pad_drag` → daemon translates to `REL_X/Y`, `BTN_LEFT/RIGHT`. Client sends `type` / `key` → daemon injects keystrokes via `/dev/uinput`. Feedback-loop guard: daemon drops keyboard input while its own client window is focused.
 
-5. **MPRIS media**: Daemon polls session bus for `org.mpris.MediaPlayer2` players → pushes `ChromeMediaMessage` (passive playback indicator) and `MediaStateMessage` (per-player state) to connected sessions. Album art is proxied through HTTP routes (`/mpris/{name}/art`).
+5. **MPRIS media**: Daemon polls session bus for `org.mpris.MediaPlayer2` players → pushes `ChromeMediaMessage` (passive playback indicator) and `MediaStateMessage` (per-player state) to connected sessions. `Position` never signals, so it is re-read on playback / track / rate changes, taken from `Seeked`, and polled every 5 s while playing; each frame carries the position as of its send and the client extrapolates between frames. Album art is proxied through HTTP routes (`/mpris/{name}/art`).
 
 6. **VLC media**: Daemon polls VLC's HTTP API (subpath of `/media/...`) → pushes `MediaStateMessage` with VLC-specific state. Art is proxied through `/media/{id}/art`.
 

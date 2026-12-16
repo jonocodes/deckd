@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
+import math
+import time
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, TypeGuard
 
 from pydantic import BaseModel, ConfigDict
 
 from .decks import NowPlayingEmptyState
-from .media import MediaState, _art_token
+from .media import MediaState, _art_token, position_at
 from .mpris_art import is_supported_art_url
 
 if TYPE_CHECKING:
@@ -47,6 +50,68 @@ _SEEK_OFFSETS_US: dict[str, int] = {
 
 # The MPRIS spec's "no track" sentinel; never a valid SetPosition target.
 _NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+
+# How often a *playing* row's ``Position`` is re-read when nothing else
+# prompted it (issue #226). ``Position`` never emits ``PropertiesChanged``,
+# and Spotify's ``Seeked`` is unconfirmed, so without a poll a drifting
+# player would never be corrected. Paused rows are never polled. The
+# client extrapolates between frames, so this only bounds drift.
+POSITION_RESYNC_SECONDS = 5.0
+
+# Upper bound on one ``Get(Position)`` round trip. dbus_fast's
+# ``MessageBus.call`` has no timeout and dbus-broker enforces no reply
+# timeout, so a player that still owns its name but never answers (a hung
+# browser main thread, a SIGSTOPped app) would otherwise stall the media
+# pump — and every other row with it. A timeout is a failed read.
+POSITION_READ_TIMEOUT_SECONDS = 1.0
+
+# A track longer than this is a live-stream sentinel, not a length:
+# Chromium publishes ``TimeDelta::Max()`` (int64 max µs) for live media.
+# A week clears any real recording, so the row gets no progress line.
+_MAX_LENGTH_US = 7 * 24 * 3600 * 1_000_000
+
+# Player properties whose change moves or re-times the playhead, so a
+# ``PropertiesChanged`` carrying any of them queues a ``Position`` re-read.
+_POSITION_RESYNC_TRIGGERS = frozenset({"PlaybackStatus", "Metadata", "Rate"})
+
+
+def _is_number(value: object) -> TypeGuard[int | float]:
+    """True for a finite int / float (``bool`` is an ``int`` subclass, and
+    never a valid time or rate)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _position_seconds(value: object) -> float | None:
+    """A ``Position`` / ``Seeked`` payload (µs) in seconds, or ``None``
+    when it isn't a non-negative number."""
+    if not _is_number(value) or value < 0:
+        return None
+    return float(value) / 1_000_000
+
+
+def _length_seconds(metadata: dict[str, Any]) -> float | None:
+    """``mpris:length`` (µs, typed ``x`` or ``t``) in seconds.
+
+    ``None`` means "unknown", which hides the progress line: the key is
+    missing (mpv), ``<= 0`` (VLC sends -1, Rhythmbox 0 for streams) or a
+    live-stream sentinel (Chromium's int64 max)."""
+    value = metadata.get("mpris:length")
+    if not _is_number(value) or not 0 < value <= _MAX_LENGTH_US:
+        return None
+    return float(value) / 1_000_000
+
+
+def _rate_value(value: object) -> float | None:
+    """A usable ``Rate``, or ``None``. A non-positive rate is invalid per
+    the spec (Firefox reports 0 while paused); ``PlaybackStatus`` is the
+    paused signal, never the rate."""
+    if not _is_number(value) or value <= 0:
+        return None
+    return float(value)
 
 
 def _is_object_path(value: object) -> bool:
@@ -116,6 +181,7 @@ PROPERTIES_INTERFACE = "org.freedesktop.DBus.Properties"
 DBUS_INTERFACE = "org.freedesktop.DBus"
 NAME_OWNER_CHANGED = "NameOwnerChanged"
 PROPERTIES_CHANGED = "PropertiesChanged"
+SEEKED = "Seeked"
 
 # The MPRIS multiplexer (`playerctld`) accepts every other player's
 # commands and re-dispatches them. Listing it next to the real players
@@ -507,14 +573,16 @@ class FakeMprisBackend(MprisBackend):
 
 # MediaState fields the seed loader accepts. Derived from the dataclass
 # (rather than hand-listed) so it can't silently drift when MediaState
-# gains a field, minus the two internal fields a seed has no business
-# setting: ``stale`` (a freshness flag the daemon owns) and ``art_url``
-# (resolved server-side; the client only ever sees ``art_token``). A
-# key outside this set is a typo and fails loudly in ``build_fake_mpris``
-# rather than being silently dropped.
+# gains a field, minus the internal fields a seed has no business
+# setting: ``stale`` (a freshness flag the daemon owns), ``art_url``
+# (resolved server-side; the client only ever sees ``art_token``) and
+# ``position_sampled_at`` (a monotonic-clock stamp; a seeded position is
+# sent as-is and the client extrapolates it). A key outside this set is
+# a typo and fails loudly in ``build_fake_mpris`` rather than being
+# silently dropped.
 _SEED_FIELDS = frozenset(
     f.name for f in dataclasses.fields(MediaState)
-) - {"stale", "art_url"}
+) - {"stale", "art_url", "position_sampled_at"}
 
 
 def build_fake_mpris(seed: dict[str, dict[str, Any]]) -> FakeMprisBackend:
@@ -567,9 +635,26 @@ class DbusMprisBackend(MprisBackend):
     PropertiesChanged signals into the backend's handlers.
     """
 
-    def __init__(self, bus_factory: "Callable[[BusType], MessageBus] | None" = None) -> None:
+    def __init__(
+        self,
+        bus_factory: "Callable[[BusType], MessageBus] | None" = None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._bus_factory = bus_factory
         self._bus: MessageBus | None = None
+        # Monotonic clock for ``MediaState.position_sampled_at`` and the
+        # resync poll (issue #226); injectable so tests can wind it.
+        self._clock = clock
+        # Rows whose ``Position`` must be re-read on the next
+        # ``read_state``: a playback / metadata / rate change, a
+        # ``Seeked`` without a usable payload, or a command we sent.
+        self._position_dirty: set[str] = set()
+        # Row -> when its ``Position`` was last read (or the read
+        # failed). Drives the ``POSITION_RESYNC_SECONDS`` poll for
+        # playing rows; a failed read waits out the same interval rather
+        # than retrying every pump tick.
+        self._position_checked_at: dict[str, float] = {}
         # Owned MPRIS row suffixes in bus-discovery order — i.e. the
         # order :meth:`refresh_names` last saw on the session bus's
         # ``ListNames`` reply (matching GNOME Shell, issue #58). The
@@ -683,6 +768,11 @@ class DbusMprisBackend(MprisBackend):
             "type='signal',interface='org.freedesktop.DBus.Properties',"
             "member='PropertiesChanged',arg0namespace='org.mpris'"
         )
+        # ``Seeked`` is the only change signal ``Position`` has (#226).
+        await self._add_match(
+            f"type='signal',interface='{PLAYER_INTERFACE}',"
+            f"member='{SEEKED}',path='{MPRIS_OBJECT_PATH}'"
+        )
         self._override_list_names_from_bus()
         await self.refresh_names()
         self._bus.add_message_handler(self._on_message)
@@ -705,6 +795,17 @@ class DbusMprisBackend(MprisBackend):
         self._owners = {}
         self._states = {}
         self._identities = {}
+        self._position_dirty = set()
+        self._position_checked_at = {}
+
+    def _forget_row(self, row_id: str) -> None:
+        """Drop every per-row cache entry for a player that left the bus
+        (or handed its name to a new owner)."""
+        self._owners.pop(row_id, None)
+        self._states.pop(row_id, None)
+        self._identities.pop(row_id, None)
+        self._position_dirty.discard(row_id)
+        self._position_checked_at.pop(row_id, None)
 
     def _override_list_names_from_bus(self) -> None:
         """Bind ``list_names`` to the bus-backed ``ListNames`` caller.
@@ -769,6 +870,10 @@ class DbusMprisBackend(MprisBackend):
         self._owners = {k: v for k, v in self._owners.items() if k in self._owned_names}
         self._identities = {
             k: v for k, v in self._identities.items() if k in self._owned_names
+        }
+        self._position_dirty &= set(self._owned_names)
+        self._position_checked_at = {
+            k: v for k, v in self._position_checked_at.items() if k in self._owned_names
         }
 
     async def _populate_owners(self) -> None:
@@ -872,6 +977,45 @@ class DbusMprisBackend(MprisBackend):
             and message.interface == PROPERTIES_INTERFACE
         ):
             self._handle_properties_changed(message)
+        elif message.member == SEEKED and message.interface == PLAYER_INTERFACE:
+            self._handle_seeked(message)
+
+    def _row_for_sender(self, sender: object) -> str | None:
+        """Map a signal's unique-name sender (``:1.42``) back to its row.
+
+        Reverses the owner map per signal rather than keeping a reverse
+        index — it's bounded by the number of MPRIS players (a handful)."""
+        if not isinstance(sender, str):
+            return None
+        for row_id, owner in self._owners.items():
+            if owner == sender:
+                return row_id
+        return None
+
+    def _handle_seeked(self, message: Any) -> None:
+        """``Seeked(x position)``: resync the row's playhead (issue #226).
+
+        Treated as "resync now", not "the user seeked" — browsers fire it
+        on play / pause and rate changes too. The payload is microsecond-
+        accurate where Firefox and Rhythmbox truncate ``Position`` to whole
+        seconds, so a usable one is taken as a fresh sample on the spot;
+        anything else queues a ``Position`` re-read instead.
+        """
+        row_id = self._row_for_sender(getattr(message, "sender", None))
+        if row_id is None:
+            return
+        body = message.body or []
+        position = _position_seconds(_unwrap(body[0])) if body else None
+        cached = self._states.get(row_id)
+        if position is None or cached is None:
+            self._position_dirty.add(row_id)
+            return
+        now = self._clock()
+        self._states[row_id] = dataclasses.replace(
+            cached, position=position, position_sampled_at=now
+        )
+        self._position_dirty.discard(row_id)
+        self._position_checked_at[row_id] = now
 
     def _handle_name_owner_changed(self, message: Any) -> None:
         # ``NameOwnerChanged`` body is ``(name, old_owner, new_owner)``.
@@ -904,9 +1048,7 @@ class DbusMprisBackend(MprisBackend):
         if old_owner:
             if suffix in self._owned_names:
                 self._owned_names.remove(suffix)
-            self._owners.pop(suffix, None)
-            self._states.pop(suffix, None)
-            self._identities.pop(suffix, None)
+            self._forget_row(suffix)
         # Phase 2: re-add the new owner (no-op on a pure removal
         # where ``new_owner`` is the empty string). Append to the tail
         # so the row's position in ``row_ids`` reflects when it last
@@ -946,59 +1088,59 @@ class DbusMprisBackend(MprisBackend):
         if len(body) < 2 or body[0] != PLAYER_INTERFACE:
             return
         changed = _unwrap(body[1] or {})
-        sender = getattr(message, "sender", None)
-        if not isinstance(sender, str):
+        row_id = self._row_for_sender(getattr(message, "sender", None))
+        if row_id is None or not isinstance(changed, dict):
             return
-        # Reverse the owner map once per signal rather than maintain
-        # a per-row reverse index — the size is bounded by the number
-        # of MPRIS players (a handful on a typical desktop).
-        for row_id, owner in self._owners.items():
-            if owner == sender:
-                previous = self._states.get(row_id) or MediaState(
-                    available=True, stale=False
-                )
-                # Capture the prior ``playing`` flag before merging
-                # the new ``changed`` dict — the chrome-media
-                # debounce rule fires only on the boundary crossing,
-                # so a Position-only or Metadata-only update (which
-                # never touches ``playing``) must not emit (issue #47).
-                previous_playing = previous.playing is True
-                # ``_apply_properties_changed`` updates ``art_token`` and
-                # ``art_url`` together from the signal's ``Metadata`` (or
-                # preserves the previous values if Metadata is absent) —
-                # so the proxy's URL always tracks the state cache, no
-                # second cache to keep in sync (issue #57).
-                self._states[row_id] = _apply_properties_changed(previous, changed)
-                next_playing = self._states[row_id].playing is True
-                # Issue #47 chrome-media debounce: emit on every flip of
-                # the boolean ``playing`` flag the icon's tint depends
-                # on. The spec's literal wording covers Paused → Stopped
-                # transitions too, but a Stopped state still maps to
-                # ``playing=False`` — the icon's tint doesn't change,
-                # so firing a frame for the indicator would be a no-op
-                # on the client. We emit only on the Playing ↔
-                # non-Playing boundary, which matches the icon's
-                # observable behaviour and keeps the wire quiet.
-                if previous_playing != next_playing:
-                    self._emit_chrome_media()
-                    self._emit_diagnostic(
-                        "playback_changed",
-                        row_id,
-                        {"playing": self._states[row_id].playing},
-                    )
-                elif "Metadata" in changed:
-                    # Track metadata transitions separately so the
-                    # diagnostic timeline reflects track skips without
-                    # duplicating chrome-media frames.
-                    self._emit_diagnostic(
-                        "metadata_changed",
-                        row_id,
-                        {
-                            "title": self._states[row_id].title,
-                            "artist": self._states[row_id].artist,
-                        },
-                    )
-                return
+        if _POSITION_RESYNC_TRIGGERS & changed.keys():
+            # ``Position`` itself never signals (#226): a new track, a
+            # play / pause or a speed change re-reads it on the next read.
+            self._position_dirty.add(row_id)
+        previous = self._states.get(row_id) or MediaState(
+            available=True, stale=False
+        )
+        # Capture the prior ``playing`` flag before merging
+        # the new ``changed`` dict — the chrome-media
+        # debounce rule fires only on the boundary crossing,
+        # so a Position-only or Metadata-only update (which
+        # never touches ``playing``) must not emit (issue #47).
+        previous_playing = previous.playing is True
+        # ``_apply_properties_changed`` updates ``art_token`` and
+        # ``art_url`` together from the signal's ``Metadata`` (or
+        # preserves the previous values if Metadata is absent) —
+        # so the proxy's URL always tracks the state cache, no
+        # second cache to keep in sync (issue #57).
+        self._states[row_id] = _apply_properties_changed(
+            previous, changed, now=self._clock()
+        )
+        next_playing = self._states[row_id].playing is True
+        # Issue #47 chrome-media debounce: emit on every flip of
+        # the boolean ``playing`` flag the icon's tint depends
+        # on. The spec's literal wording covers Paused → Stopped
+        # transitions too, but a Stopped state still maps to
+        # ``playing=False`` — the icon's tint doesn't change,
+        # so firing a frame for the indicator would be a no-op
+        # on the client. We emit only on the Playing ↔
+        # non-Playing boundary, which matches the icon's
+        # observable behaviour and keeps the wire quiet.
+        if previous_playing != next_playing:
+            self._emit_chrome_media()
+            self._emit_diagnostic(
+                "playback_changed",
+                row_id,
+                {"playing": self._states[row_id].playing},
+            )
+        elif "Metadata" in changed:
+            # Track metadata transitions separately so the
+            # diagnostic timeline reflects track skips without
+            # duplicating chrome-media frames.
+            self._emit_diagnostic(
+                "metadata_changed",
+                row_id,
+                {
+                    "title": self._states[row_id].title,
+                    "artist": self._states[row_id].artist,
+                },
+            )
 
     async def read_state(self, row_id: str) -> MediaState | None:
         """Pull the row's :class:`MediaState`.
@@ -1011,6 +1153,12 @@ class DbusMprisBackend(MprisBackend):
         layer requires that ``read_state`` return the cached state
         without re-issuing GetAll when a signal arrived after the
         cache was populated).
+
+        ``Position`` is the exception (issue #226): it never signals, so
+        a cache hit re-reads it first when a change queued a resync or,
+        for a playing row, every ``POSITION_RESYNC_SECONDS``. The media
+        pump's 1 Hz ``read_state`` is the poll — there is no separate
+        task to start or cancel.
 
         Unknown rows return ``None`` so the pump loop can skip them
         without surfacing a malformed destination on the wire.
@@ -1026,6 +1174,8 @@ class DbusMprisBackend(MprisBackend):
             if cached.app_name != app_name:
                 cached = dataclasses.replace(cached, app_name=app_name)
                 self._states[row_id] = cached
+            if self._position_due(row_id, cached):
+                cached = await self._resync_position(row_id, cached)
             return cached
         from dbus_fast.message import Message
 
@@ -1042,8 +1192,9 @@ class DbusMprisBackend(MprisBackend):
         if reply is None or reply.body is None:
             return None
         inner = _unwrap(_first_body_value(reply))
+        now = self._clock()
         state, art_url = _properties_to_state(
-            inner if isinstance(inner, dict) else {}
+            inner if isinstance(inner, dict) else {}, now=now
         )
         state = dataclasses.replace(state, app_name=app_name)
         # ``art_url`` is already on the state from
@@ -1052,7 +1203,93 @@ class DbusMprisBackend(MprisBackend):
         # reads its token (no second cache to drift out of sync —
         # issue #57).
         self._states[row_id] = state
+        # The GetAll carried a fresh ``Position``: that is the resync.
+        self._position_dirty.discard(row_id)
+        self._position_checked_at[row_id] = now
         return state
+
+    def _position_due(self, row_id: str, state: MediaState) -> bool:
+        """Whether ``read_state`` should re-read the row's ``Position``
+        before answering (issue #226): a change queued one, or the row is
+        playing and ``POSITION_RESYNC_SECONDS`` have passed since the last
+        read. Paused rows are frozen, so they are never polled."""
+        if row_id in self._position_dirty:
+            return True
+        if state.playing is not True:
+            return False
+        checked = self._position_checked_at.get(row_id)
+        return checked is None or self._clock() - checked >= POSITION_RESYNC_SECONDS
+
+    async def _resync_position(
+        self, row_id: str, state: MediaState
+    ) -> MediaState | None:
+        """Re-read ``Position`` and cache it as a fresh sample.
+
+        ``Properties.Get`` rather than a whole ``GetAll``: everything
+        else on the Player interface signals its changes. A failed or
+        malformed read leaves the position unknown — a stale sample would
+        keep extrapolating from the wrong place — and waits out the poll
+        interval before trying again.
+
+        The read is a round trip, and the bus reader keeps running while
+        it is in flight: a ``PropertiesChanged`` (a track change), a
+        ``Seeked`` or a ``NameOwnerChanged`` can land before the reply.
+        So the position is merged into the cache entry as it stands
+        *after* the await, never written back over the ``state`` snapshot
+        it started from. If the row left (or changed owner) meanwhile,
+        nothing is written and ``None`` is returned, like any unknown row.
+        """
+        owner = self._owners.get(row_id)
+        self._position_dirty.discard(row_id)
+        position = await self._read_position(row_id)
+        current = self._states.get(row_id)
+        if (
+            current is None
+            or row_id not in self._owned_names
+            or self._owners.get(row_id) != owner
+        ):
+            return None
+        now = self._clock()
+        self._position_checked_at[row_id] = now
+        if position is None and current.position_sampled_at != state.position_sampled_at:
+            # The read failed, but a signal (``Seeked``) sampled the
+            # playhead while it was in flight — that sample is good.
+            return current
+        current = dataclasses.replace(
+            current,
+            position=position,
+            position_sampled_at=now if position is not None else None,
+        )
+        self._states[row_id] = current
+        return current
+
+    async def _read_position(self, row_id: str) -> float | None:
+        """``Properties.Get(Player, "Position")`` in seconds, or ``None``."""
+        if self._bus is None:
+            return None
+        from dbus_fast import MessageType
+        from dbus_fast.message import Message
+
+        try:
+            reply = await asyncio.wait_for(
+                self._bus.call(
+                    Message(
+                        destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
+                        path=MPRIS_OBJECT_PATH,
+                        interface=PROPERTIES_INTERFACE,
+                        member="Get",
+                        signature="ss",
+                        body=[PLAYER_INTERFACE, "Position"],
+                    )
+                ),
+                timeout=POSITION_READ_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # includes TimeoutError
+            log.debug("MPRIS Position read on %s failed: %s", row_id, exc)
+            return None
+        if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
+            return None
+        return _position_seconds(_unwrap(_first_body_value(reply)))
 
     def art_url(self, row_id: str) -> str | None:
         """The row's current ``mpris:artUrl`` (one of ``file://`` /
@@ -1224,6 +1461,9 @@ class DbusMprisBackend(MprisBackend):
                 {"command": command, "error": "method rejected"},
             )
             raise MprisCommandError(row_id, "player rejected the command")
+        # A seek or a skip moves the playhead, and not every player says
+        # so with ``Seeked`` — re-read ``Position`` on the next tick.
+        self._position_dirty.add(row_id)
         self._emit_diagnostic("command", row_id, {"command": command})
 
 
@@ -1246,6 +1486,8 @@ def _playback_to_playing(
 
 def _properties_to_state(
     properties: dict[str, Any],
+    *,
+    now: float,
 ) -> tuple[MediaState, str | None]:
     """Map a Player-interface property dict to ``(state, art_url)``.
 
@@ -1253,8 +1495,11 @@ def _properties_to_state(
     + issue #57's art handoff): ``PlaybackStatus``, ``Metadata.title``,
     ``Metadata.artist``, ``Metadata.artUrl`` (as a stable ``art_token``
     the client cache-busts an ``<img>`` on), ``DesktopEntry``,
-    ``CanGoNext``, ``CanGoPrevious``, ``CanSeek``. Everything else on
-    ``MediaState`` is ``None`` so the relay contract stays explicit.
+    ``CanGoNext``, ``CanGoPrevious``, ``CanSeek``, plus the playhead
+    (issue #226): ``Position`` and ``Metadata.mpris:length`` in seconds,
+    and ``Rate``. A known ``Position`` is stamped as sampled at ``now``
+    (monotonic seconds). Everything else on ``MediaState`` is ``None``
+    so the relay contract stays explicit.
     ``available=True`` whenever the row exists in the owned-names set
     (that's the gate the caller already passed).
 
@@ -1276,10 +1521,15 @@ def _properties_to_state(
         artist = None
     desktop_entry = properties.get("DesktopEntry")
     art_url = _parse_mpris_art_url(metadata)
+    position = _position_seconds(properties.get("Position"))
     return MediaState(
         available=True,
         stale=False,
         playing=_playback_to_playing(properties.get("PlaybackStatus")),
+        position=position,
+        position_sampled_at=now if position is not None else None,
+        duration=_length_seconds(metadata),
+        rate=_rate_value(properties.get("Rate")),
         title=title if isinstance(title, str) else None,
         artist=artist,
         desktop_entry=desktop_entry if isinstance(desktop_entry, str) else None,
@@ -1305,7 +1555,7 @@ def _properties_to_state(
 
 
 def _apply_properties_changed(
-    previous: MediaState, changed: dict[str, Any]
+    previous: MediaState, changed: dict[str, Any], *, now: float
 ) -> MediaState:
     """Merge a ``PropertiesChanged.changed`` dict into a previous state.
 
@@ -1313,9 +1563,14 @@ def _apply_properties_changed(
     backend's cached ``MediaState`` without a fresh GetAll. Issue
     #52's acceptance criterion 3 calls for ``MediaState`` updates on
     relevant transitions — track changes (title / artist), playback
-    transitions, capability flips. Fields the v1 browser doesn't
-    render (rate / volume / position / duration / album / art) are
-    ignored.
+    transitions, capability flips. Issue #226 adds the playhead: a
+    track change replaces ``duration`` (with ``None`` when the new
+    track has no usable length), a positive ``Rate`` replaces ``rate``
+    (a non-positive one — Firefox's 0 while paused — is ignored), and a
+    play / pause flip re-anchors the sampled position at ``now`` so the
+    cache never extrapolates across the transition. ``Position`` itself
+    never signals; the backend re-reads it. Volume and album are not
+    relayed yet.
 
     The ``Metadata`` dict carries ``xesam:title`` /
     ``xesam:artist`` and the spec's documented field subset, so we
@@ -1330,8 +1585,24 @@ def _apply_properties_changed(
         updates["playing"] = _playback_to_playing(
             changed["PlaybackStatus"], previous.playing
         )
+        if (
+            updates["playing"] != previous.playing
+            and previous.position_sampled_at is not None
+        ):
+            # Freeze (or restart) the playhead at the moment of the flip.
+            updates["position"] = position_at(previous, now)
+            updates["position_sampled_at"] = now
+    rate = _rate_value(changed.get("Rate"))
+    if rate is not None:
+        updates["rate"] = rate
+    position = _position_seconds(changed.get("Position"))
+    if position is not None:
+        # Off-spec, but some players do signal it; take it as a sample.
+        updates["position"] = position
+        updates["position_sampled_at"] = now
     metadata = changed.get("Metadata")
     if isinstance(metadata, dict):
+        updates["duration"] = _length_seconds(metadata)
         title = metadata.get("xesam:title")
         if isinstance(title, str):
             updates["title"] = title

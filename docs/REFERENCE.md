@@ -120,7 +120,7 @@ All are read-only and unauthenticated unless noted.
 | `GET /metrics` | Prometheus text-format scrape target. Counters: `deckd_actions_total{primitive,outcome}`, `deckd_dbus_calls*`, `deckd_deck_reloads*`, `deckd_ws_sessions_active`, `deckd_mpris_*`, etc. |
 | `GET /decks` | Enumeration of every loaded deck with safe widget summaries (id, kind, label, grid, `has_action`; no raw shell/dbus/url/text command bodies). |
 | `GET /actions/recent?limit=N` | Bounded ring buffer of recent action attempts (id, outcome, timestamp; no command text). Default 64. |
-| `GET /mpris/players` | Redacted MPRIS player snapshot. |
+| `GET /mpris/players` | Redacted MPRIS player snapshot: playback and capability flags, plus `position` (seconds, as of the request), `duration` and `rate`. |
 | `GET /mpris/events/recent?limit=N` | Bounded ring buffer of MPRIS subsystem events. Default 64. |
 | `POST /reload` | **Auth.** Reload all decks on disk, push to clients. |
 | `POST /deck/<id>` | **Auth.** Force-switch all clients to the named deck (runtime override, not sticky; singular `/deck` to distinguish from the write API below). |
@@ -193,7 +193,7 @@ Primary development operations. Run `just` (no args) to list all available recip
 - Client chrome: app badge, connection indicator, manual-control toggle, media icon, settings.
 - Scroll strip (persistent right-side jogstrip with release momentum, per-deck disable).
 - Manual control mode: combined trackpad + keyboard passthrough (IME → evdev).
-- Now playing (chrome view with per-player transport, album art proxy, passive playback indicator).
+- Now playing (chrome view with per-player transport, a progress line per track, album art proxy, passive playback indicator).
 - VLC media widget (HTTP-backed live state, album art proxy).
 - Live `meter` / `stats` widgets (`cpu_percent`, `mem_percent`, `swap_percent`, `disk_percent` sensors).
 - Deck hot-reload (watches `decks/` directory; bad YAML surfaces as diagnostic on client).

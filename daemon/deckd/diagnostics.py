@@ -28,6 +28,7 @@ import time
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import __version__
+from .media import position_at
 
 if TYPE_CHECKING:
     from .decks import Deck, DeckStore
@@ -704,7 +705,8 @@ async def build_mpris_players_snapshot(
     Returns a redacted view per row: identity fields
     (``app_name`` / ``desktop_entry``), the playback flag, the
     capability flags (``can_go_next`` / ``can_go_previous`` /
-    ``can_seek``), and a
+    ``can_seek``), the playhead (``position`` as of the request,
+    ``duration``, ``rate`` — #226), and a
     metadata age bucket (``fresh`` / ``stale``). ``art_url`` is
     intentionally NOT included — it's a server-only value the proxy
     resolves; the client always pulls it via ``/mpris/{row}/art``.
@@ -736,6 +738,11 @@ async def build_mpris_players_snapshot(
                 "can_go_next": state.can_go_next,
                 "can_go_previous": state.can_go_previous,
                 "can_seek": state.can_seek,
+                # The playhead (#226), position extrapolated to now —
+                # handy for checking a player's clock against the page.
+                "position": position_at(state, time.monotonic()),
+                "duration": state.duration,
+                "rate": state.rate,
                 "has_art": state.art_url is not None,
             }
         )

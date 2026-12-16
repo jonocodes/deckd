@@ -52,6 +52,37 @@ class MediaState:
     # browser renders it as a header line above each row, matching
     # GNOME's media control. VLC's own ``media`` widget keeps it ``None``.
     app_name: str | None = None
+    # When ``position`` was sampled, in ``time.monotonic()`` seconds
+    # (issue #226). MPRIS ``Position`` never signals a change, so the
+    # backend samples it now and then and this stamp lets
+    # ``Server._media_message`` send the position *as of the send*
+    # (:func:`position_at`) however old the cached sample is. Server-only
+    # like ``art_url``: stripped from the wire. ``None`` for the VLC
+    # widget, whose position is read fresh every second.
+    position_sampled_at: float | None = None
+
+
+def position_at(state: "MediaState", now: float) -> float | None:
+    """The playback position at monotonic time ``now`` (issue #226).
+
+    Extrapolates the sampled ``position`` by the time elapsed since
+    ``position_sampled_at`` times ``rate``, but only while ``playing`` —
+    a paused or stopped player's position is frozen. An unknown or
+    non-positive rate counts as 1x (Firefox reports ``Rate = 0`` while
+    paused, which must not stall a resumed player). The result never
+    runs backwards past the sample and never exceeds a known duration.
+    ``None`` when the position itself is unknown.
+    """
+    position = state.position
+    if position is None:
+        return None
+    if state.playing is True and state.position_sampled_at is not None:
+        elapsed = max(0.0, now - state.position_sampled_at)
+        rate = state.rate if state.rate is not None and state.rate > 0 else 1.0
+        position += elapsed * rate
+    if state.duration is not None and state.duration > 0:
+        position = min(position, state.duration)
+    return position
 
 
 def _art_token(artwork_url: object) -> str | None:

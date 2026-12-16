@@ -34,7 +34,7 @@ from .decks import (
     resolve_deck,
     slugify_deck_id,
 )
-from .media import MediaManager, MediaState, effective_art_token
+from .media import MediaManager, MediaState, effective_art_token, position_at
 from .mpris import (
     ChromeMediaState,
     DbusMprisBackend,
@@ -1750,6 +1750,12 @@ class Server:
         fields = dict(state.__dict__)
         fields.pop("art_url", None)
         fields["art_token"] = effective_art_token(state, art_sources)
+        # MPRIS positions are sampled now and then (``Position`` never
+        # signals), so send the position as of *this* send; the client
+        # stamps its receive time and extrapolates from there (#226). The
+        # monotonic stamp itself is server-only.
+        if fields.pop("position_sampled_at", None) is not None:
+            fields["position"] = position_at(state, time.monotonic())
         return p.MediaStateMessage(type="media_state", id=widget_id, **fields)
 
     def _chrome_message(self, state: "ChromeMediaState") -> "p.ChromeMediaMessage":
