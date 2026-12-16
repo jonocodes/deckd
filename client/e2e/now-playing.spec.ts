@@ -197,4 +197,38 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await raise.click();
     await expect.poll(raises).toBe(before + 1);
   });
+
+  test("the expanded player's volume slider sets the player's own volume and shows the read-back", async ({ page }) => {
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "now playing" }).click();
+    const region = page.getByRole("region", { name: "now playing" });
+    // Expanded-only (#229): the row has no slider.
+    await expect(region.getByRole("slider", { name: "Volume" })).toHaveCount(0);
+    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
+    const player = page.getByRole("region", { name: "VLC media player player" });
+    const volume = player.getByRole("slider", { name: "Volume" });
+    // The seed reports volume 70.
+    await expect(volume).toHaveValue("70");
+
+    const daemonVolume = async () => {
+      const res = await page.request.get("/mpris/players");
+      const body = (await res.json()) as { players: { row_id: string; volume: number | null }[] };
+      return body.players.find((p) => p.row_id === "vlc")?.volume;
+    };
+    try {
+      await volume.fill("35");
+      // The seeded fake honours the write like a real player; the daemon
+      // caches the read-back and broadcasts it.
+      await expect.poll(daemonVolume).toBe(35);
+      // Past the client's hold the slider shows the daemon's value — the
+      // one we picked.
+      await page.waitForTimeout(1700);
+      await expect(volume).toHaveValue("35");
+      await expect(player.locator(".nowplaying-volume output")).toHaveText("35");
+    } finally {
+      // The e2e daemon is shared across specs: put the seed value back.
+      await volume.fill("70");
+      await expect.poll(daemonVolume).toBe(70);
+    }
+  });
 });

@@ -26,9 +26,10 @@ type Props = {
   states: Record<string, MediaReading>;
   onCommand: (id: string, command: NowPlayingCommand) => void;
   /** Value-bearing commands from the expanded player — the scrubber's
-   * absolute ``seek`` (#228) and the speed chips' ``rate`` (#230):
-   * ``media_command`` with a ``value``, the same wire surface as the VLC
-   * widget. Optional so fixtures can omit it. */
+   * absolute ``seek`` (#228), the speed chips' ``rate`` (#230) and the
+   * volume slider's ``volume`` (#229): ``media_command`` with a ``value``,
+   * the same wire surface as the VLC widget. Optional so fixtures can omit
+   * it. */
   onValueCommand?: (id: string, command: NowPlayingValueCommand, value: number) => void;
 };
 

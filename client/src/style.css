@@ -2141,7 +2141,7 @@ img[data-icon-source="desktop"] {
  *   Album · Track 3
  *   [scrubber — #228]
  *   ⏮   ↺10   ( ▶/⏸ )   ↻10   ⏭
- *   [volume — #229]
+ *   ◁)  ───●────  70   volume (#229; hidden for browsers or when unreported)
  *   0.75×  1×  1.25×  1.5×  2×   (speed, in-range chips only — #230)
  *
  * Scrolls on its own when a short (landscape) surface can't fit it all.
@@ -2448,6 +2448,43 @@ img[data-icon-source="desktop"] {
 .nowplaying-speed-chip:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+/* Per-player volume (issue #229): speaker icon, slider, number. Only
+   rendered when the daemon sends a volume (not for browser players). */
+.nowplaying-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  color: #8a96a3;
+}
+
+.nowplaying-volume-icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+}
+
+.nowplaying-volume input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* Touch target floor (issue #61): the whole 44px band grabs the thumb. */
+  height: 44px;
+  margin: 0;
+  accent-color: #7dd3fc;
+  /* Own the horizontal drag so it moves the slider rather than scrolling
+     the player out from under the finger. */
+  touch-action: none;
+  cursor: pointer;
+}
+
+.nowplaying-volume output {
+  flex: 0 0 auto;
+  width: 3ch;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@ const VLC: MediaReading = {
   // VLC's real rate range, so every speed chip shows (#230).
   minimum_rate: 0.032,
   maximum_rate: 32,
+  volume: 70,
   can_go_next: true,
   can_go_previous: true,
   can_seek: true,
@@ -75,7 +76,7 @@ export const SeekDisabled: Story = () => (
 /** A live stream: no length, so a LIVE marker instead of the scrubber.
  * ``CanSeek`` false disables the ±10 s skips, and no previous / next.
  * Nothing can raise the player (no window, no ``CanRaise``), so the app
- * name stays plain text. */
+ * name stays plain text. Rhythmbox muted: the volume slider shows 0. */
 export const LiveStream: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded
@@ -96,6 +97,7 @@ export const LiveStream: Story = () => (
         can_seek: false,
         position: null,
         duration: null,
+        volume: 0,
         can_go_next: false,
         can_go_previous: false,
         can_raise: false,
@@ -108,7 +110,8 @@ export const LiveStream: Story = () => (
 
 /** A long YouTube title wraps to two lines; no ``Identity`` means no app
  * name in the header, so the bring-to-front button reads "Show on
- * desktop". */
+ * desktop". A browser row has no volume slider: the daemon sends no
+ * ``volume`` for ``firefox.*`` / ``chromium.*`` players (#229). */
 export const LongTitleNoAppName: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded
@@ -125,6 +128,7 @@ export const LongTitleNoAppName: Story = () => (
         // Firefox publishes no rate range: no speed chips (#230).
         minimum_rate: null,
         maximum_rate: null,
+        volume: null,
       }}
       onCommand={noop}
       onBack={noop}

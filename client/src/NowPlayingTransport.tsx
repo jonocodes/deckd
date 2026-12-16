@@ -14,6 +14,10 @@ export type NowPlayingCommand = "play-pause" | "next" | "previous" | "seek-back"
  * chips (#230). The daemon clamps the value to what the player accepts. */
 export type NowPlayingValueCommand = "seek" | "volume" | "rate";
 
+/** The value-bearing ``media_command`` verbs, shared with the VLC widget's
+ * wire surface. The expanded player sends ``volume`` (0..100, #229). */
+export type NowPlayingValueCommand = "volume" | "seek" | "rate";
+
 /** Display-only mirror of the daemon's ``deckd.mpris.SEEK_STEP_SECONDS``:
  * the daemon owns the actual offset, this only labels the buttons. */
 export const SEEK_STEP_SECONDS = 10;
