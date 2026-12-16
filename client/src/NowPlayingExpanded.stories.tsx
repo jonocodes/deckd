@@ -18,6 +18,9 @@ const VLC: MediaReading = {
   artist: "Daft Punk",
   app_name: "VLC media player",
   desktop_entry: "vlc",
+  position: 83,
+  duration: 320,
+  rate: 1,
   can_go_next: true,
   can_go_previous: true,
   can_seek: true,
@@ -46,6 +49,8 @@ export const LiveStream: Story = () => (
         app_name: "Rhythmbox",
         desktop_entry: "rhythmbox",
         can_seek: false,
+        position: null,
+        duration: null,
         can_go_next: false,
         can_go_previous: false,
       }}
