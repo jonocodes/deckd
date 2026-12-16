@@ -160,6 +160,9 @@ class MediaStateMessage(BaseModel):
     desktop_entry: str | None = None
     can_go_next: bool | None = None
     can_go_previous: bool | None = None
+    # MPRIS ``CanSeek``; ``False`` greys out the row's skip-back /
+    # skip-forward (±10 s) buttons. ``None`` (unknown) leaves them live.
+    can_seek: bool | None = None
     # The player's human-readable name from the MPRIS root interface's
     # ``Identity`` (e.g. "Firefox", "VLC media player"); the browser
     # renders it as a per-row header. ``None`` for the VLC widget path.
@@ -529,14 +532,23 @@ class MediaCommandMessage(BaseModel):
 
     type: Literal["media_command"]
     id: str
-    command: Literal["volume", "seek", "rate", "play-pause", "next", "previous"]
+    # ``seek`` is the VLC card's absolute seek (seconds); ``seek-back`` /
+    # ``seek-forward`` are the now-playing row's relative ±10 s skips
+    # (MPRIS ``Seek``), value-less like the rest of the MPRIS transport.
+    command: Literal[
+        "volume", "seek", "rate", "play-pause", "next", "previous",
+        "seek-back", "seek-forward",
+    ]
     value: float | None = None
 
     @model_validator(mode="after")
     def validate_value(self) -> "MediaCommandMessage":
         if self.command in {"volume", "seek", "rate"} and self.value is None:
             raise ValueError(f"media command {self.command} requires a value")
-        if self.command in {"play-pause", "next", "previous"} and self.value is not None:
+        if (
+            self.command in {"play-pause", "next", "previous", "seek-back", "seek-forward"}
+            and self.value is not None
+        ):
             raise ValueError(f"media command {self.command} does not accept a value")
         return self
 
@@ -645,8 +657,8 @@ class DisableEventsMessage(BaseModel):
 class MprisCommandRequest(BaseModel):
     """Body for ``POST /mpris/{row}/command`` (issue #72).
 
-    Only ``play-pause``, ``next``, ``previous`` are dispatched to the
-    MPRIS backend — the dispatch table is intentionally small enough
+    Only ``play-pause``, ``next``, ``previous``, ``seek-back`` and
+    ``seek-forward`` (±10 s) are dispatched to the MPRIS backend — the dispatch table is intentionally small enough
     that a bug or a typo in the wire shape can't invoke arbitrary
     D-Bus methods. ``raise`` is accepted at the validation layer
     (the spec's acceptance criterion mentions it) but currently
@@ -656,7 +668,7 @@ class MprisCommandRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    command: Literal["play-pause", "next", "previous", "raise"]
+    command: Literal["play-pause", "next", "previous", "seek-back", "seek-forward", "raise"]
 
 
 ClientMessage = Annotated[

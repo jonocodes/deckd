@@ -126,7 +126,7 @@ All are read-only and unauthenticated unless noted.
 | `POST /deck/<id>` | **Auth.** Force-switch all clients to the named deck (runtime override, not sticky; singular `/deck` to distinguish from the write API below). |
 | `PUT /decks/<id>` | **Auth.** Idempotent full-snapshot save of an existing deck (issue #84). URL `<id>` must equal `match[0]`; `409` on a `match[0]` change (rename). `400` sanitized structured Pydantic errors (`loc`/`msg`/`type` only); `404` unknown id. `200` echoes the canonical re-read (`{ok, deck}`); atomic temp-write + `os.replace`, natural `watchfiles` reload. |
 | `POST /decks` | **Auth.** Create-on-first-save (issue #99). Body = a full deck snapshot; id/filename derived from slugified `match[0]`; `409` if the id (or slugified filename) already exists; `400` on validation failure / empty `match`; `200` echoes the canonical re-read. |
-| `POST /mpris/<row>/command` | **Auth.** Dispatch a play-pause/next/previous command to the named MPRIS row. |
+| `POST /mpris/<row>/command` | **Auth.** Dispatch a `play-pause` / `next` / `previous` / `seek-back` / `seek-forward` (±10 s: MPRIS `SetPosition` from the current position, else `Seek`) command to the named MPRIS row. Body `{"command": "…"}`; `404` if the player vanished, `502` if it rejected the method; `raise` is reserved and returns `400`. |
 | `GET /media/<widget_id>/art` | Proxy VLC album art. |
 | `GET /mpris/<row_id>/art` | Proxy MPRIS album art. |
 | `GET /desktop-apps` | **Auth.** Installed host apps with a resolvable icon (`{ok, apps: [{id, name}]}`), for the editor's icon picker (issue #187). Empty on macOS/Windows. |

@@ -197,11 +197,16 @@ export type MediaStateMessage = {
 
   can_go_next?: boolean | null;
   /**
+   * MPRIS ``CanSeek``; ``False`` greys out the row's skip-back /
+   * skip-forward (±10 s) buttons. ``None`` (unknown) leaves them live.
+   */
+  can_go_previous?: boolean | null;
+  /**
    * The player's human-readable name from the MPRIS root interface's
    * ``Identity`` (e.g. "Firefox", "VLC media player"); the browser
    * renders it as a per-row header. ``None`` for the VLC widget path.
    */
-  can_go_previous?: boolean | null;
+  can_seek?: boolean | null;
 
   app_name?: string | null;
 };
@@ -631,10 +636,14 @@ export type TypeMessage = {
 export type MediaCommandMessage = {
 
   type: "media_command";
-
+  /**
+   * ``seek`` is the VLC card's absolute seek (seconds); ``seek-back`` /
+   * ``seek-forward`` are the now-playing row's relative ±10 s skips
+   * (MPRIS ``Seek``), value-less like the rest of the MPRIS transport.
+   */
   id: string;
 
-  command: "volume" | "seek" | "rate" | "play-pause" | "next" | "previous";
+  command: "volume" | "seek" | "rate" | "play-pause" | "next" | "previous" | "seek-back" | "seek-forward";
 
   value?: number | null;
 };
@@ -754,8 +763,8 @@ export type DisableEventsMessage = {
 /**
  * Body for ``POST /mpris/{row}/command`` (issue #72).
  *
- *     Only ``play-pause``, ``next``, ``previous`` are dispatched to the
- *     MPRIS backend — the dispatch table is intentionally small enough
+ *     Only ``play-pause``, ``next``, ``previous``, ``seek-back`` and
+ *     ``seek-forward`` (±10 s) are dispatched to the MPRIS backend — the dispatch table is intentionally small enough
  *     that a bug or a typo in the wire shape can't invoke arbitrary
  *     D-Bus methods. ``raise`` is accepted at the validation layer
  *     (the spec's acceptance criterion mentions it) but currently
@@ -765,7 +774,7 @@ export type DisableEventsMessage = {
  */
 export type MprisCommandRequest = {
 
-  command: "play-pause" | "next" | "previous" | "raise";
+  command: "play-pause" | "next" | "previous" | "seek-back" | "seek-forward" | "raise";
 };
 
 export type ClientMessage = HelloMessage | PressMessage | JogMessage | JogEndMessage | PadMessage | PadTapMessage | PadDragMessage | TypeMessage | KeyMessage | MediaCommandMessage | SelectViewMessage | ClearViewMessage | RaiseWindowMessage | EnableEventsMessage | DisableEventsMessage | ConfirmResponseMessage;

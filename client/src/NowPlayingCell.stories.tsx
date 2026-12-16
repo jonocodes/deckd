@@ -30,6 +30,7 @@ const MIXED: Record<string, MediaReading> = {
     desktop_entry: "vlc",
     can_go_next: true,
     can_go_previous: true,
+    can_seek: true,
   },
   "mpris.spotify": {
     id: "mpris.spotify",
@@ -42,6 +43,7 @@ const MIXED: Record<string, MediaReading> = {
     desktop_entry: "spotify",
     can_go_next: true,
     can_go_previous: false,
+    can_seek: true,
   },
   "mpris.mystery": {
     id: "mpris.mystery",
@@ -53,6 +55,7 @@ const MIXED: Record<string, MediaReading> = {
     desktop_entry: null,
     can_go_next: false,
     can_go_previous: false,
+    can_seek: false,
   },
 };
 

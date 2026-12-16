@@ -44,6 +44,9 @@ class MediaState:
     desktop_entry: str | None = None
     can_go_next: bool | None = None
     can_go_previous: bool | None = None
+    # MPRIS ``CanSeek``: false greys out the row's skip-back / skip-forward
+    # (±10 s) buttons, since the spec says ``Seek`` is then a no-op.
+    can_seek: bool | None = None
     # The player's human-readable name from the MPRIS root interface's
     # ``Identity`` property (e.g. "Firefox", "VLC media player"). The
     # browser renders it as a header line above each row, matching

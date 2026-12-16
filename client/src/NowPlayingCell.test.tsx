@@ -274,10 +274,60 @@ describe("NowPlayingCell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back 10 seconds" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forward 10 seconds" }));
     expect(onCommand.mock.calls).toEqual([
       ["mpris.vlc", "play-pause"],
       ["mpris.vlc", "next"],
       ["mpris.vlc", "previous"],
+      ["mpris.vlc", "seek-back"],
+      ["mpris.vlc", "seek-forward"],
     ]);
+  });
+
+  it("orders the transport previous, back 10, play, forward 10, next", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.vlc": row("mpris.vlc", false) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    const labels = screen
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "Previous",
+      "Back 10 seconds",
+      "Play",
+      "Forward 10 seconds",
+      "Next",
+    ]);
+  });
+
+  it("disables the ±10 s buttons only when the player reports can_seek false", () => {
+    const onCommand = vi.fn();
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{
+          "mpris.live": row("mpris.live", true, { can_seek: false }),
+          // ``can_seek`` absent (unknown): stay live rather than guessing.
+          "mpris.vlc": row("mpris.vlc", true),
+        }}
+        onCommand={onCommand}
+      />,
+    );
+    const [live, vlc] = screen.getAllByRole("listitem");
+    const back = (li: HTMLElement) =>
+      within(li).getByRole("button", { name: "Back 10 seconds" });
+    const forward = (li: HTMLElement) =>
+      within(li).getByRole("button", { name: "Forward 10 seconds" });
+    expect(back(live).hasAttribute("disabled")).toBe(true);
+    expect(forward(live).hasAttribute("disabled")).toBe(true);
+    expect(back(vlc).hasAttribute("disabled")).toBe(false);
+    expect(forward(vlc).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(back(live));
+    expect(onCommand).not.toHaveBeenCalled();
   });
 });

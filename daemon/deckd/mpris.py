@@ -21,8 +21,8 @@ log = logging.getLogger("deckd.mpris")
 
 
 # Browser-facing command -> MPRIS D-Bus method name. The set is the
-# three controls the v1 browser ships (issue #52 acceptance criterion
-# for the dispatch mapping); any other command is a no-op so a future
+# controls the browser ships (issue #52 acceptance criterion for the
+# dispatch mapping); any other command is a no-op so a future
 # browser-side button can't accidentally invoke a destructive MPRIS
 # method.
 _COMMANDS: dict[str, str] = {
@@ -30,6 +30,78 @@ _COMMANDS: dict[str, str] = {
     "next": "Next",
     "previous": "Previous",
 }
+
+# How far the now-playing row's skip-back / skip-forward buttons jump.
+# Fixed rather than per-deck: 10 s is the near-universal "replay /
+# skip" step (GNOME, Android, iOS, YouTube), and a fixed step keeps the
+# wire commands value-less like the rest of the transport.
+SEEK_STEP_SECONDS = 10
+
+# Relative-seek commands -> signed offset in microseconds. Kept out of
+# ``_COMMANDS`` because the call takes an argument; the table is still a
+# closed set so no client input ever reaches the D-Bus body.
+_SEEK_OFFSETS_US: dict[str, int] = {
+    "seek-back": -SEEK_STEP_SECONDS * 1_000_000,
+    "seek-forward": SEEK_STEP_SECONDS * 1_000_000,
+}
+
+# The MPRIS spec's "no track" sentinel; never a valid SetPosition target.
+_NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+
+
+def _is_object_path(value: object) -> bool:
+    """True for a syntactically valid D-Bus object path (``/`` or
+    ``/seg/seg`` with ``[A-Za-z0-9_]`` segments)."""
+    if not isinstance(value, str) or not value.startswith("/"):
+        return False
+    if value == "/":
+        return True
+    return all(
+        seg and all(c.isascii() and (c.isalnum() or c == "_") for c in seg)
+        for seg in value[1:].split("/")
+    )
+
+
+def _plan_relative_seek(
+    player_props: dict[str, Any] | None, offset_us: int
+) -> tuple[str, str, list[Any]]:
+    """Choose how to move a player by ``offset_us``: ``(member, signature, body)``.
+
+    MPRIS ``Seek(offset)`` looks like the obvious call, but the browsers
+    don't deliver the offset faithfully (docs/research/mpris-capabilities.md):
+    Firefox caps it at 10 s and hands it to the page's ``seekforward`` /
+    ``seekbackward`` handler, Chromium drops it entirely, and YouTube's
+    handler ignores it and steps 5 s x playback rate. So a "10 s" button
+    built on ``Seek`` moves 5 s on YouTube.
+
+    When the player tells us where it is — a ``Position``, a positive
+    ``mpris:length`` and a usable ``mpris:trackid`` — compute the target
+    ourselves and send an absolute ``SetPosition``, clamped to
+    ``[0, length]`` (Rhythmbox wraps a negative position into a huge seek,
+    and the spec ignores one past the end). The trackid is re-typed as an
+    object path: Rhythmbox and Spotify publish it as a string. Otherwise
+    fall back to ``Seek``, the only option for live streams / unknown
+    positions.
+    """
+    props = player_props or {}
+    position = props.get("Position")
+    metadata = props.get("Metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    length = metadata.get("mpris:length")
+    trackid = metadata.get("mpris:trackid")
+    if (
+        isinstance(position, int)
+        and not isinstance(position, bool)
+        and position >= 0
+        and isinstance(length, int)
+        and not isinstance(length, bool)
+        and length > 0
+        and _is_object_path(trackid)
+        and trackid != _NO_TRACK
+    ):
+        target = max(0, min(length, position + offset_us))
+        return "SetPosition", "ox", [trackid, target]
+    return "Seek", "x", [offset_us]
 
 
 # MPRIS protocol constants. Documented in the upstream MPRIS spec
@@ -152,8 +224,8 @@ class NowPlaying(BaseModel):
     """The ``nowplaying`` widget kind (issue #50).
 
     Lists the MPRIS rows the daemon's :class:`MprisBackend` reports, with
-    each row showing its player identity and prev / play-pause / next
-    controls. Lives here (not in :mod:`decks`) because it's the MPRIS
+    each row showing its player identity and prev / -10 s / play-pause /
+    +10 s / next controls. Lives here (not in :mod:`decks`) because it's the MPRIS
     feature's own schema, not a VLC-media cousin — keeping the new model
     next to its backend seam avoids re-coupling the deck module to a
     second media source.
@@ -478,7 +550,8 @@ class DbusMprisBackend(MprisBackend):
     enumerates ``org.mpris.MediaPlayer2.*`` players, subscribes to
     ``NameOwnerChanged`` / ``PropertiesChanged`` so rows appear /
     disappear as players start and stop, and translates browser
-    commands (``play-pause`` / ``next`` / ``previous``) into D-Bus
+    commands (``play-pause`` / ``next`` / ``previous``, and
+    ``seek-back`` / ``seek-forward`` as ``Seek``) into D-Bus
     method calls on the right player.
 
     The class is constructed empty; :meth:`start` does the connect /
@@ -1051,10 +1124,46 @@ class DbusMprisBackend(MprisBackend):
         """The row's cached MPRIS ``Identity`` (issue #64)."""
         return self._identities.get(row_id)
 
+    async def _read_player_properties(self, row_id: str) -> dict[str, Any] | None:
+        """A fresh ``GetAll`` of the row's Player interface, unwrapped.
+
+        Used by the relative seeks, which need the *current* ``Position``
+        — a property players never signal, so the cached state can't
+        supply it. Any failure returns ``None`` and the caller falls back
+        to a plain ``Seek``; a probe error must not turn a tap into an
+        error toast.
+        """
+        if self._bus is None:
+            return None
+        from dbus_fast import MessageType
+        from dbus_fast.message import Message
+
+        try:
+            reply = await self._bus.call(
+                Message(
+                    destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
+                    path=MPRIS_OBJECT_PATH,
+                    interface=PROPERTIES_INTERFACE,
+                    member="GetAll",
+                    signature="s",
+                    body=[PLAYER_INTERFACE],
+                )
+            )
+        except Exception as exc:
+            log.debug("MPRIS GetAll before seek on %s failed: %s", row_id, exc)
+            return None
+        if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
+            return None
+        inner = _unwrap(_first_body_value(reply))
+        return inner if isinstance(inner, dict) else None
+
     async def send_command(self, row_id: str, command: str) -> None:
         """Dispatch a browser command to the corresponding MPRIS method.
 
-        Unknown *commands* are no-ops (the wire literal makes one
+        ``seek-back`` / ``seek-forward`` move ∓``SEEK_STEP_SECONDS``: an
+        absolute ``SetPosition`` computed from a fresh ``Position`` read
+        when the player reports one, else a relative ``Seek`` (see
+        :func:`_plan_relative_seek`). Unknown *commands* are no-ops (the wire literal makes one
         impossible from a real client). A row that vanished before the
         command arrived, or a player that rejected the method, raises
         :class:`MprisCommandError` so the server can explain the failure
@@ -1065,11 +1174,20 @@ class DbusMprisBackend(MprisBackend):
         """
         if self._bus is None or row_id not in self._owned_names:
             raise MprisCommandError(row_id, "player disappeared")
-        method = _COMMANDS.get(command)
-        if method is None:
-            return
         from dbus_fast import MessageType
         from dbus_fast.message import Message
+
+        seek_offset = _SEEK_OFFSETS_US.get(command)
+        args: dict[str, Any] = {}
+        if seek_offset is not None:
+            method, signature, body = _plan_relative_seek(
+                await self._read_player_properties(row_id), seek_offset
+            )
+            args = {"signature": signature, "body": body}
+        else:
+            method = _COMMANDS.get(command)
+            if method is None:
+                return
 
         try:
             reply = await self._bus.call(
@@ -1078,6 +1196,7 @@ class DbusMprisBackend(MprisBackend):
                     path=MPRIS_OBJECT_PATH,
                     interface=PLAYER_INTERFACE,
                     member=method,
+                    **args,
                 )
             )
         except Exception as exc:
@@ -1134,7 +1253,7 @@ def _properties_to_state(
     + issue #57's art handoff): ``PlaybackStatus``, ``Metadata.title``,
     ``Metadata.artist``, ``Metadata.artUrl`` (as a stable ``art_token``
     the client cache-busts an ``<img>`` on), ``DesktopEntry``,
-    ``CanGoNext``, ``CanGoPrevious``. Everything else on
+    ``CanGoNext``, ``CanGoPrevious``, ``CanSeek``. Everything else on
     ``MediaState`` is ``None`` so the relay contract stays explicit.
     ``available=True`` whenever the row exists in the owned-names set
     (that's the gate the caller already passed).
@@ -1169,6 +1288,9 @@ def _properties_to_state(
         else None,
         can_go_previous=properties.get("CanGoPrevious")
         if isinstance(properties.get("CanGoPrevious"), bool)
+        else None,
+        can_seek=properties.get("CanSeek")
+        if isinstance(properties.get("CanSeek"), bool)
         else None,
         # ``art_token`` is the cache-busting id the client stamps on
         # ``/mpris/<row>/art?token=<token>``; ``art_url`` is the URL
@@ -1231,6 +1353,8 @@ def _apply_properties_changed(
         updates["can_go_next"] = changed["CanGoNext"]
     if "CanGoPrevious" in changed and isinstance(changed["CanGoPrevious"], bool):
         updates["can_go_previous"] = changed["CanGoPrevious"]
+    if "CanSeek" in changed and isinstance(changed["CanSeek"], bool):
+        updates["can_seek"] = changed["CanSeek"]
     if "DesktopEntry" in changed and isinstance(changed["DesktopEntry"], str):
         updates["desktop_entry"] = changed["DesktopEntry"]
     if len(updates) == 1:

@@ -249,16 +249,17 @@ async def test_dbus_mpris_round_trips_across_websocket(tmp_path: Path) -> None:
 
 
 @requires_dbus
-async def test_all_three_browser_commands_round_trip_through_dbus(tmp_path: Path) -> None:
+async def test_all_browser_commands_round_trip_through_dbus(tmp_path: Path) -> None:
     """End-to-end check (issue #54 acceptance criterion 4): every browser
-    command — ``play-pause``, ``next``, ``previous`` — issued over a real
+    command — ``play-pause``, ``next``, ``previous``, ``seek-back``,
+    ``seek-forward`` — issued over a real
     WebSocket lands as the right D-Bus method on the right bus name.
 
     The seam is the WebSocket -> dispatch -> MprisBackend -> D-Bus
     boundary; nothing inside that chain is mocked beyond the bus
     itself. Together with :func:`test_dbus_mpris_round_trips_across_websocket`
     this is the WebSocket integration test the spec asks for: one
-    command is enough to prove the round trip; all three is enough to
+    command is enough to prove the round trip; all five is enough to
     prove the per-command dispatch table."""
     bus = FakeDbusBus()
     bus.set_player_properties(
@@ -273,7 +274,7 @@ async def test_all_three_browser_commands_round_trip_through_dbus(tmp_path: Path
             # is warm before we start sending commands.
             await asyncio.wait_for(ws.recv(), 2)
 
-            for command in ("play-pause", "next", "previous"):
+            for command in ("play-pause", "next", "previous", "seek-back", "seek-forward"):
                 await ws.send(
                     json.dumps(
                         {
@@ -295,7 +296,14 @@ async def test_all_three_browser_commands_round_trip_through_dbus(tmp_path: Path
         c
         for c in bus.calls
         if c["interface"] == PLAYER_INTERFACE
-        and c["member"] in {"PlayPause", "Next", "Previous"}
+        and c["member"] in {"PlayPause", "Next", "Previous", "Seek"}
     ]
-    assert [c["member"] for c in player_calls] == ["PlayPause", "Next", "Previous"]
+    assert [c["member"] for c in player_calls] == [
+        "PlayPause", "Next", "Previous", "Seek", "Seek",
+    ]
+    # The ±10 s skips carry the signed microsecond offset MPRIS expects.
+    assert [c["body"] for c in player_calls if c["member"] == "Seek"] == [
+        [-10_000_000],
+        [10_000_000],
+    ]
     assert all(c["destination"] == "org.mpris.MediaPlayer2.vlc" for c in player_calls)

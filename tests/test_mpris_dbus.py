@@ -41,6 +41,8 @@ from deckd.mpris import (
     PLAYER_INTERFACE,
     PROPERTIES_INTERFACE,
     ROOT_INTERFACE,
+    SEEK_STEP_SECONDS,
+    _plan_relative_seek,
     connect_mpris_backend,
 )
 
@@ -112,6 +114,7 @@ class FakeDbusBus:
             "path": message.path,
             "interface": message.interface,
             "member": message.member,
+            "signature": message.signature,
             "body": list(message.body or []),
         }
         self.calls.append(record)
@@ -159,7 +162,7 @@ class FakeDbusBus:
 
         if (
             record["interface"] == PLAYER_INTERFACE
-            and record["member"] in {"Play", "Pause", "PlayPause", "Next", "Previous"}
+            and record["member"] in {"Play", "Pause", "PlayPause", "Next", "Previous", "Seek", "SetPosition"}
         ):
             if self.player_methods is not None:
                 if not self.player_methods(record["destination"], record["member"]):
@@ -407,6 +410,161 @@ async def test_send_command_previous_calls_previous() -> None:
     assert bus.calls[0]["member"] == "Previous"
 
 
+def _seek_calls(bus: "FakeDbusBus") -> list[dict[str, Any]]:
+    """The transport calls a relative seek made (ignoring its GetAll probe)."""
+    return [c for c in bus.calls if c["member"] in {"Seek", "SetPosition"}]
+
+
+@pytest.mark.parametrize(
+    ("command", "offset_us"),
+    [("seek-back", -10_000_000), ("seek-forward", 10_000_000)],
+)
+@pytest.mark.asyncio
+async def test_relative_seek_falls_back_to_seek_without_a_position(
+    command: str, offset_us: int
+) -> None:
+    """A player that doesn't report Position / length (a live stream, or
+    Firefox after YouTube clears its position state) gets MPRIS
+    ``Seek(x)`` with a signed microsecond offset — 10 s each way."""
+    assert SEEK_STEP_SECONDS == 10
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing"})
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    await backend.send_command("vlc", command)
+    # One fresh GetAll probe of the Player interface, then the Seek.
+    assert bus.calls[0]["member"] == "GetAll"
+    assert bus.calls[0]["body"] == [PLAYER_INTERFACE]
+    [call] = _seek_calls(bus)
+    assert call["destination"] == "org.mpris.MediaPlayer2.vlc"
+    assert call["path"] == MPRIS_OBJECT_PATH
+    assert call["interface"] == PLAYER_INTERFACE
+    assert call["member"] == "Seek"
+    assert call["signature"] == "x"
+    assert call["body"] == [offset_us]
+
+
+@pytest.mark.parametrize(
+    ("command", "position", "expected"),
+    [
+        ("seek-forward", 60_000_000, 70_000_000),
+        ("seek-back", 60_000_000, 50_000_000),
+        # Clamped: never negative (Rhythmbox wraps a negative SetPosition
+        # into a huge seek) and never past the end (the spec ignores it).
+        ("seek-back", 4_000_000, 0),
+        ("seek-forward", 175_000_000, 180_000_000),
+    ],
+)
+@pytest.mark.asyncio
+async def test_relative_seek_uses_set_position_when_position_is_known(
+    command: str, position: int, expected: int
+) -> None:
+    """With a Position, a length and a trackid, the ±10 s skip is an
+    absolute ``SetPosition`` computed by deckd — so it moves exactly 10 s
+    even where ``Seek(offset)`` doesn't (YouTube steps 5 s, Chromium drops
+    the offset, Firefox caps it)."""
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc",
+        {
+            "PlaybackStatus": "Playing",
+            "Position": position,
+            "Metadata": {
+                "mpris:trackid": "/org/videolan/vlc/playlist/7",
+                "mpris:length": 180_000_000,
+            },
+        },
+    )
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    await backend.send_command("vlc", command)
+    [call] = _seek_calls(bus)
+    assert call["member"] == "SetPosition"
+    assert call["signature"] == "ox"
+    assert call["body"] == ["/org/videolan/vlc/playlist/7", expected]
+
+
+@pytest.mark.asyncio
+async def test_relative_seek_falls_back_when_the_probe_is_rejected() -> None:
+    """A GetAll that errors (Rhythmbox with nothing loaded) must not turn
+    the tap into an error — it degrades to a plain ``Seek``."""
+    bus = FakeDbusBus()
+    real_call = bus.call
+
+    async def call(message: Any) -> Any:
+        if message.member == "GetAll":
+            raise RuntimeError("Playback position not available")
+        return await real_call(message)
+
+    bus.call = call  # type: ignore[method-assign]
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    await backend.send_command("vlc", "seek-forward")
+    [call_record] = _seek_calls(bus)
+    assert call_record["member"] == "Seek"
+    assert call_record["body"] == [10_000_000]
+
+
+_KNOWN = {
+    "Position": 30_000_000,
+    "Metadata": {"mpris:trackid": "/com/spotify/track/abc123", "mpris:length": 200_000_000},
+}
+
+
+@pytest.mark.parametrize(
+    ("props", "expected_member"),
+    [
+        (_KNOWN, "SetPosition"),
+        # Missing / unusable pieces -> relative Seek.
+        (None, "Seek"),
+        ({**_KNOWN, "Position": None}, "Seek"),
+        ({**_KNOWN, "Position": -1}, "Seek"),
+        ({**_KNOWN, "Position": True}, "Seek"),
+        ({**_KNOWN, "Metadata": {**_KNOWN["Metadata"], "mpris:length": 0}}, "Seek"),
+        # VLC sends -1 for an unknown length.
+        ({**_KNOWN, "Metadata": {**_KNOWN["Metadata"], "mpris:length": -1}}, "Seek"),
+        ({**_KNOWN, "Metadata": {"mpris:length": 200_000_000}}, "Seek"),
+        (
+            {**_KNOWN, "Metadata": {**_KNOWN["Metadata"], "mpris:trackid": "/org/mpris/MediaPlayer2/TrackList/NoTrack"}},
+            "Seek",
+        ),
+        # Not an object path (can't be re-typed as ``o``).
+        ({**_KNOWN, "Metadata": {**_KNOWN["Metadata"], "mpris:trackid": "spotify:track:abc"}}, "Seek"),
+        ({**_KNOWN, "Metadata": {**_KNOWN["Metadata"], "mpris:trackid": "/bad path"}}, "Seek"),
+    ],
+)
+def test_plan_relative_seek(props: dict[str, Any] | None, expected_member: str) -> None:
+    member, signature, body = _plan_relative_seek(props, 10_000_000)
+    assert member == expected_member
+    if member == "SetPosition":
+        # A string-typed trackid (Spotify / Rhythmbox) is sent as ``o``.
+        assert signature == "ox"
+        assert body == ["/com/spotify/track/abc123", 40_000_000]
+    else:
+        assert (signature, body) == ("x", [10_000_000])
+
+
+@pytest.mark.asyncio
+async def test_send_command_seek_rejected_raises_for_feedback() -> None:
+    """A player that rejects ``Seek`` surfaces the same structured
+    failure as the other transport commands (issue #64)."""
+    bus = FakeDbusBus()
+    bus.player_methods = lambda _dest, _member: False  # ERROR reply
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    with pytest.raises(MprisCommandError) as excinfo:
+        await backend.send_command("vlc", "seek-forward")
+    assert excinfo.value.message == "player rejected the command"
+
+
 @pytest.mark.asyncio
 async def test_send_command_unknown_command_is_a_noop() -> None:
     bus = FakeDbusBus()
@@ -643,6 +801,70 @@ async def test_read_state_extracts_documented_field_subset() -> None:
     # they must stay ``None`` rather than leaking through.
     assert state.rate is None
     assert state.volume is None
+
+
+@pytest.mark.parametrize("can_seek", [True, False])
+@pytest.mark.asyncio
+async def test_read_state_reads_can_seek(can_seek: bool) -> None:
+    """``CanSeek`` gates the row's ±10 s buttons, so it rides on the
+    state like ``CanGoNext`` / ``CanGoPrevious``."""
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc",
+        {"PlaybackStatus": "Playing", "CanSeek": can_seek},
+    )
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert state.can_seek is can_seek
+
+
+@pytest.mark.asyncio
+async def test_read_state_can_seek_none_when_unreported() -> None:
+    """A player that omits ``CanSeek`` leaves it ``None`` (unknown), which
+    the browser treats as live rather than greying the buttons out."""
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing"}
+    )
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert state.can_seek is None
+
+
+@pytest.mark.asyncio
+async def test_properties_changed_updates_can_seek() -> None:
+    """A ``CanSeek`` flip (e.g. a live stream starts) reaches the cached
+    state without another GetAll."""
+    bus = FakeDbusBus()
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+    backend._owners = {"vlc": ":1.42"}
+    bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
+    bus.add_message_handler(backend._on_message)
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing", "CanSeek": True}
+    )
+    state = await backend.read_state("vlc")
+    assert state is not None and state.can_seek is True
+    calls_before = len(bus.calls)
+
+    bus.emit_properties_changed(
+        "org.mpris.MediaPlayer2.vlc", PLAYER_INTERFACE, {"CanSeek": False}
+    )
+
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert state.can_seek is False
+    assert len(bus.calls) == calls_before
 
 
 @pytest.mark.asyncio

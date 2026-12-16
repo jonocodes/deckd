@@ -230,6 +230,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     desktop_entry: "vlc",
     can_go_next: true,
     can_go_previous: true,
+    can_seek: true,
   },
   {
     type: "media_state",
@@ -243,6 +244,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     desktop_entry: "spotify",
     can_go_next: true,
     can_go_previous: false,
+    can_seek: true,
   },
   {
     type: "media_state",
@@ -256,6 +258,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     desktop_entry: "firefox",
     can_go_next: true,
     can_go_previous: true,
+    can_seek: true,
   },
   // Unknown desktop entry exercises the disc-icon fallback in the art slot.
   {
@@ -269,6 +272,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     desktop_entry: null,
     can_go_next: false,
     can_go_previous: false,
+    can_seek: false,
   },
 ];
 
@@ -397,12 +401,12 @@ const MEET: ServerDeck = {
 /** Now-playing rows for the ``?demo=media`` showcase: several ordinary
  * players at once, so it reads as "any player" rather than one brand. */
 export const SHOWCASE_MEDIA_STATES: MediaState[] = [
-  { type: "media_state", id: "mpris.spotify", available: true, stale: false, playing: true, title: "Open Roads", artist: "The Long Weekend", app_name: "Spotify", desktop_entry: "spotify", can_go_next: true, can_go_previous: true },
-  { type: "media_state", id: "mpris.rhythmbox", available: true, stale: false, playing: false, title: "Night Drive", artist: "Lumen Park", app_name: "Rhythmbox", desktop_entry: "rhythmbox", can_go_next: true, can_go_previous: true },
-  { type: "media_state", id: "mpris.firefox", available: true, stale: false, playing: false, title: "Ep. 112 — Small tools", artist: "Builder Radio", app_name: "Firefox", desktop_entry: "firefox", can_go_next: true, can_go_previous: true },
-  { type: "media_state", id: "mpris.mpv", available: true, stale: false, playing: false, title: "Signals, lecture 4", artist: "mpv", app_name: "mpv", desktop_entry: "mpv", can_go_next: false, can_go_previous: false },
-  { type: "media_state", id: "mpris.audacity", available: true, stale: false, playing: false, title: "Interview, take 3", artist: "Audacity", app_name: "Audacity", desktop_entry: "audacity", can_go_next: false, can_go_previous: false },
-  { type: "media_state", id: "mpris.chromium", available: true, stale: false, playing: false, title: "Rain on a tin roof", artist: "Ambient Sounds", app_name: "Chromium", desktop_entry: "chromium", can_go_next: true, can_go_previous: true },
+  { type: "media_state", id: "mpris.spotify", available: true, stale: false, playing: true, title: "Open Roads", artist: "The Long Weekend", app_name: "Spotify", desktop_entry: "spotify", can_go_next: true, can_go_previous: true, can_seek: true },
+  { type: "media_state", id: "mpris.rhythmbox", available: true, stale: false, playing: false, title: "Night Drive", artist: "Lumen Park", app_name: "Rhythmbox", desktop_entry: "rhythmbox", can_go_next: true, can_go_previous: true, can_seek: true },
+  { type: "media_state", id: "mpris.firefox", available: true, stale: false, playing: false, title: "Ep. 112 — Small tools", artist: "Builder Radio", app_name: "Firefox", desktop_entry: "firefox", can_go_next: true, can_go_previous: true, can_seek: true },
+  { type: "media_state", id: "mpris.mpv", available: true, stale: false, playing: false, title: "Signals, lecture 4", artist: "mpv", app_name: "mpv", desktop_entry: "mpv", can_go_next: false, can_go_previous: false, can_seek: true },
+  { type: "media_state", id: "mpris.audacity", available: true, stale: false, playing: false, title: "Interview, take 3", artist: "Audacity", app_name: "Audacity", desktop_entry: "audacity", can_go_next: false, can_go_previous: false, can_seek: false },
+  { type: "media_state", id: "mpris.chromium", available: true, stale: false, playing: false, title: "Rain on a tin roof", artist: "Ambient Sounds", app_name: "Chromium", desktop_entry: "chromium", can_go_next: true, can_go_previous: true, can_seek: true },
 ];
 
 // ``source: desktop`` (issue #187, opt-in): host app icons mixed with Lucide

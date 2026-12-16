@@ -1818,16 +1818,20 @@ img[data-icon-source="desktop"] {
  *
  * Deck (per row):
  *   ┌──────────────────────────────────────────┐
- *   │ [art]  Title            [⏮  ▶/⏸  ⏭]    │
+ *   │ [art]  Title      [⏮  ↺10  ▶/⏸  ↻10  ⏭] │
  *   │        Artist                             │
  *   └──────────────────────────────────────────┘
+ *   (below ~520px the transport drops to its own line under the title)
  *
  * Transport buttons stay in the DOM and become non-reactive (disabled) when
- * the player reports ``CanGoPrevious`` / ``CanGoNext`` = false. Play-pause
- * is always reactive. Capability gating is at render time, not schema time.
+ * the player reports ``CanGoPrevious`` / ``CanGoNext`` / ``CanSeek`` (the
+ * ±10 s pair) = false. Play-pause is always reactive. Capability gating is at render time, not schema time.
  * ------------------------------------------------------------------------- */
 
 .nowplaying-list {
+  /* Width container for the narrow-layout rule below: five transport
+     buttons don't fit beside the title on a portrait phone. */
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1966,6 +1970,44 @@ img[data-icon-source="desktop"] {
 .nowplaying-skip:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+/* Skip back / forward 10 s (MPRIS ``Seek``). Lucide's rotate arrows are
+   stroke icons, so undo the filled-glyph styling ``.nowplaying-skip svg``
+   applies, and centre the step ("10") inside the arrow's circle. */
+.nowplaying-seek {
+  position: relative;
+}
+
+.nowplaying-seek svg {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+}
+
+.nowplaying-seek-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 1px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Too narrow for art + title + five 44px buttons on one line: drop the
+   transport onto its own full-width line under the title, buttons spread
+   evenly so each keeps its 44x44 target (issue #61). */
+@container (max-width: 520px) {
+  .nowplaying-transport {
+    grid-column: 1 / -1;
+    justify-content: space-evenly;
+  }
 }
 
 .nowplaying-play {

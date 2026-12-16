@@ -2311,7 +2311,8 @@ class Server:
         # Issue #72: dispatch a validated MPRIS command to the named
         # row. Auth-gated (``X-Deckd-Password``) like ``/reload``. The
         # command list is the literal set the wire protocol accepts
-        # (``play-pause`` / ``next`` / ``previous`` / ``raise``); anything
+        # (``play-pause`` / ``next`` / ``previous`` / ``seek-back`` /
+        # ``seek-forward`` / ``raise``); anything
         # else is a 400, so a bug in a caller can't invoke an arbitrary
         # D-Bus method. ``raise`` is reserved for future MPRIS Raise()
         # support and currently returns 400 (no-op).

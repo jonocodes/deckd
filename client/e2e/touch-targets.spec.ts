@@ -117,8 +117,19 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     const transport = page.locator(".nowplaying-transport button");
     await expect(transport.first()).toBeVisible();
     const measured = await boxes(transport);
-    expect(measured).toHaveLength(3);
+    // previous, back 10 s, play-pause, forward 10 s, next.
+    expect(measured).toHaveLength(5);
     measured.forEach((box, i) => expectMinTarget(box, `transport button ${i}`));
     expectNoOverlap(measured, "now-playing transport");
+    // Five buttons don't fit beside the title on a phone; the transport
+    // drops to its own line and must still sit wholly inside the row
+    // (nothing clipped or pushed off-screen).
+    const rowBox = (await page.locator(".nowplaying-row").first().boundingBox()) as Box;
+    measured.forEach((box, i) => {
+      expect(box.x, `transport button ${i} left`).toBeGreaterThanOrEqual(rowBox.x - EPS);
+      expect(box.x + box.width, `transport button ${i} right`).toBeLessThanOrEqual(
+        rowBox.x + rowBox.width + EPS,
+      );
+    });
   });
 });
