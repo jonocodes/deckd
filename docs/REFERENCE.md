@@ -193,7 +193,7 @@ Primary development operations. Run `just` (no args) to list all available recip
 - Client chrome: app badge, connection indicator, manual-control toggle, media icon, settings.
 - Scroll strip (persistent right-side jogstrip with release momentum, per-deck disable).
 - Manual control mode: combined trackpad + keyboard passthrough (IME → evdev).
-- Now playing (chrome view with per-player transport, a progress line per track, album art proxy, passive playback indicator; tap a player for ±10 s skips and, on VLC / mpv, speed chips).
+- Now playing (chrome view with per-player transport, a progress line per track, album art proxy, passive playback indicator; tap a player for a full-screen view with a position scrubber, ±10 s skips and, on VLC / mpv, speed chips).
 - VLC media widget (HTTP-backed live state, album art proxy).
 - Live `meter` / `stats` widgets (`cpu_percent`, `mem_percent`, `swap_percent`, `disk_percent` sensors).
 - Deck hot-reload (watches `decks/` directory; bad YAML surfaces as diagnostic on client).
