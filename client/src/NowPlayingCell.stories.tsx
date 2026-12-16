@@ -36,6 +36,9 @@ const MIXED: Record<string, MediaReading> = {
     can_go_next: true,
     can_go_previous: true,
     can_seek: true,
+    can_control: true,
+    can_play: true,
+    can_pause: true,
   },
   "mpris.spotify": {
     id: "mpris.spotify",
@@ -52,6 +55,9 @@ const MIXED: Record<string, MediaReading> = {
     can_go_next: true,
     can_go_previous: false,
     can_seek: true,
+    can_control: true,
+    can_play: true,
+    can_pause: true,
   },
   "mpris.mystery": {
     id: "mpris.mystery",
@@ -108,6 +114,42 @@ export const WithArt: Story = () => (
           ...MIXED["mpris.vlc"],
           art_token: "b36191608f4768c5",
         },
+      }}
+      onCommand={noop}
+    />
+  </div>
+);
+
+/** ``CanControl = false`` (issue #232): the kiosk row is view-only — a
+ * "view only" tag after its app name and every transport button disabled —
+ * next to an ordinary row. A second row reports ``CanPause = false`` while
+ * playing, so only its play-pause is disabled. */
+export const ViewOnly: Story = () => (
+  <div style={{ display: "grid", width: 480, height: 360 }}>
+    <NowPlayingCell
+      widget={WIDGET}
+      states={{
+        "mpris.kiosk": {
+          ...MIXED["mpris.vlc"],
+          id: "mpris.kiosk",
+          title: "Lobby loop",
+          artist: "Signage",
+          app_name: "Kiosk player",
+          desktop_entry: null,
+          can_control: false,
+          can_play: false,
+          can_pause: false,
+        },
+        "mpris.radio": {
+          ...MIXED["mpris.vlc"],
+          id: "mpris.radio",
+          title: "Morning show",
+          artist: "Community radio",
+          app_name: "Radio",
+          desktop_entry: null,
+          can_pause: false,
+        },
+        "mpris.spotify": MIXED["mpris.spotify"],
       }}
       onCommand={noop}
     />
