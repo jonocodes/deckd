@@ -47,4 +47,30 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(region.getByRole("button", { name: "Back 10 seconds" })).toBeEnabled();
     await expect(region.getByRole("button", { name: "Forward 10 seconds" })).toBeEnabled();
   });
+
+  test("the playing row's progress line starts at the seeded position and advances", async ({ page }) => {
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "now playing" }).click();
+
+    // The seed reports 30 s into a 200 s track at 1x (#226). The daemon
+    // sends that once — a fake backend never changes — so any movement
+    // is the client extrapolating from the frame's receive time.
+    const bar = page
+      .getByRole("region", { name: "now playing" })
+      .getByRole("progressbar", { name: "Track position" });
+    await expect(bar).toHaveAttribute("aria-valuemax", "200");
+    const start = Number(await bar.getAttribute("aria-valuenow"));
+    expect(start).toBeGreaterThanOrEqual(30);
+    expect(start).toBeLessThan(40);
+    await expect
+      .poll(async () => Number(await bar.getAttribute("aria-valuenow")), { timeout: 5000 })
+      .toBeGreaterThanOrEqual(start + 2);
+    // A thin passive strip pinned to the row's bottom edge, inside the row.
+    const row = page.locator(".nowplaying-row").first();
+    const [barBox, rowBox] = [await bar.boundingBox(), await row.boundingBox()];
+    expect(barBox && rowBox).toBeTruthy();
+    expect(barBox!.height).toBeLessThanOrEqual(4);
+    expect(barBox!.y + barBox!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height + 1);
+    expect(barBox!.y + barBox!.height).toBeGreaterThanOrEqual(rowBox!.y + rowBox!.height - 2);
+  });
 });

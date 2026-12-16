@@ -4,6 +4,9 @@
     "title": "Parity Test Track",
     "artist": "The Drift Guards",
     "app_name": "VLC media player",
+    "position": 30,
+    "duration": 200,
+    "rate": 1,
     "can_go_next": true,
     "can_go_previous": true,
     "can_seek": true

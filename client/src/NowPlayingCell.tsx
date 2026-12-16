@@ -4,6 +4,7 @@ import { Icon } from "./Icon";
 import type { MediaReading } from "./media-store";
 import type { NowPlayingEmptyState, Widget } from "./protocol";
 import { DESKTOP_ICONS } from "./nowplaying-icons";
+import { NowPlayingProgress } from "./NowPlayingProgress";
 
 /** The value-less transport verbs a row can send. ``seek-back`` /
  * ``seek-forward`` jump ∓``SEEK_STEP_SECONDS`` via MPRIS ``Seek``. */
@@ -156,6 +157,7 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
               <SkipForward fill="currentColor" />
             </button>
           </div>
+          <NowPlayingProgress reading={reading} />
         </li>
       ))}
     </ul>

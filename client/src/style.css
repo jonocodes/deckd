@@ -2034,6 +2034,37 @@ img[data-icon-source="desktop"] {
   transform: scale(0.94);
 }
 
+/* Passive progress line along the row's bottom edge (issue #226), only for
+   rows with a known track length. The row clips it to its rounded corners;
+   the fill scales rather than resizes so the 4 Hz ticks skip layout. */
+.nowplaying-row {
+  position: relative;
+  overflow: hidden;
+}
+
+.nowplaying-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #2a333d;
+  pointer-events: none;
+}
+
+.nowplaying-progress-fill {
+  height: 100%;
+  background: #7dd3fc;
+  transform-origin: left center;
+  transition: transform 0.25s linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nowplaying-progress-fill {
+    transition: none;
+  }
+}
+
 /* ---------------------------------------------------------------------------
  * Running-windows chrome list (issues #116 / #120 / #126).
  *

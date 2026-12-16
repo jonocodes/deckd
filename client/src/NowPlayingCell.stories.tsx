@@ -12,7 +12,9 @@ const WIDGET: Widget = {
   kind: "nowplaying",
 };
 
-/** A playing-VLC / paused-Spotify / stopped-mystery trio. The
+/** A playing-VLC / paused-Spotify / stopped-mystery trio. The first two
+ * carry a track length, so they draw the progress line (the playing one
+ * advances); the mystery row has none, like a live stream. The
  * ``desktop_entry`` mapping (vlc → Simple Icons vlcmediaplayer) and
  * the unknown entry's disc-icon fallback both show in this view. The
  * ``app_name`` header (from the MPRIS root ``Identity``) shows on the
@@ -28,6 +30,9 @@ const MIXED: Record<string, MediaReading> = {
     artist: "Daft Punk",
     app_name: "VLC media player",
     desktop_entry: "vlc",
+    position: 83,
+    duration: 320,
+    rate: 1,
     can_go_next: true,
     can_go_previous: true,
     can_seek: true,
@@ -41,6 +46,9 @@ const MIXED: Record<string, MediaReading> = {
     artist: "The xx",
     app_name: "Spotify",
     desktop_entry: "spotify",
+    position: 41,
+    duration: 128,
+    rate: 1,
     can_go_next: true,
     can_go_previous: false,
     can_seek: true,
