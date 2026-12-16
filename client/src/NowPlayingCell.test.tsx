@@ -496,17 +496,30 @@ describe("NowPlayingCell — expanded player", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
-  it("re-entering the view restores an open player from its history entry (back from another view)", () => {
+  // Issue #227: "leaving the now-playing chrome view returns to the list" —
+  // however you come back. Landing on the player's history entry (back from
+  // settings, say) shows the list and clears the entry, so it can't reopen
+  // the player on a later popstate.
+  it("re-entering the view on a player's history entry shows the list and clears the entry", () => {
     window.history.replaceState({ nowPlayingPlayer: "mpris.spotify" }, "", "/now-playing");
-    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
-    expect(screen.getByRole("region", { name: "Spotify player" })).toBeTruthy();
-  });
-
-  it("ignores a history entry for a player that is gone", () => {
-    window.history.replaceState({ nowPlayingPlayer: "mpris.gone" }, "", "/now-playing");
     render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
     expect(screen.queryByRole("region")).toBeNull();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(window.history.state).toBeNull();
+  });
+
+  it("a stale player entry under a newly opened player doesn't reopen on back", async () => {
+    window.history.replaceState({ nowPlayingPlayer: "mpris.gone" }, "", "/now-playing");
+    const view = render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    expect(screen.queryByRole("region")).toBeNull();
+    openRow(/^Open Spotify/);
+    // The stale player turns up after mount; back must still land on the list.
+    const withGone = { ...TWO, "mpris.gone": row("mpris.gone", true, { app_name: "Gone" }) };
+    view.rerender(<NowPlayingCell widget={WIDGET} states={withGone} onCommand={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
   it("moves focus into the player on open and back to the row on close", async () => {

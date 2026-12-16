@@ -1334,7 +1334,8 @@ graceful-degradation stance the rest of the media surface takes.
 
 The chrome view is the same `mpris.yaml` deck, rendered with the
 deck area replaced by the `nowplaying` widget. One row per
-discovered player. Each row is topped by an **app-name header** — the
+discovered player; a player that quits drops out of the list within
+about a second. Each row is topped by an **app-name header** — the
 player's human-readable name from the MPRIS root interface's `Identity`
 (e.g. "Firefox", "VLC media player"), matching GNOME's media control —
 and omitted entirely when the player publishes no `Identity`. Below the
@@ -1379,15 +1380,16 @@ stream); a player that doesn't report `CanSeek` keeps them live.
 
 - The player follows its row by id, so track changes and play/pause
   update it live. If the player quits while open, the view drops back
-  to the list.
+  to the list within about a second. The daemon notices the player
+  leave the bus and sends one `media_state` for its row with
+  `available: false`, and the client drops that row.
 - `‹ Players` returns to the list. So does the **browser back button
   or Android's back gesture**: opening the player adds a history entry
   (same URL), so back closes the player first and a second back leaves
-  the now-playing view. Going back into the view from another chrome
-  view that way reopens the player; tapping the chrome icon always
-  shows the list.
-- Leaving the now-playing view (chrome icon, `Escape`) and coming back
-  shows the list.
+  the now-playing view.
+- Leaving the now-playing view (chrome icon, `Escape`, another chrome
+  view) and coming back shows the list, whether you return with the
+  chrome icon or the back gesture.
 
 Scrubber, per-player volume, speed, album / track number and bring to
 front are being added to this view in the follow-ups of epic #225

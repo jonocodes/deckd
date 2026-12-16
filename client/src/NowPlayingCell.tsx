@@ -41,19 +41,21 @@ function historyPlayer(): string | null {
  * - ``open`` pushes ``{nowPlayingPlayer: id}`` without changing the URL.
  * - ``close`` (``‹ Players``) pops that entry, so the back gesture never
  *   lands on a dead "player" entry afterwards.
- * - ``popstate`` re-reads the entry: back closes the player, forward (or
- *   back from another chrome view) reopens it if that player still exists.
- * - A player that vanishes while open closes the view.
+ * - ``popstate`` while the view is up re-reads the entry: back closes the
+ *   player, forward reopens it if that player still exists.
+ * - A player that vanishes while open closes the view (the daemon's
+ *   ``available: false`` frame drops its row from the media store).
  *
- * Re-entering the view from the chrome button pushes a fresh entry with no
- * player, so that path always shows the list. */
+ * Re-entering the view always shows the list, as the issue asks: the chrome
+ * button pushes a fresh entry with no player, and landing on an old player
+ * entry (back from settings, a reload) clears it on mount. Clearing it also
+ * keeps a stale entry from sitting under a newly opened player, where the
+ * next back would reopen the wrong one. */
 function useExpandedPlayer(ids: readonly string[]) {
-  const [openId, setOpenId] = useState<string | null>(() => {
-    const id = historyPlayer();
-    return id !== null && ids.includes(id) ? id : null;
-  });
+  const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (historyPlayer() !== null) window.history.replaceState(null, "");
     const onPopState = () => setOpenId(historyPlayer());
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
