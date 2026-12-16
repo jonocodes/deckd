@@ -86,6 +86,9 @@ async def test_media_state_and_command_cross_real_websocket_boundary(tmp_path: P
                 "can_go_next": None,
                 "can_go_previous": None,
                 "can_seek": None,
+                "can_control": None,
+                "can_play": None,
+                "can_pause": None,
                 "app_name": None,
             }
             await ws.send(json.dumps({"type": "media_command", "id": "media", "command": "volume", "value": 55}))

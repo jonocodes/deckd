@@ -914,6 +914,88 @@ async def test_properties_changed_updates_can_seek() -> None:
     assert len(bus.calls) == calls_before
 
 
+# ---------------------------------------------------------------------------
+# Issue #232 — CanControl / CanPlay / CanPause
+# ---------------------------------------------------------------------------
+
+# (MPRIS property, MediaState field). ``CanControl = false`` makes the row
+# view-only; ``CanPlay`` / ``CanPause`` gate play-pause in whichever
+# direction it would act.
+CONTROL_FLAGS = [
+    ("CanControl", "can_control"),
+    ("CanPlay", "can_play"),
+    ("CanPause", "can_pause"),
+]
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize(("prop", "field"), CONTROL_FLAGS)
+@pytest.mark.asyncio
+async def test_read_state_reads_control_flags(prop: str, field: str, value: bool) -> None:
+    """Each control flag rides on the state verbatim, like ``CanSeek``."""
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing", prop: value}
+    )
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert getattr(state, field) is value
+
+
+@pytest.mark.parametrize(("prop", "field"), CONTROL_FLAGS)
+@pytest.mark.asyncio
+async def test_read_state_control_flags_none_when_unreported_or_malformed(
+    prop: str, field: str
+) -> None:
+    """An omitted flag — or one with the wrong D-Bus type — is ``None``
+    (unknown), which the browser keeps live rather than disabling."""
+    for properties in ({"PlaybackStatus": "Playing"}, {"PlaybackStatus": "Playing", prop: "yes"}):
+        bus = FakeDbusBus()
+        bus.set_player_properties("org.mpris.MediaPlayer2.vlc", properties)
+        backend = DbusMprisBackend()
+        backend._bus = bus
+        backend._owned_names = {"vlc"}
+
+        state = await backend.read_state("vlc")
+        assert state is not None
+        assert getattr(state, field) is None
+
+
+@pytest.mark.parametrize(("prop", "field"), CONTROL_FLAGS)
+@pytest.mark.asyncio
+async def test_properties_changed_updates_control_flags(prop: str, field: str) -> None:
+    """A flag flip in ``PropertiesChanged`` reaches the cached state
+    without another GetAll; a malformed value leaves it untouched."""
+    bus = FakeDbusBus()
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+    backend._owners = {"vlc": ":1.42"}
+    bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
+    bus.add_message_handler(backend._on_message)
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing", prop: True}
+    )
+    state = await backend.read_state("vlc")
+    assert state is not None and getattr(state, field) is True
+    calls_before = len(bus.calls)
+
+    bus.emit_properties_changed("org.mpris.MediaPlayer2.vlc", PLAYER_INTERFACE, {prop: False})
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert getattr(state, field) is False
+
+    bus.emit_properties_changed("org.mpris.MediaPlayer2.vlc", PLAYER_INTERFACE, {prop: 1})
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert getattr(state, field) is False
+    assert len(bus.calls) == calls_before
+
+
 @pytest.mark.asyncio
 async def test_read_state_populates_app_name_from_root_identity() -> None:
     """``read_state`` reads the root-interface ``Identity`` and exposes

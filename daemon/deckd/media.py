@@ -50,6 +50,13 @@ class MediaState:
     # MPRIS ``CanSeek``: false greys out the row's skip-back / skip-forward
     # (±10 s) buttons, since the spec says ``Seek`` is then a no-op.
     can_seek: bool | None = None
+    # MPRIS ``CanControl`` / ``CanPlay`` / ``CanPause`` (issue #232).
+    # ``can_control`` false makes the row view-only (every control
+    # disabled); ``can_play`` / ``can_pause`` gate play-pause in the
+    # direction it would act. ``None`` (unknown) leaves controls live.
+    can_control: bool | None = None
+    can_play: bool | None = None
+    can_pause: bool | None = None
     # The player's human-readable name from the MPRIS root interface's
     # ``Identity`` property (e.g. "Firefox", "VLC media player"). The
     # browser renders it as a header line above each row, matching

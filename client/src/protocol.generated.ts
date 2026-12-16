@@ -213,6 +213,18 @@ export type MediaStateMessage = {
    */
   can_seek?: boolean | null;
   /**
+   * MPRIS ``CanControl`` / ``CanPlay`` / ``CanPause`` (issue #232).
+   * ``can_control`` ``False`` makes the row and expanded player
+   * view-only; ``can_play`` / ``can_pause`` ``False`` disable
+   * play-pause when it would play / pause. ``None`` (unknown) leaves
+   * the controls live.
+   */
+  can_control?: boolean | null;
+
+  can_play?: boolean | null;
+
+  can_pause?: boolean | null;
+  /**
    * The player's human-readable name from the MPRIS root interface's
    * ``Identity`` (e.g. "Firefox", "VLC media player"); the browser
    * renders it as a per-row header. ``None`` for the VLC widget path.

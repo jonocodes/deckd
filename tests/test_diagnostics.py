@@ -387,6 +387,9 @@ def test_build_mpris_players_snapshot_redacts_art_url() -> None:
                 art_url=url,
                 can_go_next=True,
                 can_go_previous=False,
+                can_control=False,
+                can_play=True,
+                can_pause=None,
             )
 
     snap = asyncio.run(build_mpris_players_snapshot(FakeBackend()))
@@ -397,6 +400,10 @@ def test_build_mpris_players_snapshot_redacts_art_url() -> None:
     assert by_row["vlc"]["has_art"] is True
     assert by_row["vlc"]["can_go_next"] is True
     assert by_row["vlc"]["can_go_previous"] is False
+    # The control flags ride along too (#232); ``None`` is unknown.
+    assert by_row["vlc"]["can_control"] is False
+    assert by_row["vlc"]["can_play"] is True
+    assert by_row["vlc"]["can_pause"] is None
     assert by_row["vlc"]["playing"] is True
     assert by_row["vlc"]["app_name"] == "vlc"
     assert by_row["vlc"]["desktop_entry"] == "vlc.desktop"
