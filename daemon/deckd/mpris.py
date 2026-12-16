@@ -910,6 +910,11 @@ class DbusMprisBackend(MprisBackend):
         # playing rows; a failed read waits out the same interval rather
         # than retrying every pump tick.
         self._position_checked_at: dict[str, float] = {}
+        # Rows whose cache entry was started by a ``PropertiesChanged``
+        # before any ``GetAll``: it holds only what the signal carried (no
+        # ``Volume``, ``CanSeek``, ``Rate``...), so the next ``read_state``
+        # does the full read instead of answering from it.
+        self._needs_full_read: set[str] = set()
         # Owned MPRIS row suffixes in bus-discovery order — i.e. the
         # order :meth:`refresh_names` last saw on the session bus's
         # ``ListNames`` reply (matching GNOME Shell, issue #58). The
@@ -1062,6 +1067,7 @@ class DbusMprisBackend(MprisBackend):
         self._pids = {}
         self._position_dirty = set()
         self._position_checked_at = {}
+        self._needs_full_read = set()
 
     def _forget_row(self, row_id: str) -> None:
         """Drop every per-row cache entry for a player that left the bus
@@ -1073,6 +1079,7 @@ class DbusMprisBackend(MprisBackend):
         self._pids.pop(row_id, None)
         self._position_dirty.discard(row_id)
         self._position_checked_at.pop(row_id, None)
+        self._needs_full_read.discard(row_id)
 
     def _override_list_names_from_bus(self) -> None:
         """Bind ``list_names`` to the bus-backed ``ListNames`` caller.
@@ -1143,6 +1150,7 @@ class DbusMprisBackend(MprisBackend):
         }
         self._pids = {k: v for k, v in self._pids.items() if k in self._owned_names}
         self._position_dirty &= set(self._owned_names)
+        self._needs_full_read &= set(self._owned_names)
         self._position_checked_at = {
             k: v for k, v in self._position_checked_at.items() if k in self._owned_names
         }
@@ -1366,9 +1374,14 @@ class DbusMprisBackend(MprisBackend):
             # ``Position`` itself never signals (#226): a new track, a
             # play / pause or a speed change re-reads it on the next read.
             self._position_dirty.add(row_id)
-        previous = self._states.get(row_id) or MediaState(
-            available=True, stale=False
-        )
+        previous = self._states.get(row_id)
+        if previous is None:
+            # First word from a player the pump hasn't read yet (it can
+            # signal on play before the first 1 Hz tick). Keep what the
+            # signal says, but the entry is partial: have the next
+            # ``read_state`` fill it with a ``GetAll``.
+            previous = MediaState(available=True, stale=False)
+            self._needs_full_read.add(row_id)
         # Capture the prior ``playing`` flag before merging
         # the new ``changed`` dict — the chrome-media
         # debounce rule fires only on the boundary crossing,
@@ -1439,7 +1452,7 @@ class DbusMprisBackend(MprisBackend):
         app_name = await self._read_identity(row_id)
         desktop_entry = self._root_props.get(row_id, _NO_ROOT_PROPS).desktop_entry
         cached = self._states.get(row_id)
-        if cached is not None:
+        if cached is not None and row_id not in self._needs_full_read:
             # A signal-populated cache entry carries no app_name (the
             # Player interface doesn't expose Identity); stamp the cached
             # root-interface value on so the row header stays populated.
@@ -1487,6 +1500,7 @@ class DbusMprisBackend(MprisBackend):
         # reads its token (no second cache to drift out of sync —
         # issue #57).
         self._states[row_id] = state
+        self._needs_full_read.discard(row_id)
         # The GetAll carried a fresh ``Position``: that is the resync.
         self._position_dirty.discard(row_id)
         self._position_checked_at[row_id] = now

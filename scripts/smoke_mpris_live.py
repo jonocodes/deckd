@@ -32,6 +32,10 @@ ROW_SUFFIX = "deckdsmoke"
 # A second synthetic player under a browser bus name, whose volume deckd
 # must hide and never write (#229).
 BROWSER_SUFFIX = "firefox.instance_deckdsmoke"
+# A third synthetic player that appears *after* the backend started and
+# signals before the first ``read_state`` — the order a real player that
+# starts playing straight away produces. Its row must still carry Volume.
+LATE_SUFFIX = "deckdsmokelate"
 TRACK_TITLE = "Live Smoke Track"
 TRACK_ARTIST = "The Live Bus"
 TRACK_ALBUM = "Smoke Signals"
@@ -565,6 +569,49 @@ async def _run() -> int:
                 failures.append(
                     f"browser row received Volume writes {browser_iface.volume_writes}"
                 )
+            # Signal-first: a player appears (live NameOwnerChanged) and
+            # sends PropertiesChanged{PlaybackStatus} before deckd ever
+            # read it. That partial cache entry must not stand in for a
+            # full read: the row still reports Volume / CanSeek.
+            late_bus = await MessageBus(bus_type=BusType.SESSION).connect()
+            try:
+                late_root, late_iface = _build_player_interfaces()
+                late_bus.export("/org/mpris/MediaPlayer2", late_root)
+                late_bus.export("/org/mpris/MediaPlayer2", late_iface)
+                await late_bus.request_name(f"org.mpris.MediaPlayer2.{LATE_SUFFIX}")
+                for _ in range(40):
+                    if LATE_SUFFIX in backend.row_ids():
+                        break
+                    await asyncio.sleep(0.05)
+                late_iface.emit_properties_changed({"PlaybackStatus": "Playing"})
+                # Wait until the signal (not a read) has built the entry,
+                # so the ordering under test is guaranteed.
+                for _ in range(40):
+                    if LATE_SUFFIX in backend._states:
+                        break
+                    await asyncio.sleep(0.05)
+                signalled_first = LATE_SUFFIX in backend._states
+                late_state = await backend.read_state(LATE_SUFFIX)
+                print(
+                    f"signal-first player (signal seen before read: {signalled_first}) -> "
+                    f"volume {getattr(late_state, 'volume', None)}, "
+                    f"can_seek {getattr(late_state, 'can_seek', None)}"
+                )
+                if not signalled_first:
+                    failures.append(
+                        f"{LATE_SUFFIX!r}: the PropertiesChanged never reached the backend"
+                    )
+                if (
+                    late_state is None
+                    or late_state.volume != round(START_VOLUME * 100)
+                    or late_state.can_seek is not True
+                ):
+                    failures.append(
+                        f"expected a signal-first player to report volume "
+                        f"{round(START_VOLUME * 100)} and can_seek=True, got {late_state}"
+                    )
+            finally:
+                late_bus.disconnect()
             # The player quits: releasing the name must drop the row via a
             # live NameOwnerChanged, which is what the server's removal
             # frame (``available: false``) keys off (#227).

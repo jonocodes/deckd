@@ -409,6 +409,38 @@ async def test_read_back_after_the_row_left_writes_nothing() -> None:
     assert "vlc" not in backend._states
 
 
+@requires_dbus
+@pytest.mark.asyncio
+async def test_a_signal_before_the_first_read_still_gets_the_volume() -> None:
+    """A player that just appeared signals (``PlaybackStatus`` on play)
+    before the media pump's first ``read_state``. The signal alone carries
+    no ``Volume``, so the row must still get a full ``GetAll`` — otherwise
+    the cache keeps ``volume=None`` (and no ``CanSeek`` / ``Rate``) for
+    good, and the slider never shows for a native player."""
+    from test_mpris_dbus import FakeDbusBus
+
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        VLC, {"PlaybackStatus": "Paused", "Volume": 0.7, "CanSeek": True, "Rate": 1.0}
+    )
+    backend = _backend(bus)
+    bus.add_message_handler(backend._on_message)
+    bus.emit_name_owner_changed(VLC, None, bus._owners[VLC])
+
+    bus._properties[VLC]["PlaybackStatus"] = "Playing"
+    bus.emit_properties_changed(VLC, PLAYER_INTERFACE, {"PlaybackStatus": "Playing"})
+
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert state.volume == 70
+    assert state.can_seek is True
+    assert state.playing is True
+    # Once filled, later reads are cache hits again (issue #52).
+    calls_before = len(bus.calls)
+    await backend.read_state("vlc")
+    assert [c for c in bus.calls[calls_before:] if c["member"] == "GetAll"] == []
+
+
 # ---------------------------------------------------------------------------
 # Fake backend, server routing and diagnostics
 # ---------------------------------------------------------------------------

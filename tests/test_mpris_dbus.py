@@ -1465,7 +1465,9 @@ async def test_properties_changed_unwraps_variant_values() -> None:
         },
     )
 
-    state = await backend.read_state("vlc")
+    # The entry the signal built (``read_state`` would replace it with a
+    # full ``GetAll`` — the row had never been read — so look at the cache).
+    state = backend._states.get("vlc")
     assert state is not None
     assert state.playing is True
     assert state.title == "Two In The Bush"
