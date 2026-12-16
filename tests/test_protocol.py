@@ -17,7 +17,7 @@ _client_adapter = TypeAdapter(ClientMessage)
 
 
 @pytest.mark.parametrize(
-    "command", ["play-pause", "next", "previous", "seek-back", "seek-forward"]
+    "command", ["play-pause", "next", "previous", "seek-back", "seek-forward", "raise"]
 )
 def test_media_command_without_value_round_trips(command: str) -> None:
     message = MediaCommandMessage(type="media_command", id="media", command=command)
@@ -42,7 +42,7 @@ def test_deck_view_defaults_to_none_and_round_trips() -> None:
     assert DeckMessage.model_validate_json(chrome.model_dump_json()).view == "media"
 
 
-@pytest.mark.parametrize("command", ["next", "seek-back", "seek-forward"])
+@pytest.mark.parametrize("command", ["next", "seek-back", "seek-forward", "raise"])
 def test_media_command_rejects_value_for_value_less_commands(command: str) -> None:
     # The relative seeks are fixed-step (±10 s, owned by the daemon); a
     # client-supplied value must not sneak a different offset through.

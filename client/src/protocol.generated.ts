@@ -243,6 +243,13 @@ export type MediaStateMessage = {
    * renders it as a per-row header. ``None`` for the VLC widget path.
    */
   app_name?: string | null;
+  /**
+   * Whether deckd can bring the player to the front (#233): its window
+   * is in the running-windows list, or it reports MPRIS ``CanRaise``.
+   * The expanded player's app name is a "show on desktop" button only
+   * while this is ``True``. ``None`` for the VLC widget path.
+   */
+  can_raise?: boolean | null;
 };
 
 /**
@@ -678,8 +685,11 @@ export type MediaCommandMessage = {
    * ``mpris.*`` ids (MPRIS ``SetPosition``, clamped to the track — #228).
    * ``seek-back`` / ``seek-forward`` are the expanded player's relative
    * ±10 s skips, value-less like the rest of the MPRIS transport.
+   * ``raise`` brings an ``mpris.*`` row's player to the front (#233):
+   * deckd's own window raise, else MPRIS ``Raise``; refused while the
+   * screen is locked. Ignored for any other id.
    */
-  command: "volume" | "seek" | "rate" | "play-pause" | "next" | "previous" | "seek-back" | "seek-forward";
+  command: "volume" | "seek" | "rate" | "play-pause" | "next" | "previous" | "seek-back" | "seek-forward" | "raise";
 
   value?: number | null;
 };
@@ -799,15 +809,15 @@ export type DisableEventsMessage = {
 /**
  * Body for ``POST /mpris/{row}/command`` (issue #72).
  *
- *     Only ``play-pause``, ``next``, ``previous``, ``seek-back`` and
+ *     ``play-pause``, ``next``, ``previous``, ``seek-back`` and
  *     ``seek-forward`` (±10 s), plus ``rate`` with a ``value`` (the
  *     playback speed, clamped to the player's range — #230), are
- *     dispatched to the MPRIS backend — the dispatch table is intentionally small enough
- *     that a bug or a typo in the wire shape can't invoke arbitrary
- *     D-Bus methods. ``raise`` is accepted at the validation layer
- *     (the spec's acceptance criterion mentions it) but currently
- *     rejected with 400; the dispatch will land alongside MPRIS
- *     Raise() support in a follow-up.
+ *     dispatched to the MPRIS backend — the dispatch table is
+ *     intentionally small enough that a bug or a typo in the wire shape
+ *     can't invoke arbitrary D-Bus methods. ``raise`` brings the player to
+ *     the front (#233): deckd's own window raise when the player's window
+ *     is open, else MPRIS ``Raise`` when the player reports ``CanRaise``;
+ *     409 when neither is possible, 423 while the screen is locked.
  *     
  */
 export type MprisCommandRequest = {

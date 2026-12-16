@@ -70,6 +70,12 @@ class MediaState:
     # browser renders it as a header line above each row, matching
     # GNOME's media control. VLC's own ``media`` widget keeps it ``None``.
     app_name: str | None = None
+    # Whether deckd can bring the player's window to the front (#233). The
+    # server sets it on every MPRIS frame: true when the player's desktop
+    # window is in the running-windows list, or the player reports MPRIS
+    # ``CanRaise``. A seeded fake (``DECKD_FAKE_MPRIS``) uses it as the
+    # player's ``CanRaise``. ``None`` for the VLC widget.
+    can_raise: bool | None = None
     # When ``position`` was sampled, in ``time.monotonic()`` seconds
     # (issue #226). MPRIS ``Position`` never signals a change, so the
     # backend samples it now and then and this stamp lets

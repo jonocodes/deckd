@@ -94,6 +94,10 @@ class FakeDbusBus:
         # leave it ``None`` unless they want to simulate a method
         # failure; returning ``False`` makes the reply an ERROR.
         self.player_methods: Callable[[str, str], bool] | None = None
+        # Bus name -> process id for ``GetConnectionUnixProcessID`` (#233).
+        # A name without an entry answers with an ERROR reply, as the bus
+        # does for a peer whose credentials it can't read.
+        self._pids: dict[str, int] = {}
 
     # -- MessageBus surface the backend touches ----------------------------
 
@@ -150,6 +154,33 @@ class FakeDbusBus:
             bus_name = record["body"][0] if record["body"] else ""
             owner = self._owners.get(bus_name, ":1.0")
             return _ok(signature="s", body=[owner])
+
+        if (
+            record["destination"] == "org.freedesktop.DBus"
+            and record["interface"] == "org.freedesktop.DBus"
+            and record["member"] == "GetConnectionUnixProcessID"
+        ):
+            bus_name = record["body"][0] if record["body"] else ""
+            if bus_name not in self._pids:
+                return Message(
+                    message_type=MessageType.ERROR,
+                    reply_serial=message.serial or 1,
+                    error_name="org.freedesktop.DBus.Error.NameHasNoOwner",
+                    body=[f"no pid for {bus_name}"],
+                )
+            return _ok(signature="u", body=[self._pids[bus_name]])
+
+        if record["interface"] == ROOT_INTERFACE and record["member"] == "Raise":
+            if self.player_methods is not None and not self.player_methods(
+                record["destination"], "Raise"
+            ):
+                return Message(
+                    message_type=MessageType.ERROR,
+                    reply_serial=message.serial or 1,
+                    error_name="org.mpris.MediaPlayer2.Error",
+                    body=["synthetic failure"],
+                )
+            return _ok()
 
         if (
             record["interface"] == PROPERTIES_INTERFACE
@@ -240,6 +271,9 @@ class FakeDbusBus:
 
     def set_owner(self, bus_name: str, unique_name: str) -> None:
         self._owners[bus_name] = unique_name
+
+    def set_pid(self, bus_name: str, pid: int) -> None:
+        self._pids[bus_name] = pid
 
     def emit_name_owner_changed(
         self, name: str, old_owner: str | None, new_owner: str | None
@@ -1777,3 +1811,126 @@ def _store_with_decks(spec: list[tuple[str, list[dict[str, Any]]]]) -> Any:
             return list(self._decks)
 
     return _Store()
+
+
+
+# ---------------------------------------------------------------------------
+# Bring to front (issue #233): root-interface hints + MPRIS Raise
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_read_state_takes_desktop_entry_from_the_root_interface() -> None:
+    """``DesktopEntry`` lives on the root ``org.mpris.MediaPlayer2``
+    interface, not on Player, so a Player ``GetAll`` never carries it. The
+    root read that already fetches ``Identity`` supplies it."""
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing"})
+    bus.set_root_properties(
+        "org.mpris.MediaPlayer2.vlc",
+        {"Identity": "VLC media player", "DesktopEntry": "vlc", "CanRaise": False},
+    )
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = ["vlc"]
+
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert state.desktop_entry == "vlc"
+
+
+@pytest.mark.asyncio
+async def test_window_hints_carry_root_properties_and_the_owner_pid() -> None:
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.vlc.instance77", {})
+    bus.set_root_properties(
+        "org.mpris.MediaPlayer2.vlc.instance77",
+        {"Identity": "VLC media player", "DesktopEntry": "vlc", "CanRaise": False},
+    )
+    bus.set_pid("org.mpris.MediaPlayer2.vlc.instance77", 77)
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = ["vlc.instance77"]
+
+    hints = await backend.window_hints("vlc.instance77")
+    assert hints is not None
+    assert hints.bus_suffix == "vlc.instance77"
+    assert hints.desktop_entry == "vlc"
+    assert hints.identity == "VLC media player"
+    assert hints.can_raise is False
+    assert hints.pid == 77
+
+    # Root properties and the pid are stable for a bus name: cached.
+    calls_before = len(bus.calls)
+    await backend.window_hints("vlc.instance77")
+    assert len(bus.calls) == calls_before
+
+
+@pytest.mark.asyncio
+async def test_window_hints_without_a_pid_or_for_an_unknown_row() -> None:
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.rhythmbox", {})
+    bus.set_root_properties(
+        "org.mpris.MediaPlayer2.rhythmbox",
+        {"Identity": "Rhythmbox", "DesktopEntry": "org.gnome.Rhythmbox3", "CanRaise": True},
+    )
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = ["rhythmbox"]
+
+    hints = await backend.window_hints("rhythmbox")
+    assert hints is not None
+    assert hints.pid is None  # the bus wouldn't say
+    assert hints.can_raise is True
+    assert await backend.window_hints("gone") is None
+
+
+@pytest.mark.asyncio
+async def test_send_command_raise_calls_root_interface_raise() -> None:
+    bus = FakeDbusBus()
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = ["rhythmbox"]
+
+    await backend.send_command("rhythmbox", "raise")
+
+    call = bus.calls[-1]
+    assert call["destination"] == "org.mpris.MediaPlayer2.rhythmbox"
+    assert call["path"] == MPRIS_OBJECT_PATH
+    assert call["interface"] == ROOT_INTERFACE
+    assert call["member"] == "Raise"
+    assert call["body"] == []
+
+
+@pytest.mark.asyncio
+async def test_send_command_raise_rejected_raises_command_error() -> None:
+    bus = FakeDbusBus()
+    bus.player_methods = lambda _dest, _member: False
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = ["rhythmbox"]
+
+    with pytest.raises(MprisCommandError):
+        await backend.send_command("rhythmbox", "raise")
+
+
+@pytest.mark.asyncio
+async def test_fake_backend_window_hints_come_from_the_seeded_state() -> None:
+    from deckd.media import MediaState
+
+    fake = FakeMprisBackend(
+        {
+            "vlc": MediaState(
+                available=True, app_name="VLC media player", desktop_entry="vlc", can_raise=True
+            )
+        }
+    )
+    hints = await fake.window_hints("vlc")
+    assert hints is not None
+    assert (hints.bus_suffix, hints.desktop_entry, hints.identity, hints.can_raise) == (
+        "vlc",
+        "vlc",
+        "VLC media player",
+        True,
+    )
+    assert await fake.window_hints("gone") is None
