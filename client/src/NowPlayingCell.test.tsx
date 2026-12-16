@@ -458,6 +458,38 @@ describe("NowPlayingCell — expanded player", () => {
     expect(img?.getAttribute("src")).toBe("/mpris/vlc/art?token=tok1");
   });
 
+  // Issue #231: "Album · Track 3" under the artist, omitting whichever part
+  // the player didn't publish (the daemon already maps "" album and a 0 /
+  // unparsable track number to null).
+  it.each([
+    [{ album: "Highway Songs", track_number: 3 }, "Highway Songs · Track 3"],
+    [{ album: "Highway Songs", track_number: null }, "Highway Songs"],
+    [{ album: null, track_number: 4 }, "Track 4"],
+  ])("shows the album / track line %o as %s", (extras, expected) => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC", ...extras }) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    openRow(/^Open VLC/);
+    const player = screen.getByRole("region", { name: "VLC player" });
+    expect(player.querySelector(".nowplaying-xalbum")?.textContent).toBe(expected);
+  });
+
+  it("omits the album / track line when the player publishes neither", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC", album: null, track_number: null }) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    openRow(/^Open VLC/);
+    expect(screen.getByRole("region", { name: "VLC player" }).querySelector(".nowplaying-xalbum")).toBeNull();
+  });
+
   it("labels the open target by title when the player publishes no app_name", () => {
     render(
       <NowPlayingCell

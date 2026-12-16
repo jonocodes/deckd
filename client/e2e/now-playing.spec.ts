@@ -57,6 +57,8 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(player).toBeVisible();
     await expect(player.locator(".nowplaying-xtitle")).toHaveText(SEED_TITLE);
     await expect(player.locator(".nowplaying-xsubtitle")).toHaveText(SEED_ARTIST);
+    // Album and track number (#231), from the seed's album / track_number.
+    await expect(player.locator(".nowplaying-xalbum")).toHaveText("Hermetic Hits · Track 3");
     // ±10 s skips (MPRIS SetPosition / Seek); the seed reports CanSeek = true.
     await expect(player.getByRole("button", { name: "Back 10 seconds" })).toBeEnabled();
     await expect(player.getByRole("button", { name: "Forward 10 seconds" })).toBeEnabled();

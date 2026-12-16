@@ -3,6 +3,8 @@
     "playing": true,
     "title": "Parity Test Track",
     "artist": "The Drift Guards",
+    "album": "Hermetic Hits",
+    "track_number": 3,
     "app_name": "VLC media player",
     "position": 30,
     "duration": 200,

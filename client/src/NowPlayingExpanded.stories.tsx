@@ -16,6 +16,8 @@ const VLC: MediaReading = {
   playing: true,
   title: "One More Time",
   artist: "Daft Punk",
+  album: "Discovery",
+  track_number: 1,
   app_name: "VLC media player",
   desktop_entry: "vlc",
   position: 83,
@@ -26,8 +28,8 @@ const VLC: MediaReading = {
   can_seek: true,
 };
 
-/** Playing, every transport button live. The art falls back to the VLC
- * brand icon (no ``art_token``). */
+/** Playing, every transport button live, with the ``Album · Track N`` line
+ * (#231). The art falls back to the VLC brand icon (no ``art_token``). */
 export const Playing: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded id="mpris.vlc" reading={VLC} onCommand={noop} onBack={noop} />
@@ -46,6 +48,8 @@ export const LiveStream: Story = () => (
         playing: false,
         title: "KEXP 90.3 — Live",
         artist: "Internet radio",
+        album: null,
+        track_number: null,
         app_name: "Rhythmbox",
         desktop_entry: "rhythmbox",
         can_seek: false,
@@ -71,6 +75,8 @@ export const LongTitleNoAppName: Story = () => (
         id: "mpris.firefox",
         title: "The Final Fantasy House | Down the Rabbit Hole — an unusually long video title that keeps going",
         artist: "Fredrik Knudsen",
+        album: null,
+        track_number: null,
         app_name: null,
         desktop_entry: "firefox",
       }}

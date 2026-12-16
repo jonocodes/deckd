@@ -13,7 +13,7 @@ import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTranspo
  *   header      ‹ Players · app name
  *   [banner]    view-only notice
  *   art         big cover (same ``ArtSlot`` / art proxy as the row)
- *   meta        title / artist [/ album · track]
+ *   meta        title / artist / album · track
  *   [scrubber]  position + times
  *   transport   prev / −10 / play-pause / +10 / next
  *   [volume]
@@ -89,7 +89,16 @@ function ExpandedMeta({ reading }: { reading: MediaReading }) {
     <div className="nowplaying-xmeta">
       <div className="nowplaying-xtitle">{reading.title ?? "—"}</div>
       <div className="nowplaying-xsubtitle">{reading.artist ?? "—"}</div>
-      {/* #231: album · track number line goes here. */}
+      <ExpandedAlbumLine reading={reading} />
     </div>
   );
+}
+
+/** ``Album · Track 3`` (issue #231), dropping whichever part the player
+ * didn't publish, and the whole line when it published neither. The daemon
+ * already maps an empty album and a 0 / unparsable track number to null. */
+function ExpandedAlbumLine({ reading }: { reading: MediaReading }) {
+  const parts = [reading.album, reading.track_number ? `Track ${reading.track_number}` : null].filter(Boolean);
+  if (parts.length === 0) return null;
+  return <div className="nowplaying-xalbum">{parts.join(" · ")}</div>;
 }
