@@ -22,7 +22,7 @@ observable, not on the `Can*` flags**:
 | Progress line + scrubber | `mpris:length` > 0 | `CanSeek` is always `true` on Firefox and mpv, even for live streams |
 | Position | Poll `Properties.Get(Position)`, which never emits a change signal. Extrapolate with `Rate` while `PlaybackStatus == Playing`, and resync on every `Seeked` | Treating `Rate` as the paused signal (Firefox reports 0 while paused, which is invalid). Treating `Seeked` as "the user seeked": it also fires on play/pause, rate change and track change |
 | **±10 s** | **`SetPosition(trackid, Position ± 10 s)`**, clamped to `[0, length]`, when length and position are known. Fall back to `Seek(±10 s)` otherwise. Never send `Seek(0)` or a negative position | `Seek(offset)` alone: YouTube ignores the offset and steps **5 s × speed**; Chrome drops the offset; Firefox caps it at 10 s |
-| Scrub | One `SetPosition` on release. Accept trackid typed `o` *or* `s` (Rhythmbox and Spotify send `s`) and always send it as `o` | — |
+| Scrub | One `SetPosition` on release. Accept trackid typed `o` *or* `s` (Rhythmbox and Spotify send `s`) and always send it as `o`. With no usable trackid, `Seek` by the difference from a non-zero `Position` | Taking that difference from `Position` 0: old Spotify builds report 0 wherever they are, so the seek lands at position + target |
 | Volume | Not a browser player (`firefox.*` / `chromium.*` bus names), and `Volume` is readable | Chrome: a constant 1.0, and writes are silently ignored. Firefox: a write-only shadow value starting at 1.0 that never reflects the page (see below) |
 | Speed | `MinimumRate < MaximumRate`, both readable. Clamp to the range and never send 0 | Firefox (Min/Max missing, `Rate` write errors), Chrome (Min = Max = 1, writes ignored), Rhythmbox (fixed rate). **In practice only VLC and mpv get speed controls** |
 | Album / track no. | Non-empty `xesam:album`. `xesam:trackNumber` > 0 (also accept VLC's lower-case string `xesam:tracknumber`) | Empty strings: Firefox and VLC send `""` |
@@ -125,6 +125,7 @@ between versions (e.g. Firefox 162.0 vs 162.0.1).
 - [ ] **Firefox volume**: set YouTube's slider to 30%; MPRIS still reads 1. Mute with YouTube's own button, then set Volume 0.6: does the audio stay muted?
 - [ ] **Chrome**: `Volume d 0.3` and `Rate d 2.0` both "succeed" and change nothing. `Raise` does nothing. Don't send `Seek x 0`: it trips an internal check in Chromium.
 - [ ] **Spotify**: does Position stay at 0 (old builds)? Does `Seeked` fire? `Seek` ±10 s? `SetPosition` with the `/com/spotify/track/<id>` trackid?
+- [ ] **Spotify (old build: `spotify:track:` URI trackid, Position stuck at 0)**: the phone's scrubber refuses with "can't jump to a position" rather than seeking by the whole target from 0.
 - [ ] **Rhythmbox**: a track with no number tag sends `xesam:trackNumber 0`: the phone shows no `Track`. Position is whole seconds; `Seek x 500000` does nothing. **Never** send a negative `SetPosition`. It wraps to a huge seek.
 - [ ] **VLC**: is `xesam:tracknumber` a string (`"3"` or `"3/12"`) and does the phone show `Track 3`? A file with no album tag sends `xesam:album ""`: no album on the phone. mpris:length on a live stream (−1?); `Rate d 1.5` works; `Raise` works despite `CanRaise=false`.
 - [ ] **mpv**: `CanSeek` is true even on a live stream; `Volume d 1.5` is silently ignored.

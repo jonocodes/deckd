@@ -1469,9 +1469,15 @@ same rule as the 10 s skips: Rhythmbox turns a negative position into a
 huge seek). Rhythmbox and Spotify publish `mpris:trackid` as a string
 rather than an object path; deckd sends it as an object path either
 way. A player with a position but no usable trackid (old Spotify builds
-send a `spotify:track:` URI) gets `Seek` by the difference instead. A
-player that reports neither gets a "can't jump to a position" error
-toast with no Retry. See
+send a `spotify:track:` URI) gets `Seek` by the difference instead; if
+that difference is zero the daemon sends nothing and shows no error.
+Those same old Spotify builds report `Position` 0 wherever they are, so
+the daemon never takes a difference from a zero position: a `Seek` from
+a bogus 0 would land in the wrong place. A player with no usable
+trackid and a zero or missing position gets a "can't jump to a
+position" error toast with no Retry. If the daemon can't read the
+player's properties at all (a busy player, a D-Bus timeout) the toast
+says "couldn't read the player's position" and offers Retry. See
 [docs/research/mpris-capabilities.md](research/mpris-capabilities.md)
 for what each player supports. Per-player volume is a follow-up.
 

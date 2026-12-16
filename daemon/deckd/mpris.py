@@ -265,18 +265,34 @@ def _plan_relative_seek(
     return "Seek", "x", [offset_us]
 
 
+# :func:`_plan_absolute_seek`'s answer when the ``Seek`` fallback's target
+# is where the player already is: nothing to send, and not a failure.
+_ALREADY_THERE: Literal["already-there"] = "already-there"
+
+
 def _plan_absolute_seek(
     player_props: dict[str, Any] | None, seconds: float
-) -> SeekPlan | None:
+) -> SeekPlan | Literal["already-there"] | None:
     """Choose how to move a player to ``seconds`` (the scrubber, #228).
 
     One ``SetPosition`` to the target, clamped to ``[0, length]`` — the
     same rule and trackid handling as the ±10 s skips. A player with a
     known ``Position`` but no usable trackid (old Spotify builds publish a
     ``spotify:track:`` URI) gets ``Seek`` by the difference instead, still
-    clamped. ``None`` when there is nothing to send: a non-finite target,
-    no way to aim (neither a trackid + length nor a ``Position``), or a
-    ``Seek`` of zero (Chromium trips an internal check on ``Seek(0)``).
+    clamped.
+
+    The difference is only as good as the ``Position`` it is taken from,
+    and those same old Spotify builds report ``Position`` 0 wherever they
+    are. ``Seek`` from a bogus 0 lands at the wrong place (1:30, drag to
+    2:00, ``Seek(+2:00)``, 3:30), so a zero ``Position`` isn't aimed from:
+    a refusal beats a wrong jump. ``SetPosition`` is absolute, so it
+    doesn't care.
+
+    Returns :data:`_ALREADY_THERE` when the ``Seek`` would be zero
+    (nothing to send — and Chromium trips an internal check on
+    ``Seek(0)``), and ``None`` when the player can't be aimed: a
+    non-finite target, or neither a trackid + length nor a non-zero
+    ``Position``.
     """
     if not _is_number(seconds):
         return None
@@ -285,11 +301,11 @@ def _plan_absolute_seek(
     plan = target.set_position(target_us)
     if plan is not None:
         return plan
-    if target.position is None:
+    if not target.position:
         return None
     offset = target.clamp(target_us) - target.position
     if offset == 0:
-        return None
+        return _ALREADY_THERE
     return "Seek", "x", [offset]
 
 
@@ -1529,12 +1545,15 @@ class DbusMprisBackend(MprisBackend):
     async def _read_player_properties(self, row_id: str) -> dict[str, Any] | None:
         """A fresh ``GetAll`` of the row's Player interface, unwrapped.
 
-        Used by the relative seeks, which need the *current* ``Position``
-        — a property players never signal, so the cached state can't
-        supply it — and by the speed write, which clamps to the current
+        Used by the seeks, which need the *current* ``Position`` — a
+        property players never signal, so the cached state can't supply
+        it — and by the speed write, which clamps to the current
         ``MinimumRate`` / ``MaximumRate`` (#230). Any failure returns
-        ``None`` and the caller falls back (a plain ``Seek``; the cached
-        rate range); a probe error must not turn a tap into an error toast.
+        ``None``. The ±10 s skips then fall back to a plain ``Seek`` and the
+        speed write to the cached rate range (a probe error must not turn a
+        tap into an error toast); the scrubber's absolute ``seek`` has no
+        fallback, so it reports a *retryable* read failure rather than
+        "can't jump".
         """
         if self._bus is None:
             return None
@@ -1590,10 +1609,12 @@ class DbusMprisBackend(MprisBackend):
         seconds, the expanded player's scrubber — #228) is one clamped
         ``SetPosition`` aimed at the same fresh read's trackid (see
         :func:`_plan_absolute_seek`); one that can't be aimed raises a
-        non-retryable :class:`MprisCommandError`. ``play-pause`` is
-        ``PlayPause``, or ``Play`` for a stopped / paused player that can't
-        pause (see :func:`_play_pause_method`). ``rate`` with a ``value``
-        writes the Player's ``Rate`` property, clamped into the player's
+        non-retryable :class:`MprisCommandError`, a failed read a retryable
+        one, and one already at the target sends nothing (its ``command``
+        diagnostic says ``skipped``). ``play-pause`` is ``PlayPause``, or
+        ``Play`` for a stopped / paused player that can't pause (see
+        :func:`_play_pause_method`). ``rate`` with a ``value`` writes the
+        Player's ``Rate`` property, clamped into the player's
         ``MinimumRate``..``MaximumRate`` and never 0 (see
         :func:`_plan_rate_write`); a player without a usable range raises
         a non-retryable :class:`MprisCommandError` instead of a write that
@@ -1621,14 +1642,22 @@ class DbusMprisBackend(MprisBackend):
         if command == "seek":
             if value is None:
                 return
-            plan = _plan_absolute_seek(await self._read_player_properties(row_id), value)
+            props = await self._read_player_properties(row_id)
+            if props is None:
+                # A failed probe (busy player, timeout) is transient.
+                raise MprisCommandError(row_id, "couldn't read the player's position")
+            plan = _plan_absolute_seek(props, value)
+            diagnostic["value"] = value
+            if plan == _ALREADY_THERE:
+                diagnostic["skipped"] = "already there"
+                self._emit_diagnostic("command", row_id, diagnostic)
+                return
             if plan is None:
                 raise MprisCommandError(
                     row_id, "player can't jump to a position", retryable=False
                 )
             method, signature, body = plan
             args = {"signature": signature, "body": body}
-            diagnostic["value"] = value
         elif seek_offset is not None:
             method, signature, body = _plan_relative_seek(
                 await self._read_player_properties(row_id), seek_offset
