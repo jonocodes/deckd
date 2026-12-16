@@ -31,7 +31,9 @@ export function isViewOnly(reading: Pick<MediaReading, "can_control">): boolean 
  * - Play-pause is disabled when the action it would take isn't allowed:
  *   ``CanPause`` while playing, ``CanPlay`` while paused or stopped. An
  *   unknown playback state counts as not playing, matching the Play icon the
- *   button shows then. */
+ *   button shows then. A paused player with ``CanPause`` false keeps a live
+ *   Play button: the daemon sends it ``Play``, not ``PlayPause`` (which the
+ *   MPRIS spec has fail when ``CanPause`` is false). */
 export function commandEnabled(reading: MediaReading, command: NowPlayingCommand): boolean {
   if (isViewOnly(reading)) return false;
   switch (command) {

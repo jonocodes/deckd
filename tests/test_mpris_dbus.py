@@ -430,6 +430,57 @@ async def test_send_command_play_pause_calls_playpause() -> None:
     assert call["member"] == "PlayPause"
 
 
+@pytest.mark.parametrize("status", ["Paused", "Stopped"])
+@pytest.mark.asyncio
+async def test_send_command_play_pause_calls_play_when_player_cannot_pause(status: str) -> None:
+    """MPRIS: ``PlayPause`` with ``CanPause = false`` "should have no
+    effect and raise an error". A paused / stopped player that can play
+    but not pause (a live stream) shows a live Play button (#232), so the
+    daemon must send the verb the button means — ``Play`` — instead."""
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc",
+        {"PlaybackStatus": status, "CanPlay": True, "CanPause": False},
+    )
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+    await backend.read_state("vlc")
+    bus.calls.clear()
+
+    await backend.send_command("vlc", "play-pause")
+    assert [c["member"] for c in bus.calls] == ["Play"]
+    assert bus.calls[0]["interface"] == PLAYER_INTERFACE
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [
+        # Can pause: PlayPause is the right toggle either way.
+        {"PlaybackStatus": "Paused", "CanPlay": True, "CanPause": True},
+        # Pause flag unreported: keep the historic toggle.
+        {"PlaybackStatus": "Paused"},
+        # Playing and can't pause: the client disables the button; a stray
+        # command keeps PlayPause so the player's own error surfaces.
+        {"PlaybackStatus": "Playing", "CanPause": False},
+    ],
+)
+@pytest.mark.asyncio
+async def test_send_command_play_pause_keeps_playpause_otherwise(
+    properties: dict[str, Any],
+) -> None:
+    bus = FakeDbusBus()
+    bus.set_player_properties("org.mpris.MediaPlayer2.vlc", properties)
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    backend._owned_names = {"vlc"}
+    await backend.read_state("vlc")
+    bus.calls.clear()
+
+    await backend.send_command("vlc", "play-pause")
+    assert [c["member"] for c in bus.calls] == ["PlayPause"]
+
+
 @pytest.mark.asyncio
 async def test_send_command_next_calls_next() -> None:
     bus = FakeDbusBus()

@@ -27,7 +27,7 @@ observable, not on the `Can*` flags**:
 | Speed | `MinimumRate < MaximumRate`, both readable. Clamp to the range and never send 0 | Firefox (Min/Max missing, `Rate` write errors), Chrome (Min = Max = 1, writes ignored), Rhythmbox (fixed rate). **In practice only VLC and mpv get speed controls** |
 | Album / track no. | Non-empty `xesam:album`. `xesam:trackNumber` > 0 (also accept VLC's lower-case string `xesam:tracknumber`) | Empty strings: Firefox and VLC send `""` |
 | Raise | Use **deckd's own window raise** (the running-windows backend, #122), matching on `DesktopEntry` / identity. Use MPRIS `Raise` only as a fallback where `CanRaise` is true | MPRIS `Raise` on Wayland: MPRIS has no way to pass an activation token, so compositors may just highlight the window. Chrome and Spotify: `Raise` is a no-op that returns success. VLC reports `CanRaise=false`, but Raise works |
-| CanControl / CanPlay / CanPause | Wired up in #232: `CanControl` false makes the row and expanded player view-only; `CanPause` false (while playing) or `CanPlay` false (while paused / stopped) disables play-pause. Unreported = live | They're effectively constant `true` everywhere surveyed. This gating will rarely change what's shown |
+| CanControl / CanPlay / CanPause | Wired up in #232: `CanControl` false makes the row and expanded player view-only; `CanPause` false (while playing) or `CanPlay` false (while paused / stopped) disables play-pause; a paused / stopped player with `CanPause` false gets `Play` instead of `PlayPause` (the spec has `PlayPause` error then). Unreported = live | They're effectively constant `true` everywhere surveyed. This gating will rarely change what's shown |
 
 Two side findings:
 

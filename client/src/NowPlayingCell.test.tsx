@@ -656,7 +656,8 @@ describe("NowPlayingCell — control flags", () => {
       "mpris.a": row("mpris.a", true, { can_pause: false }),
       // Paused, can't play: the button would play, so it's disabled.
       "mpris.b": row("mpris.b", false, { can_play: false }),
-      // Paused, can't pause: the button would play, which is allowed.
+      // Paused, can't pause: the button would play, which is allowed (the
+      // daemon sends Play, not PlayPause, which the spec has fail here).
       "mpris.c": row("mpris.c", false, { can_pause: false }),
     };
     render(<NowPlayingCell widget={WIDGET} states={states} onCommand={vi.fn()} />);

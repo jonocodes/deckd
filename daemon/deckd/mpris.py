@@ -1442,7 +1442,9 @@ class DbusMprisBackend(MprisBackend):
         ``seek-back`` / ``seek-forward`` move ∓``SEEK_STEP_SECONDS``: an
         absolute ``SetPosition`` computed from a fresh ``Position`` read
         when the player reports one, else a relative ``Seek`` (see
-        :func:`_plan_relative_seek`). Unknown *commands* are no-ops (the wire literal makes one
+        :func:`_plan_relative_seek`). ``play-pause`` is ``PlayPause``, or
+        ``Play`` for a stopped / paused player that can't pause (see
+        :func:`_play_pause_method`). Unknown *commands* are no-ops (the wire literal makes one
         impossible from a real client). A row that vanished before the
         command arrived, or a player that rejected the method, raises
         :class:`MprisCommandError` so the server can explain the failure
@@ -1467,6 +1469,8 @@ class DbusMprisBackend(MprisBackend):
             method = _COMMANDS.get(command)
             if method is None:
                 return
+            if command == "play-pause":
+                method = _play_pause_method(self._states.get(row_id))
 
         try:
             reply = await self._bus.call(
@@ -1507,6 +1511,23 @@ class DbusMprisBackend(MprisBackend):
         # so with ``Seeked`` — re-read ``Position`` on the next tick.
         self._position_dirty.add(row_id)
         self._emit_diagnostic("command", row_id, {"command": command})
+
+
+def _play_pause_method(state: MediaState | None) -> str:
+    """The MPRIS method behind the ``play-pause`` button (issue #232).
+
+    ``PlayPause`` is the toggle, but the spec says it "should have no
+    effect and raise an error" when ``CanPause`` is false. A paused or
+    stopped player that can play but not pause (a live stream) still
+    shows a live Play button, so send ``Play`` — the verb the button
+    means. Everything else keeps ``PlayPause``: an unknown ``CanPause``
+    stays on the historic toggle, and a playing player that can't pause
+    has its button disabled in the browser, so a stray command there
+    surfaces the player's own error.
+    """
+    if state is not None and state.can_pause is False and state.playing is not True:
+        return "Play"
+    return "PlayPause"
 
 
 def _playback_to_playing(

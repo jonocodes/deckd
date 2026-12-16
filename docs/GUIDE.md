@@ -1359,7 +1359,10 @@ header are three slots:
   `CanGoPrevious == false` / `CanGoNext == false`. Play-pause becomes
   non-reactive only when the action it would take isn't allowed:
   `CanPause == false` while playing, `CanPlay == false` while paused or
-  stopped. The row's buttons act in place.
+  stopped. A paused or stopped player that can play but not pause (a
+  live stream) is sent `Play` rather than `PlayPause`, since the MPRIS
+  spec has `PlayPause` fail when `CanPause` is false. The row's buttons
+  act in place.
 - **Progress line** (along the row's bottom edge) — a thin, passive
   bar showing how far into the track the player is. It appears only
   when the player reports a track length (`mpris:length > 0`), so a
