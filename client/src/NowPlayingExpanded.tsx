@@ -1,0 +1,95 @@
+import { useEffect, useRef } from "react";
+import { ChevronLeft } from "lucide-react";
+import type { MediaReading } from "./media-store";
+import { ArtSlot } from "./NowPlayingArt";
+import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTransport";
+
+/** Full-screen player for one MPRIS row (issue #227, epic #225).
+ *
+ * Opened by tapping a row's art / text in ``NowPlayingCell``; it replaces the
+ * list inside the now-playing chrome view (the bottom chrome stays). The
+ * vertical order mirrors ``docs/mockups/nowplaying-expanded.html``:
+ *
+ *   header      ‹ Players · app name
+ *   [banner]    view-only notice
+ *   art         big cover (same ``ArtSlot`` / art proxy as the row)
+ *   meta        title / artist [/ album · track]
+ *   [scrubber]  position + times
+ *   transport   prev / −10 / play-pause / +10 / next
+ *   [volume]
+ *   [speed]
+ *
+ * This component is only the shell: the bracketed slots are filled by the
+ * later slices of #225, each as its own sub-component dropped in on the line
+ * that names its issue. Expanded-only controls (±10 s, scrubber, volume,
+ * speed, album / track, bring to front) live here, never in the list rows.
+ * Gate them on observable data, not ``Can*`` flags — see
+ * ``docs/research/mpris-capabilities.md``. */
+type Props = {
+  id: string;
+  reading: MediaReading;
+  onCommand: (id: string, command: NowPlayingCommand) => void;
+  /** ``‹ Players``: back to the list. */
+  onBack: () => void;
+};
+
+export function NowPlayingExpanded({ id, reading, onCommand, onBack }: Props) {
+  const sectionRef = useRef<HTMLElement>(null);
+  // Opening the player is a view change: put focus on its primary control
+  // (play-pause), as App does for the chrome views, so a keyboard / switch
+  // user isn't left on the now-unmounted row.
+  useEffect(() => {
+    sectionRef.current
+      ?.querySelector<HTMLElement>("[data-autofocus]:not([disabled])")
+      ?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <section
+      ref={sectionRef}
+      className="nowplaying-expanded"
+      aria-label={reading.app_name ? `${reading.app_name} player` : "Player"}
+      data-row-id={id}
+    >
+      <div className="nowplaying-xbar">
+        <button type="button" className="nowplaying-back" aria-label="Back to players" onClick={onBack}>
+          <ChevronLeft aria-hidden />
+          <span>Players</span>
+        </button>
+        {/* #233 turns this into the bring-to-front button. */}
+        <ExpandedAppName reading={reading} />
+      </div>
+      {/* #232: view-only banner (CanControl = false) goes here. */}
+      <div className="nowplaying-xart" aria-hidden>
+        <ArtSlot id={id} reading={reading} />
+      </div>
+      <ExpandedMeta reading={reading} />
+      {/* #228: scrubber + elapsed / remaining (only when mpris:length > 0) goes here. */}
+      <NowPlayingTransport
+        id={id}
+        reading={reading}
+        onCommand={onCommand}
+        withSeek
+        className="nowplaying-xtransport"
+      />
+      {/* #229: per-player volume (hidden for firefox.* / chromium.* players) goes here. */}
+      {/* #230: speed chips (only when MinimumRate < MaximumRate) go here. */}
+    </section>
+  );
+}
+
+/** Header app name (MPRIS ``Identity``); omitted when the player publishes
+ * none. */
+function ExpandedAppName({ reading }: { reading: MediaReading }) {
+  if (!reading.app_name) return null;
+  return <span className="nowplaying-xapp">{reading.app_name}</span>;
+}
+
+function ExpandedMeta({ reading }: { reading: MediaReading }) {
+  return (
+    <div className="nowplaying-xmeta">
+      <div className="nowplaying-xtitle">{reading.title ?? "—"}</div>
+      <div className="nowplaying-xsubtitle">{reading.artist ?? "—"}</div>
+      {/* #231: album · track number line goes here. */}
+    </div>
+  );
+}

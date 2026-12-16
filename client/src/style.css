@@ -1818,10 +1818,14 @@ img[data-icon-source="desktop"] {
  *
  * Deck (per row):
  *   ┌──────────────────────────────────────────┐
- *   │ [art]  Title      [⏮  ↺10  ▶/⏸  ↻10  ⏭] │
- *   │        Artist                             │
+ *   │ App name ›                               │
+ *   │ [art]  Title             [⏮  ▶/⏸  ⏭]     │
+ *   │        Artist                            │
  *   └──────────────────────────────────────────┘
- *   (below ~520px the transport drops to its own line under the title)
+ *   └── open target (button) ──┘ └ transport ┘
+ *
+ * Tapping the open target (app name, art, text) opens the expanded player
+ * (issue #227, ``.nowplaying-expanded`` below), which holds the ±10 s skips.
  *
  * Transport buttons stay in the DOM and become non-reactive (disabled) when
  * the player reports ``CanGoPrevious`` / ``CanGoNext`` / ``CanSeek`` (the
@@ -1829,9 +1833,6 @@ img[data-icon-source="desktop"] {
  * ------------------------------------------------------------------------- */
 
 .nowplaying-list {
-  /* Width container for the narrow-layout rule below: five transport
-     buttons don't fit beside the title on a portrait phone. */
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1847,8 +1848,10 @@ img[data-icon-source="desktop"] {
 
 .nowplaying-row {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
-  align-items: center;
+  /* Open target | transport. Bottom-aligned so the transport sits on the
+     art / title line, under the app-name header. */
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: 10px;
   padding: 8px 12px;
   background: #1b222a;
@@ -1869,16 +1872,60 @@ img[data-icon-source="desktop"] {
   background: transparent;
 }
 
+/* The row's tap target for the expanded player (issue #227): app header,
+   art and title/artist, laid out as [art | text] under a full-width header.
+   A real <button>, so it is keyboard-reachable and announced; the transport
+   is its sibling, so row buttons never open the player. */
+.nowplaying-open {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+  min-width: 0;
+  /* Touch target floor (issue #61). */
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-open:active {
+  background: #222b35;
+}
+
 /* GNOME-style per-player header: the MPRIS ``Identity`` (e.g. "Firefox")
-   spanning the full row above the art/title/transport line. */
+   spanning the full row above the art/title line. The chevron hints that
+   the row opens. */
 .nowplaying-app {
   grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
   font-size: clamp(11px, 1.4vw, 13px);
   font-weight: 600;
   color: #8a96a3;
+}
+
+.nowplaying-app-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.nowplaying-app-chevron {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  opacity: 0.7;
 }
 
 .nowplaying-art {
@@ -1913,8 +1960,12 @@ img[data-icon-source="desktop"] {
 .nowplaying-text {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 2px;
   min-width: 0;
+  /* Match the 44px transport so the title line and the buttons share a
+     centre line. */
+  min-height: 44px;
 }
 
 .nowplaying-title {
@@ -2000,16 +2051,6 @@ img[data-icon-source="desktop"] {
   pointer-events: none;
 }
 
-/* Too narrow for art + title + five 44px buttons on one line: drop the
-   transport onto its own full-width line under the title, buttons spread
-   evenly so each keeps its 44x44 target (issue #61). */
-@container (max-width: 520px) {
-  .nowplaying-transport {
-    grid-column: 1 / -1;
-    justify-content: space-evenly;
-  }
-}
-
 .nowplaying-play {
   display: flex;
   align-items: center;
@@ -2063,6 +2104,157 @@ img[data-icon-source="desktop"] {
   .nowplaying-progress-fill {
     transition: none;
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * Expanded player (issue #227, epic #225). Replaces the list inside the
+ * now-playing view when a row is tapped. Vertical order follows
+ * docs/mockups/nowplaying-expanded.html:
+ *
+ *   ‹ Players                     App name
+ *   [view-only banner — #232]
+ *               ┌─────────┐
+ *               │   art   │
+ *               └─────────┘
+ *   Title
+ *   Artist  [album · track — #231]
+ *   [scrubber — #228]
+ *   ⏮   ↺10   ( ▶/⏸ )   ↻10   ⏭
+ *   [volume — #229]
+ *   [speed — #230]
+ *
+ * Scrolls on its own when a short (landscape) surface can't fit it all.
+ * ------------------------------------------------------------------------- */
+
+.nowplaying-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 12px 12px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.nowplaying-xbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  /* Pull the back button's padding out to the edge so its chevron lines
+     up with the art / title column. */
+  margin: 0 -8px;
+  min-width: 0;
+}
+
+.nowplaying-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  /* Touch target floor (issue #61). */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #7dd3fc;
+  font: inherit;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-back svg {
+  width: 22px;
+  height: 22px;
+}
+
+.nowplaying-back:active {
+  background: #2a333d;
+}
+
+.nowplaying-xapp {
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8a96a3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Big art: same ``ArtSlot`` as the row (the image fills it; the brand /
+   disc fallback is 60% of it). Capped by height too, so a landscape
+   surface still shows the transport without scrolling. */
+.nowplaying-xart {
+  flex: 0 0 auto;
+  width: min(62%, 34vh);
+  aspect-ratio: 1;
+  margin: 4px auto 2px;
+  border-radius: 14px;
+  background: #161b21;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.nowplaying-xmeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nowplaying-xtitle {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #e6e9ef;
+  /* Long video titles wrap to two lines, then ellipsise. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.nowplaying-xsubtitle {
+  font-size: 13px;
+  color: #8a96a3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* prev / −10 / play-pause / +10 / next spread across the width, with a
+   bigger play-pause. Each keeps its 44x44 floor from the row rules. */
+.nowplaying-xtransport {
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.nowplaying-xtransport .nowplaying-play {
+  width: 64px;
+  height: 64px;
+}
+
+.nowplaying-xtransport .nowplaying-play svg {
+  width: 30px;
+  height: 30px;
+}
+
+.nowplaying-xtransport .nowplaying-seek svg {
+  width: 30px;
+  height: 30px;
 }
 
 /* ---------------------------------------------------------------------------
