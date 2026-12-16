@@ -23,6 +23,9 @@ const VLC: MediaReading = {
   position: 83,
   duration: 320,
   rate: 1,
+  // VLC's real rate range, so every speed chip shows (#230).
+  minimum_rate: 0.032,
+  maximum_rate: 32,
   can_go_next: true,
   can_go_previous: true,
   can_seek: true,
@@ -32,7 +35,8 @@ const VLC: MediaReading = {
 };
 
 /** Playing, every transport button live, with the ``Album · Track N`` line
- * (#231). The art falls back to the VLC brand icon (no ``art_token``). */
+ * (#231) and speed chips at 1× (#230). The art falls back to the VLC brand
+ * icon (no ``art_token``). */
 export const Playing: Story = () => (
   <div style={frame}>
     <NowPlayingExpanded id="mpris.vlc" reading={VLC} onCommand={noop} onBack={noop} />
@@ -55,6 +59,9 @@ export const LiveStream: Story = () => (
         track_number: null,
         app_name: "Rhythmbox",
         desktop_entry: "rhythmbox",
+        // Fixed rate: no speed chips (#230).
+        minimum_rate: 1,
+        maximum_rate: 1,
         can_seek: false,
         position: null,
         duration: null,
@@ -82,6 +89,9 @@ export const LongTitleNoAppName: Story = () => (
         track_number: null,
         app_name: null,
         desktop_entry: "firefox",
+        // Firefox publishes no rate range: no speed chips (#230).
+        minimum_rate: null,
+        maximum_rate: null,
       }}
       onCommand={noop}
       onBack={noop}
@@ -106,6 +116,45 @@ export const ViewOnly: Story = () => (
         can_play: false,
         can_pause: false,
       }}
+      onCommand={noop}
+      onBack={noop}
+    />
+  </div>
+);
+
+/** mpv at 1.5× (#230): the current rate's chip is highlighted. */
+export const SpeedMpv: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded
+      id="mpris.mpv"
+      reading={{
+        ...VLC,
+        id: "mpris.mpv",
+        title: "Signals, lecture 4",
+        artist: "mpv",
+        app_name: "mpv",
+        desktop_entry: "mpv",
+        position: 640,
+        duration: 3010,
+        rate: 1.5,
+        minimum_rate: 0.01,
+        maximum_rate: 100,
+        can_go_next: false,
+        can_go_previous: false,
+      }}
+      onCommand={noop}
+      onBack={noop}
+    />
+  </div>
+);
+
+/** A player whose range stops at 1.25×: only the chips inside it show
+ * (#230). */
+export const SpeedNarrowRange: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded
+      id="mpris.vlc"
+      reading={{ ...VLC, minimum_rate: 0.5, maximum_rate: 1.25 }}
       onCommand={noop}
       onBack={noop}
     />

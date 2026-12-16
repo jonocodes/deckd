@@ -712,7 +712,8 @@ async def build_mpris_players_snapshot(
     (``app_name`` / ``desktop_entry``), the playback flag, the
     capability flags (``can_go_next`` / ``can_go_previous`` /
     ``can_seek`` / ``can_control`` / ``can_play`` / ``can_pause``), the playhead (``position`` as of the request,
-    ``duration``, ``rate`` — #226), and a
+    ``duration``, ``rate`` — #226 — and the rate range,
+    ``minimum_rate`` / ``maximum_rate`` — #230), and a
     metadata age bucket (``fresh`` / ``stale``). ``art_url`` is
     intentionally NOT included — it's a server-only value the proxy
     resolves; the client always pulls it via ``/mpris/{row}/art``.
@@ -752,6 +753,9 @@ async def build_mpris_players_snapshot(
                 "position": position_at(state, time.monotonic()),
                 "duration": state.duration,
                 "rate": state.rate,
+                # The speed chips' range (#230).
+                "minimum_rate": state.minimum_rate,
+                "maximum_rate": state.maximum_rate,
                 "has_art": state.art_url is not None,
             }
         )

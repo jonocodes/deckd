@@ -48,6 +48,10 @@ _SEEK_OFFSETS_US: dict[str, int] = {
     "seek-forward": SEEK_STEP_SECONDS * 1_000_000,
 }
 
+# The ``media_error`` message for a ``rate`` command on a player with no
+# usable rate range (issue #230). Not retryable: the range won't change.
+_NO_SPEED_CONTROL = "player can't change speed"
+
 # The MPRIS spec's "no track" sentinel; never a valid SetPosition target.
 _NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
 
@@ -147,6 +151,28 @@ def _track_number(metadata: dict[str, Any]) -> int | None:
     return _positive_track_number(
         metadata.get("xesam:trackNumber")
     ) or _positive_track_number(metadata.get("xesam:tracknumber"))
+
+
+def _plan_rate_write(
+    minimum: float | None, maximum: float | None, requested: float
+) -> float | None:
+    """The ``Rate`` to write for a requested speed, or ``None`` to refuse
+    (issue #230).
+
+    Writes only when the player publishes a real range — both bounds
+    positive and ``minimum < maximum``. Firefox publishes no range and
+    errors on a write; Chrome reports a fake 1/1 and ignores writes;
+    Rhythmbox is fixed at 1/1 (docs/research/mpris-capabilities.md). The
+    request is clamped into ``[minimum, maximum]``, so it is **never 0**:
+    the spec treats ``Rate = 0`` as Pause and mpv ignores it, and a
+    positive minimum floors a 0 / negative request. A non-finite request
+    is refused rather than clamped.
+    """
+    if minimum is None or maximum is None or not minimum < maximum:
+        return None
+    if not math.isfinite(requested):
+        return None
+    return max(minimum, min(maximum, float(requested)))
 
 
 def _is_object_path(value: object) -> bool:
@@ -397,7 +423,12 @@ class MprisBackend(Protocol):
     async def read_state(self, row_id: str) -> MediaState | None:
         ...
 
-    async def send_command(self, row_id: str, command: str) -> None:
+    async def send_command(
+        self, row_id: str, command: str, value: float | None = None
+    ) -> None:
+        """Dispatch a ``media_command``. ``value`` rides only with the
+        value-bearing commands (``rate`` — the speed, #230); the transport
+        verbs leave it ``None``."""
         ...
 
     def art_url(self, row_id: str) -> str | None:
@@ -528,7 +559,7 @@ class FakeMprisBackend(MprisBackend):
 
     def __init__(self, states: dict[str, MediaState] | None = None) -> None:
         self.states = dict(states or {})
-        self.commands: list[tuple[str, str]] = []
+        self.commands: list[tuple[Any, ...]] = []
         # Synthetic artUrl table; tests that exercise the proxy inject
         # entries here. Keys are row suffixes, values are the raw URL
         # the proxy would serve (``file://…``, ``https://…``, ``data:…``).
@@ -570,8 +601,24 @@ class FakeMprisBackend(MprisBackend):
             return replace(state, art_url=art_url)
         return state
 
-    async def send_command(self, row_id: str, command: str) -> None:
-        self.commands.append((row_id, command))
+    async def send_command(
+        self, row_id: str, command: str, value: float | None = None
+    ) -> None:
+        # Value-less commands record as ``(row, command)`` and value-bearing
+        # ones as ``(row, command, value)``, so a test reads what was sent.
+        self.commands.append((row_id, command) if value is None else (row_id, command, value))
+        if command == "rate" and value is not None:
+            # Mirror the real backend's rule (#230) so the e2e fixture and
+            # the tests see the highlighted chip follow a write.
+            state = self.states.get(row_id)
+            if state is None:
+                # Like the real backend: an unknown row is a player that
+                # quit (retryable, 404 over REST), not a missing range.
+                raise MprisCommandError(row_id, "player disappeared")
+            rate = _plan_rate_write(state.minimum_rate, state.maximum_rate, value)
+            if rate is None:
+                raise MprisCommandError(row_id, _NO_SPEED_CONTROL, retryable=False)
+            self.states[row_id] = replace(state, rate=rate)
 
     def art_url(self, row_id: str) -> str | None:
         """The row's current ``mpris:artUrl`` (one of the proxy-servable
@@ -1408,9 +1455,10 @@ class DbusMprisBackend(MprisBackend):
 
         Used by the relative seeks, which need the *current* ``Position``
         — a property players never signal, so the cached state can't
-        supply it. Any failure returns ``None`` and the caller falls back
-        to a plain ``Seek``; a probe error must not turn a tap into an
-        error toast.
+        supply it — and by the speed write, which clamps to the current
+        ``MinimumRate`` / ``MaximumRate`` (#230). Any failure returns
+        ``None`` and the caller falls back (a plain ``Seek``; the cached
+        rate range); a probe error must not turn a tap into an error toast.
         """
         if self._bus is None:
             return None
@@ -1429,14 +1477,34 @@ class DbusMprisBackend(MprisBackend):
                 )
             )
         except Exception as exc:
-            log.debug("MPRIS GetAll before seek on %s failed: %s", row_id, exc)
+            log.debug("MPRIS GetAll probe on %s failed: %s", row_id, exc)
             return None
         if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
             return None
         inner = _unwrap(_first_body_value(reply))
         return inner if isinstance(inner, dict) else None
 
-    async def send_command(self, row_id: str, command: str) -> None:
+    async def _plan_rate(self, row_id: str, requested: float) -> float | None:
+        """The clamped ``Rate`` to write for ``requested``, or ``None``
+        when the player has no usable range (issue #230).
+
+        The range comes from a fresh ``GetAll`` when the player answers
+        one, else from the cached state (a failed probe must not turn a
+        tap on a working player into an error).
+        """
+        props = await self._read_player_properties(row_id)
+        if props is not None:
+            minimum = _rate_value(props.get("MinimumRate"))
+            maximum = _rate_value(props.get("MaximumRate"))
+        else:
+            cached = self._states.get(row_id)
+            minimum = cached.minimum_rate if cached is not None else None
+            maximum = cached.maximum_rate if cached is not None else None
+        return _plan_rate_write(minimum, maximum, requested)
+
+    async def send_command(
+        self, row_id: str, command: str, value: float | None = None
+    ) -> None:
         """Dispatch a browser command to the corresponding MPRIS method.
 
         ``seek-back`` / ``seek-forward`` move ∓``SEEK_STEP_SECONDS``: an
@@ -1444,8 +1512,14 @@ class DbusMprisBackend(MprisBackend):
         when the player reports one, else a relative ``Seek`` (see
         :func:`_plan_relative_seek`). ``play-pause`` is ``PlayPause``, or
         ``Play`` for a stopped / paused player that can't pause (see
-        :func:`_play_pause_method`). Unknown *commands* are no-ops (the wire literal makes one
-        impossible from a real client). A row that vanished before the
+        :func:`_play_pause_method`). ``rate`` with a ``value`` writes the
+        Player's ``Rate`` property, clamped into the player's
+        ``MinimumRate``..``MaximumRate`` and never 0 (see
+        :func:`_plan_rate_write`); a player without a usable range raises
+        a non-retryable :class:`MprisCommandError` instead of a write that
+        would error (Firefox) or do nothing (Chrome). Unknown *commands*
+        — and ``rate`` without a value — are no-ops (the wire model makes
+        them impossible from a real client). A row that vanished before the
         command arrived, or a player that rejected the method, raises
         :class:`MprisCommandError` so the server can explain the failure
         to the requesting session (issue #64).
@@ -1459,12 +1533,26 @@ class DbusMprisBackend(MprisBackend):
         from dbus_fast.message import Message
 
         seek_offset = _SEEK_OFFSETS_US.get(command)
+        interface = PLAYER_INTERFACE
         args: dict[str, Any] = {}
         if seek_offset is not None:
             method, signature, body = _plan_relative_seek(
                 await self._read_player_properties(row_id), seek_offset
             )
             args = {"signature": signature, "body": body}
+        elif command == "rate":
+            if value is None:
+                return
+            rate = await self._plan_rate(row_id, value)
+            if rate is None:
+                raise MprisCommandError(row_id, _NO_SPEED_CONTROL, retryable=False)
+            from dbus_fast.signature import Variant
+
+            interface, method = PROPERTIES_INTERFACE, "Set"
+            args = {
+                "signature": "ssv",
+                "body": [PLAYER_INTERFACE, "Rate", Variant("d", rate)],
+            }
         else:
             method = _COMMANDS.get(command)
             if method is None:
@@ -1477,7 +1565,7 @@ class DbusMprisBackend(MprisBackend):
                 Message(
                     destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
                     path=MPRIS_OBJECT_PATH,
-                    interface=PLAYER_INTERFACE,
+                    interface=interface,
                     member=method,
                     **args,
                 )
@@ -1485,7 +1573,7 @@ class DbusMprisBackend(MprisBackend):
         except Exception as exc:
             log.warning(
                 "MPRIS %s.%s on %s failed: %s",
-                PLAYER_INTERFACE,
+                interface,
                 method,
                 row_id,
                 exc,
@@ -1500,15 +1588,16 @@ class DbusMprisBackend(MprisBackend):
             # A rejected method comes back as an ERROR *reply* (dbus-fast
             # returns it rather than raising), so checking the reply type
             # is the only way to notice it.
-            log.warning("MPRIS %s.%s on %s was rejected", PLAYER_INTERFACE, method, row_id)
+            log.warning("MPRIS %s.%s on %s was rejected", interface, method, row_id)
             self._emit_diagnostic(
                 "dbus_error",
                 row_id,
                 {"command": command, "error": "method rejected"},
             )
             raise MprisCommandError(row_id, "player rejected the command")
-        # A seek or a skip moves the playhead, and not every player says
-        # so with ``Seeked`` — re-read ``Position`` on the next tick.
+        # A seek or a skip moves the playhead, and a speed change re-times
+        # it; not every player says so with ``Seeked`` — re-read
+        # ``Position`` on the next tick.
         self._position_dirty.add(row_id)
         self._emit_diagnostic("command", row_id, {"command": command})
 
@@ -1583,10 +1672,11 @@ def _properties_to_state(
     ``CanGoNext``, ``CanGoPrevious``, ``CanSeek``, ``CanControl``,
     ``CanPlay``, ``CanPause`` (issue #232), plus the playhead
     (issue #226): ``Position`` and ``Metadata.mpris:length`` in seconds,
-    and ``Rate``, and the album / track number (issue #231):
-    ``Metadata.xesam:album`` and ``Metadata.xesam:trackNumber`` (or VLC's
-    ``xesam:tracknumber`` string). A known ``Position`` is stamped as
-    sampled at ``now`` (monotonic seconds). Everything else on ``MediaState`` is ``None``
+    and ``Rate``, with its ``MinimumRate`` / ``MaximumRate`` range (issue
+    #230; a non-positive bound is unknown), and the album / track number
+    (issue #231): ``Metadata.xesam:album`` and ``Metadata.xesam:trackNumber``
+    (or VLC's ``xesam:tracknumber`` string). A known ``Position`` is stamped
+    as sampled at ``now`` (monotonic seconds). Everything else on ``MediaState`` is ``None``
     so the relay contract stays explicit.
     ``available=True`` whenever the row exists in the owned-names set
     (that's the gate the caller already passed).
@@ -1618,6 +1708,8 @@ def _properties_to_state(
         position_sampled_at=now if position is not None else None,
         duration=_length_seconds(metadata),
         rate=_rate_value(properties.get("Rate")),
+        minimum_rate=_rate_value(properties.get("MinimumRate")),
+        maximum_rate=_rate_value(properties.get("MaximumRate")),
         title=title if isinstance(title, str) else None,
         artist=artist,
         album=_album(metadata),
@@ -1653,7 +1745,8 @@ def _apply_properties_changed(
     transitions, capability flips. Issue #226 adds the playhead: a
     track change replaces ``duration`` (with ``None`` when the new
     track has no usable length), a positive ``Rate`` replaces ``rate``
-    (a non-positive one — Firefox's 0 while paused — is ignored), and a
+    (a non-positive one — Firefox's 0 while paused — is ignored), as do
+    positive ``MinimumRate`` / ``MaximumRate`` bounds (issue #230), and a
     play / pause flip re-anchors the sampled position at ``now`` so the
     cache never extrapolates across the transition. ``Position`` itself
     never signals; the backend re-reads it. Issue #231 adds the album and
@@ -1683,6 +1776,11 @@ def _apply_properties_changed(
     rate = _rate_value(changed.get("Rate"))
     if rate is not None:
         updates["rate"] = rate
+    # The speed chips' range (#230); a bogus bound keeps the previous one.
+    for prop, field in (("MinimumRate", "minimum_rate"), ("MaximumRate", "maximum_rate")):
+        bound = _rate_value(changed.get(prop))
+        if bound is not None:
+            updates[field] = bound
     position = _position_seconds(changed.get("Position"))
     if position is not None:
         # Off-spec, but some players do signal it; take it as a sample.

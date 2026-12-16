@@ -92,7 +92,9 @@ class _RaisingMpris(FakeMprisBackend):
         super().__init__(states)
         self._error = error
 
-    async def send_command(self, row_id: str, command: str) -> None:
+    async def send_command(
+        self, row_id: str, command: str, value: float | None = None
+    ) -> None:
         raise self._error
 
     def identity(self, row_id: str) -> str | None:

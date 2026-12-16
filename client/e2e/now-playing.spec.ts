@@ -80,6 +80,31 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(region).toHaveCount(0);
   });
 
+  test("speed chips: in-range chips, a tap sets the rate and the highlight follows the daemon", async ({ page }) => {
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "now playing" }).click();
+    const region = page.getByRole("region", { name: "now playing" });
+    // Never on the list rows (#225): speed is expanded-only.
+    await expect(region.getByRole("group", { name: "Playback speed" })).toHaveCount(0);
+
+    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
+    const player = page.getByRole("region", { name: "VLC media player player" });
+    // The seed reports VLC's real range (0.032–32), so every chip fits.
+    const speed = player.getByRole("group", { name: "Playback speed" });
+    await expect(speed.getByRole("button")).toHaveText(["0.75×", "1×", "1.25×", "1.5×", "2×"]);
+    await expect(speed.getByRole("button", { name: "Speed 1×" })).toHaveAttribute("aria-pressed", "true");
+
+    // The seeded fake backend applies the daemon's clamp rule, and the
+    // media pump re-sends the row, so the highlight moves on read-back.
+    await speed.getByRole("button", { name: "Speed 1.5×" }).click();
+    await expect(speed.getByRole("button", { name: "Speed 1.5×" })).toHaveAttribute("aria-pressed", "true");
+    await expect(speed.getByRole("button", { name: "Speed 1×" })).toHaveAttribute("aria-pressed", "false");
+
+    // Put it back: the fixture daemon is shared with the other specs.
+    await speed.getByRole("button", { name: "Speed 1×" }).click();
+    await expect(speed.getByRole("button", { name: "Speed 1×" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("the playing row's progress line starts at the seeded position and advances", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "now playing" }).click();

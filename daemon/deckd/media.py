@@ -22,6 +22,14 @@ class MediaState:
     duration: float | None = None
     volume: int | None = None
     rate: float | None = None
+    # MPRIS ``MinimumRate`` / ``MaximumRate`` (issue #230): the range the
+    # expanded player's speed chips are filtered to. ``None`` when the
+    # player doesn't publish a usable (positive) bound — Firefox publishes
+    # neither. Chrome and Rhythmbox report a fixed 1/1, relayed as-is; the
+    # client shows speed only when ``minimum_rate < maximum_rate``. The VLC
+    # widget path keeps them ``None``.
+    minimum_rate: float | None = None
+    maximum_rate: float | None = None
     title: str | None = None
     artist: str | None = None
     album: str | None = None

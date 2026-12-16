@@ -3,7 +3,12 @@ import { ChevronLeft } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import { ArtSlot } from "./NowPlayingArt";
 import { isViewOnly } from "./nowplaying-gating";
-import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTransport";
+import { NowPlayingSpeed } from "./NowPlayingSpeed";
+import {
+  NowPlayingTransport,
+  type NowPlayingCommand,
+  type NowPlayingValueCommand,
+} from "./NowPlayingTransport";
 
 /** Full-screen player for one MPRIS row (issue #227, epic #225).
  *
@@ -18,7 +23,7 @@ import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTranspo
  *   [scrubber]  position + times
  *   transport   prev / −10 / play-pause / +10 / next
  *   [volume]
- *   [speed]
+ *   speed       0.75× … 2× chips, only with a real rate range (#230)
  *
  * This component is only the shell: the bracketed slots are filled by the
  * later slices of #225, each as its own sub-component dropped in on the line
@@ -32,11 +37,13 @@ type Props = {
   id: string;
   reading: MediaReading;
   onCommand: (id: string, command: NowPlayingCommand) => void;
+  /** Value-bearing commands (the speed chips' ``rate``, #230). */
+  onValueCommand?: (id: string, command: NowPlayingValueCommand, value: number) => void;
   /** ``‹ Players``: back to the list. */
   onBack: () => void;
 };
 
-export function NowPlayingExpanded({ id, reading, onCommand, onBack }: Props) {
+export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onBack }: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   // Opening the player is a view change: put focus on its primary control
   // (play-pause), as App does for the chrome views, so a keyboard / switch
@@ -82,7 +89,12 @@ export function NowPlayingExpanded({ id, reading, onCommand, onBack }: Props) {
         className="nowplaying-xtransport"
       />
       {/* #229: per-player volume (hidden for firefox.* / chromium.* players) goes here. */}
-      {/* #230: speed chips (only when MinimumRate < MaximumRate) go here. */}
+      {/* Speed chips (#230): only when MinimumRate < MaximumRate. */}
+      <NowPlayingSpeed
+        id={id}
+        reading={reading}
+        onRate={(row, rate) => onValueCommand?.(row, "rate", rate)}
+      />
     </section>
   );
 }

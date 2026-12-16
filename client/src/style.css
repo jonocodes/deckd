@@ -2142,7 +2142,7 @@ img[data-icon-source="desktop"] {
  *   [scrubber — #228]
  *   ⏮   ↺10   ( ▶/⏸ )   ↻10   ⏭
  *   [volume — #229]
- *   [speed — #230]
+ *   0.75×  1×  1.25×  1.5×  2×   (speed, in-range chips only — #230)
  *
  * Scrolls on its own when a short (landscape) surface can't fit it all.
  * ------------------------------------------------------------------------- */
@@ -2297,6 +2297,47 @@ img[data-icon-source="desktop"] {
 .nowplaying-xtransport .nowplaying-seek svg {
   width: 30px;
   height: 30px;
+}
+
+/* Speed chips (issue #230): one row of equal-width chips, only the ones
+   inside the player's rate range. The pressed chip is the current rate. */
+.nowplaying-speed {
+  display: flex;
+  gap: 6px;
+}
+
+.nowplaying-speed-chip {
+  flex: 1 1 0;
+  /* Touch target floor (issue #61). */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #2a333d;
+  border-radius: 10px;
+  background: #161b21;
+  color: #c4d2dd;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-speed-chip[aria-pressed="true"] {
+  background: #7dd3fc;
+  border-color: #7dd3fc;
+  color: #0e1720;
+}
+
+.nowplaying-speed-chip:active:not([aria-pressed="true"]):not(:disabled) {
+  background: #2a333d;
+  color: #7dd3fc;
+}
+
+/* View-only player (#232): the chips stay so the current speed reads. */
+.nowplaying-speed-chip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 /* ---------------------------------------------------------------------------

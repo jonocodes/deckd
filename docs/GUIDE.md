@@ -1250,7 +1250,8 @@ independently of the focused app: it lists every media player the
 system exposes over the session D-Bus (VLC, mpv, Spotify, Firefox
 audio, …) and gives each row a prev / play-pause / next transport.
 Tapping a row opens a full-screen player for it, with back 10 s /
-forward 10 s skips.
+forward 10 s skips and, for players that support it (VLC, mpv),
+playback-speed chips.
 It's a *chrome view* — a full-bleed panel that replaces the deck
 area — reached from the bottom chrome. It's deliberately separate
 from the VLC `media` widget (see [VLC media widgets](#vlc-media-widgets)):
@@ -1415,8 +1416,18 @@ as the row, and a view-only player gets a banner under the header.
   view) and coming back shows the list, whether you return with the
   chrome icon or the back gesture.
 
-Scrubber, per-player volume, speed and bring to
-front are being added to this view in the follow-ups of epic #225
+**Speed.** Under the transport, a row of chips — `0.75×` `1×` `1.25×`
+`1.5×` `2×` — sets the playback speed. The chip for the current speed
+is highlighted, and it moves only when the player reports the new
+speed back, so a player that ignores the change doesn't look changed.
+The row shows only when the player publishes a real speed range (MPRIS
+`MinimumRate` < `MaximumRate`), and only the chips inside that range.
+In practice that means VLC and mpv. Firefox publishes no range, and
+Chrome and Rhythmbox report a fixed 1×, so they get no chips. For web
+apps, use the deck's own speed shortcuts instead. On a view-only
+player the chips are shown but disabled.
+
+Scrubber, per-player volume and bring to front are being added to this view in the follow-ups of epic #225
 (design: [docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)).
 
 Tapping a transport button sends a typed `media_command` over the
@@ -1434,6 +1445,16 @@ position or length (a live stream), it falls back to `Seek(∓10 s)`. See
 [docs/research/mpris-capabilities.md](research/mpris-capabilities.md)
 for what each player supports. Volume and a scrubber are deferred
 follow-ups.
+
+A speed chip sends the VLC widget's value-bearing command —
+`media_command` `rate` with a `value` — keyed by the row's id. The
+daemon writes the Player's `Rate` property, clamped into the player's
+`MinimumRate`..`MaximumRate` (read fresh, or from the last known state
+if that read fails), so it never writes 0, which MPRIS treats as Pause.
+A player without a usable range is never written to: the phone gets a
+"can't change speed" notice (no Retry) instead. `media_state` carries
+the range as `minimum_rate` / `maximum_rate`, and `GET /mpris/players`
+shows them too.
 
 **Where the progress line comes from.** Each row's `media_state` carries
 `position` and `duration` in seconds (MPRIS `Position` and
@@ -1598,9 +1619,9 @@ transport), side by side and not interfering.
 - **Volume, scrubber** — each now-playing row shows the transport
   buttons and a passive progress line (#226), which only displays the
   relayed `Position` / `mpris:length`; the expanded player adds the
-  `CanSeek`-gated ±10 s skips. A draggable scrubber (`SetPosition`)
-  and a volume control are in progress under epic #225 (#228 and
-  later).
+  `CanSeek`-gated ±10 s skips and the range-gated speed chips (#230).
+  A draggable scrubber (`SetPosition`) and a volume control are in
+  progress under epic #225 (#228, #229).
 - **Per-row select / raise** — the GNOME 50 media widget calls
   MPRIS `Raise` to bring the player to the foreground when the
   card is tapped. Out of scope for v1.

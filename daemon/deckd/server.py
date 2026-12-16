@@ -2331,7 +2331,7 @@ class Server:
         # row. Auth-gated (``X-Deckd-Password``) like ``/reload``. The
         # command list is the literal set the wire protocol accepts
         # (``play-pause`` / ``next`` / ``previous`` / ``seek-back`` /
-        # ``seek-forward`` / ``raise``); anything
+        # ``seek-forward`` / ``rate`` + ``value`` / ``raise``); anything
         # else is a 400, so a bug in a caller can't invoke an arbitrary
         # D-Bus method. ``raise`` is reserved for future MPRIS Raise()
         # support and currently returns 400 (no-op).
@@ -2359,17 +2359,24 @@ class Server:
         trace = req.headers.get("X-Deckd-Trace") or new_correlation_id()
         with correlation_scope(trace):
             try:
-                await self.mpris.send_command(row_id, payload.command)
+                await self.mpris.send_command(row_id, payload.command, payload.value)
                 self.metrics.record_mpris_command(payload.command, ok=True)
                 return web.json_response(
                     {"ok": True, "row_id": row_id, "command": payload.command}
                 )
             except MprisCommandError as exc:
                 # Issue #64: a vanished row is a 404, a rejected method a
-                # 502 — both structured, rather than the old silent 200.
+                # 502 — both structured, rather than the old silent 200. A
+                # command the player can never take (``rate`` without a
+                # usable speed range, #230) is a 422.
                 self.metrics.record_mpris_command(payload.command, ok=False)
                 log.warning("MPRIS command %s on %s failed: %s", payload.command, row_id, exc)
-                status = 404 if exc.message == "player disappeared" else 502
+                if exc.message == "player disappeared":
+                    status = 404
+                elif not exc.retryable:
+                    status = 422
+                else:
+                    status = 502
                 return web.json_response({"ok": False, "error": exc.message}, status=status)
             except Exception as exc:
                 self.metrics.record_mpris_command(payload.command, ok=False)
@@ -2844,7 +2851,9 @@ class Server:
                     return
                 try:
                     await self.mpris.send_command(
-                        media_command.id.removeprefix("mpris."), media_command.command
+                        media_command.id.removeprefix("mpris."),
+                        media_command.command,
+                        media_command.value,
                     )
                     self.metrics.record_mpris_command(media_command.command, ok=True)
                 except MprisCommandError as exc:
