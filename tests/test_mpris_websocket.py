@@ -195,6 +195,43 @@ widgets:
 
 
 @requires_dbus
+async def test_control_flags_cross_websocket(tmp_path: Path) -> None:
+    """``CanControl`` / ``CanPlay`` / ``CanPause`` (issue #232) reach the
+    browser's ``media_state`` verbatim, and an unreported flag arrives as
+    ``null`` (unknown, which the client keeps live)."""
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.kiosk",
+        {
+            "PlaybackStatus": "Playing",
+            "CanControl": False,
+            "CanPlay": True,
+            "CanPause": False,
+        },
+    )
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Paused"}
+    )
+    test_server, server, bus = await _boot_mpris_websocket(tmp_path, bus)
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{test_server.port}/ws") as ws:
+            assert json.loads(await asyncio.wait_for(ws.recv(), 2))["type"] == "deck"
+            received = [json.loads(await asyncio.wait_for(ws.recv(), 2)) for _ in range(2)]
+            flags = {
+                m["id"]: (m["can_control"], m["can_play"], m["can_pause"])
+                for m in received
+                if m["type"] == "media_state"
+            }
+        assert flags == {
+            "mpris.kiosk": (False, True, False),
+            "mpris.vlc": (None, None, None),
+        }
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+@requires_dbus
 async def test_dbus_mpris_round_trips_across_websocket(tmp_path: Path) -> None:
     """End-to-end check (issue #52 acceptance criterion 7): the full
     ``DbusMprisBackend`` -> server pump -> WebSocket flow, driven by a

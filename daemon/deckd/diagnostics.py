@@ -598,6 +598,9 @@ async def build_mpris_diag(backend: "MprisBackend | None") -> dict[str, Any]:
                     "can_go_next": None,
                     "can_go_previous": None,
                     "can_seek": None,
+                    "can_control": None,
+                    "can_play": None,
+                    "can_pause": None,
                     "playing": None,
                 }
             )
@@ -620,6 +623,9 @@ async def build_mpris_diag(backend: "MprisBackend | None") -> dict[str, Any]:
                 "can_go_next": state.can_go_next,
                 "can_go_previous": state.can_go_previous,
                 "can_seek": state.can_seek,
+                "can_control": state.can_control,
+                "can_play": state.can_play,
+                "can_pause": state.can_pause,
                 "app_name": state.app_name,
             }
         )
@@ -705,7 +711,7 @@ async def build_mpris_players_snapshot(
     Returns a redacted view per row: identity fields
     (``app_name`` / ``desktop_entry``), the playback flag, the
     capability flags (``can_go_next`` / ``can_go_previous`` /
-    ``can_seek``), the playhead (``position`` as of the request,
+    ``can_seek`` / ``can_control`` / ``can_play`` / ``can_pause``), the playhead (``position`` as of the request,
     ``duration``, ``rate`` — #226), and a
     metadata age bucket (``fresh`` / ``stale``). ``art_url`` is
     intentionally NOT included — it's a server-only value the proxy
@@ -738,6 +744,9 @@ async def build_mpris_players_snapshot(
                 "can_go_next": state.can_go_next,
                 "can_go_previous": state.can_go_previous,
                 "can_seek": state.can_seek,
+                "can_control": state.can_control,
+                "can_play": state.can_play,
+                "can_pause": state.can_pause,
                 # The playhead (#226), position extrapolated to now —
                 # handy for checking a player's clock against the page.
                 "position": position_at(state, time.monotonic()),

@@ -1442,7 +1442,9 @@ class DbusMprisBackend(MprisBackend):
         ``seek-back`` / ``seek-forward`` move ∓``SEEK_STEP_SECONDS``: an
         absolute ``SetPosition`` computed from a fresh ``Position`` read
         when the player reports one, else a relative ``Seek`` (see
-        :func:`_plan_relative_seek`). Unknown *commands* are no-ops (the wire literal makes one
+        :func:`_plan_relative_seek`). ``play-pause`` is ``PlayPause``, or
+        ``Play`` for a stopped / paused player that can't pause (see
+        :func:`_play_pause_method`). Unknown *commands* are no-ops (the wire literal makes one
         impossible from a real client). A row that vanished before the
         command arrived, or a player that rejected the method, raises
         :class:`MprisCommandError` so the server can explain the failure
@@ -1467,6 +1469,8 @@ class DbusMprisBackend(MprisBackend):
             method = _COMMANDS.get(command)
             if method is None:
                 return
+            if command == "play-pause":
+                method = _play_pause_method(self._states.get(row_id))
 
         try:
             reply = await self._bus.call(
@@ -1509,6 +1513,23 @@ class DbusMprisBackend(MprisBackend):
         self._emit_diagnostic("command", row_id, {"command": command})
 
 
+def _play_pause_method(state: MediaState | None) -> str:
+    """The MPRIS method behind the ``play-pause`` button (issue #232).
+
+    ``PlayPause`` is the toggle, but the spec says it "should have no
+    effect and raise an error" when ``CanPause`` is false. A paused or
+    stopped player that can play but not pause (a live stream) still
+    shows a live Play button, so send ``Play`` — the verb the button
+    means. Everything else keeps ``PlayPause``: an unknown ``CanPause``
+    stays on the historic toggle, and a playing player that can't pause
+    has its button disabled in the browser, so a stray command there
+    surfaces the player's own error.
+    """
+    if state is not None and state.can_pause is False and state.playing is not True:
+        return "Play"
+    return "PlayPause"
+
+
 def _playback_to_playing(
     status: Any, fallback: bool | None = None
 ) -> bool | None:
@@ -1526,6 +1547,28 @@ def _playback_to_playing(
     return fallback
 
 
+# Boolean ``Can*`` Player properties relayed verbatim, as
+# ``(MPRIS property, MediaState field)``. A missing or non-bool value is
+# ``None`` (unknown), which the browser treats as live. ``CanControl`` /
+# ``CanPlay`` / ``CanPause`` are issue #232; most players hard-code them
+# to true (docs/research/mpris-capabilities.md). ``_properties_to_state``
+# names each one explicitly (typed kwargs); the signal path loops over this.
+_CAPABILITY_FLAGS: tuple[tuple[str, str], ...] = (
+    ("CanGoNext", "can_go_next"),
+    ("CanGoPrevious", "can_go_previous"),
+    ("CanSeek", "can_seek"),
+    ("CanControl", "can_control"),
+    ("CanPlay", "can_play"),
+    ("CanPause", "can_pause"),
+)
+
+
+def _flag(properties: dict[str, Any], prop: str) -> bool | None:
+    """A boolean Player property, or ``None`` when missing / mistyped."""
+    value = properties.get(prop)
+    return value if isinstance(value, bool) else None
+
+
 def _properties_to_state(
     properties: dict[str, Any],
     *,
@@ -1537,7 +1580,8 @@ def _properties_to_state(
     + issue #57's art handoff): ``PlaybackStatus``, ``Metadata.title``,
     ``Metadata.artist``, ``Metadata.artUrl`` (as a stable ``art_token``
     the client cache-busts an ``<img>`` on), ``DesktopEntry``,
-    ``CanGoNext``, ``CanGoPrevious``, ``CanSeek``, plus the playhead
+    ``CanGoNext``, ``CanGoPrevious``, ``CanSeek``, ``CanControl``,
+    ``CanPlay``, ``CanPause`` (issue #232), plus the playhead
     (issue #226): ``Position`` and ``Metadata.mpris:length`` in seconds,
     and ``Rate``, and the album / track number (issue #231):
     ``Metadata.xesam:album`` and ``Metadata.xesam:trackNumber`` (or VLC's
@@ -1579,15 +1623,12 @@ def _properties_to_state(
         album=_album(metadata),
         track_number=_track_number(metadata),
         desktop_entry=desktop_entry if isinstance(desktop_entry, str) else None,
-        can_go_next=properties.get("CanGoNext")
-        if isinstance(properties.get("CanGoNext"), bool)
-        else None,
-        can_go_previous=properties.get("CanGoPrevious")
-        if isinstance(properties.get("CanGoPrevious"), bool)
-        else None,
-        can_seek=properties.get("CanSeek")
-        if isinstance(properties.get("CanSeek"), bool)
-        else None,
+        can_go_next=_flag(properties, "CanGoNext"),
+        can_go_previous=_flag(properties, "CanGoPrevious"),
+        can_seek=_flag(properties, "CanSeek"),
+        can_control=_flag(properties, "CanControl"),
+        can_play=_flag(properties, "CanPlay"),
+        can_pause=_flag(properties, "CanPause"),
         # ``art_token`` is the cache-busting id the client stamps on
         # ``/mpris/<row>/art?token=<token>``; ``art_url`` is the URL
         # the proxy resolves server-side. Both live on the state so a
@@ -1672,12 +1713,9 @@ def _apply_properties_changed(
         art_url = _parse_mpris_art_url(metadata)
         updates["art_token"] = _art_token(art_url)
         updates["art_url"] = art_url
-    if "CanGoNext" in changed and isinstance(changed["CanGoNext"], bool):
-        updates["can_go_next"] = changed["CanGoNext"]
-    if "CanGoPrevious" in changed and isinstance(changed["CanGoPrevious"], bool):
-        updates["can_go_previous"] = changed["CanGoPrevious"]
-    if "CanSeek" in changed and isinstance(changed["CanSeek"], bool):
-        updates["can_seek"] = changed["CanSeek"]
+    for prop, field in _CAPABILITY_FLAGS:
+        if isinstance(changed.get(prop), bool):
+            updates[field] = changed[prop]
     if "DesktopEntry" in changed and isinstance(changed["DesktopEntry"], str):
         updates["desktop_entry"] = changed["DesktopEntry"]
     if len(updates) == 1:

@@ -163,7 +163,7 @@ def _jsdoc_above(out: str, field_line: str) -> str:
     generated TS (empty string when the field has none)."""
     lines = out.splitlines()
     idx = next(i for i, line in enumerate(lines) if line.strip() == field_line)
-    if lines[idx - 1].strip() != "*/":
+    if idx == 0 or lines[idx - 1].strip() != "*/":
         return ""
     start = idx - 1
     while not lines[start].strip().startswith("/**"):
@@ -175,7 +175,7 @@ def test_field_comment_attaches_to_the_field_below_it() -> None:
     """protocol.py writes field prose as a ``#`` block *above* the
     field. The JSDoc must land on that field, not on the one before it
     (the PR #236 review: ``track_number``'s comment was showing up on
-    ``album``)."""
+    ``album``; the PR #237 review: ``CanSeek``'s on ``can_go_previous``)."""
     out = _run_codegen()
     album = _jsdoc_above(out, "album?: string | null;")
     track = _jsdoc_above(out, "track_number?: number | null;")
@@ -185,9 +185,14 @@ def test_field_comment_attaches_to_the_field_below_it() -> None:
     # A constrained field keeps its constraint note alongside the prose.
     assert "constraint: gt=0" in track
     assert "Identity" in app_name
+    assert "CanSeek" in _jsdoc_above(out, "can_seek?: boolean | null;")
+    assert "CanControl" in _jsdoc_above(out, "can_control?: boolean | null;")
+    assert "CanSeek" not in _jsdoc_above(out, "can_go_previous?: boolean | null;")
+    assert "Identity" not in _jsdoc_above(out, "can_pause?: boolean | null;")
     # ``#:`` (Sphinx-style) comments lose their marker, not just the ``#``.
     trace = _jsdoc_above(out, "trace_id?: string | null;")
     assert "* When the daemon had a correlation id" in trace
+    assert "* :" not in trace
 
 
 def test_generated_output_is_parseable_typescript() -> None:

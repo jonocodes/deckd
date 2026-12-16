@@ -12,8 +12,9 @@
  *     ``desktop_entry`` brand icon to the Lucide ``Disc`` glyph when
  *     ``art_token`` is null.
  *  3. Previous / next buttons render disabled when
- *     ``can_go_previous`` / ``can_go_next`` are false; the play-pause
- *     button is always reactive. A click sends the right
+ *     ``can_go_previous`` / ``can_go_next`` are false; play-pause only
+ *     when ``can_play`` / ``can_pause`` forbid its action, and everything
+ *     when ``can_control`` is false (#232). A click sends the right
  *     ``media_command`` shape with the row id and the right command.
  *  4. Empty state: when no rows exist and ``empty_state === "show"``,
  *     a "Nothing playing" row renders; when
@@ -564,5 +565,134 @@ describe("NowPlayingCell — expanded player", () => {
     await waitFor(() =>
       expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Open Spotify/),
     );
+  });
+});
+
+/** CanControl / CanPlay / CanPause (issue #232). The rules themselves are
+ * unit-tested in ``nowplaying-gating.test.ts``; these check the row and the
+ * expanded player both honour them. */
+describe("NowPlayingCell — control flags", () => {
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/");
+  });
+
+  const KIOSK = row("mpris.kiosk", true, {
+    app_name: "Kiosk player",
+    can_control: false,
+    can_seek: true,
+    can_play: true,
+    can_pause: true,
+  });
+
+  function buttonsIn(el: HTMLElement, names: string[]) {
+    return names.map((name) => within(el).getByRole("button", { name }));
+  }
+
+  it("CanControl false: the row is view-only, every transport button disabled", () => {
+    const onCommand = vi.fn();
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.kiosk": KIOSK, "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC" }) }}
+        onCommand={onCommand}
+      />,
+    );
+    const [kiosk, vlc] = screen.getAllByRole("listitem");
+    expect(within(kiosk).getByText("view only")).toBeTruthy();
+    for (const b of buttonsIn(kiosk, ["Previous", "Pause", "Next"])) {
+      expect(b.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(b);
+    }
+    expect(onCommand).not.toHaveBeenCalled();
+    // The open target names it for screen readers too, and still opens.
+    expect(within(kiosk).getByRole("button", { name: /^Open Kiosk player.*view only/ })).toBeTruthy();
+    // Other rows are unaffected.
+    expect(within(vlc).queryByText("view only")).toBeNull();
+    for (const b of buttonsIn(vlc, ["Previous", "Pause", "Next"])) {
+      expect(b.hasAttribute("disabled")).toBe(false);
+    }
+  });
+
+  it("shows the view-only marker even when the player publishes no app_name", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.kiosk": { ...KIOSK, app_name: null } }}
+        onCommand={vi.fn()}
+      />,
+    );
+    const [kiosk] = screen.getAllByRole("listitem");
+    expect(within(kiosk).getByText("view only")).toBeTruthy();
+  });
+
+  it("CanControl false: the expanded player shows a banner and disables its transport", () => {
+    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": KIOSK }} onCommand={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Open Kiosk player/ }));
+    const player = screen.getByRole("region", { name: "Kiosk player player" });
+    expect(within(player).getByRole("note").textContent).toMatch(/view-only/i);
+    const names = ["Previous", "Back 10 seconds", "Pause", "Forward 10 seconds", "Next"];
+    for (const b of buttonsIn(player, names)) expect(b.hasAttribute("disabled")).toBe(true);
+    // ‹ Players stays live: navigation isn't control.
+    expect(within(player).getByRole("button", { name: "Back to players" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("CanControl false: opening still moves focus into the player (‹ Players)", async () => {
+    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": KIOSK }} onCommand={vi.fn()} />);
+    const open = screen.getByRole("button", { name: /^Open Kiosk player/ });
+    open.focus();
+    fireEvent.click(open);
+    // Play-pause is disabled, so focus falls back to the back button
+    // rather than dropping to <body> when the row's button unmounts.
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to players"),
+    );
+  });
+
+  it("no banner when CanControl is true or unknown", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC", can_control: true }) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("view only")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open VLC/ }));
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("disables play-pause when the action it would take isn't allowed", () => {
+    const states = {
+      // Playing, can't pause: the button would pause, so it's disabled.
+      "mpris.a": row("mpris.a", true, { can_pause: false }),
+      // Paused, can't play: the button would play, so it's disabled.
+      "mpris.b": row("mpris.b", false, { can_play: false }),
+      // Paused, can't pause: the button would play, which is allowed (the
+      // daemon sends Play, not PlayPause, which the spec has fail here).
+      "mpris.c": row("mpris.c", false, { can_pause: false }),
+    };
+    render(<NowPlayingCell widget={WIDGET} states={states} onCommand={vi.fn()} />);
+    const [a, b, c] = screen.getAllByRole("listitem");
+    expect(within(a).getByRole("button", { name: "Pause" }).hasAttribute("disabled")).toBe(true);
+    expect(within(b).getByRole("button", { name: "Play" }).hasAttribute("disabled")).toBe(true);
+    expect(within(c).getByRole("button", { name: "Play" }).hasAttribute("disabled")).toBe(false);
+    // Only play-pause: previous / next stay live.
+    expect(within(a).getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("re-enables play-pause when a state change makes the action allowed", () => {
+    const states = { "mpris.a": row("mpris.a", true, { app_name: "A", can_pause: false }) };
+    const view = render(<NowPlayingCell widget={WIDGET} states={states} onCommand={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Open A/ }));
+    expect(screen.getByRole("button", { name: "Pause" }).hasAttribute("disabled")).toBe(true);
+    view.rerender(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.a": { ...states["mpris.a"], playing: false } }}
+        onCommand={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Play" }).hasAttribute("disabled")).toBe(false);
   });
 });

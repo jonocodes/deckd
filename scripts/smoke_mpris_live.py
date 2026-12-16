@@ -43,9 +43,10 @@ def _build_player_interfaces():
     """The two MPRIS interfaces the backend reads: the root's
     ``Identity`` and the Player's ``PlaybackStatus`` / ``Metadata`` (incl.
     album and VLC's string ``xesam:tracknumber``, #231) /
-    ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``Position`` /
+    ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``CanControl`` /
+    ``CanPlay`` / ``CanPause`` (#232) / ``Position`` /
     ``Rate``, the ``Seeked`` signal (#226), plus
-    ``Seek`` / ``SetPosition`` methods that record what they receive so
+    ``Play`` / ``PlayPause`` / ``Seek`` / ``SetPosition`` methods that record what they receive so
     the ±10 s skips can be checked over the real wire. ``position_known``
     toggles whether Position / length / trackid are published, which
     decides between deckd's SetPosition and Seek paths. dbus_fast serves the
@@ -70,6 +71,22 @@ def _build_player_interfaces():
             self.position_known = True
             # The payload the next ``Seeked`` emission carries.
             self.seeked_to_us = 0
+            # #232: distinct values so a mix-up between the three flags
+            # shows. ``can_control`` is flipped later and announced with
+            # a real ``PropertiesChanged``.
+            self.can_control = True
+            # Flipped to "Paused" late in the run to drive the Play path.
+            self.playback_status = "Playing"
+            # Transport methods the play-pause button reached (#232).
+            self.transport_calls: list[str] = []
+
+        @method()
+        def Play(self) -> "":  # type: ignore[name-defined]
+            self.transport_calls.append("Play")
+
+        @method()
+        def PlayPause(self) -> "":  # type: ignore[name-defined]
+            self.transport_calls.append("PlayPause")
 
         @method()
         def Seek(self, offset: "x") -> "":  # type: ignore[name-defined]
@@ -93,7 +110,7 @@ def _build_player_interfaces():
 
         @dbus_property(access=PropertyAccess.READ)
         def PlaybackStatus(self) -> "s":  # type: ignore[name-defined]
-            return "Playing"
+            return self.playback_status
 
         @dbus_property(access=PropertyAccess.READ)
         def Metadata(self) -> "a{sv}":  # type: ignore[name-defined]
@@ -119,6 +136,18 @@ def _build_player_interfaces():
         @dbus_property(access=PropertyAccess.READ)
         def CanSeek(self) -> "b":  # type: ignore[name-defined]
             return True
+
+        @dbus_property(access=PropertyAccess.READ)
+        def CanControl(self) -> "b":  # type: ignore[name-defined]
+            return self.can_control
+
+        @dbus_property(access=PropertyAccess.READ)
+        def CanPlay(self) -> "b":  # type: ignore[name-defined]
+            return True
+
+        @dbus_property(access=PropertyAccess.READ)
+        def CanPause(self) -> "b":  # type: ignore[name-defined]
+            return False
 
     return Root(), Player()
 
@@ -178,6 +207,12 @@ async def _run() -> int:
                     )
                 if state.can_seek is not True:
                     failures.append(f"expected can_seek=True, got {state.can_seek!r}")
+                # Control flags (#232), published as True / True / False.
+                flags = (state.can_control, state.can_play, state.can_pause)
+                if flags != (True, True, False):
+                    failures.append(
+                        f"expected can_control/can_play/can_pause (True, True, False), got {flags}"
+                    )
                 # Playhead (#226): Position / mpris:length (µs) arrive as
                 # seconds, Rate as-is.
                 expected_playhead = (
@@ -208,6 +243,25 @@ async def _run() -> int:
                 failures.append(
                     f"expected position {SEEKED_TO_US / 1e6} after Seeked, got "
                     f"{getattr(seeked_state, 'position', None)}"
+                )
+            # A ``CanControl`` flip announced by a real PropertiesChanged
+            # reaches the cache (#232): the row goes view-only.
+            player_iface.can_control = False
+            player_iface.emit_properties_changed({"CanControl": False})
+            control_state = None
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                control_state = await backend.read_state(ROW_SUFFIX)
+                if control_state is not None and control_state.can_control is False:
+                    break
+            print(
+                "after PropertiesChanged(CanControl=false) -> can_control "
+                f"{getattr(control_state, 'can_control', None)}"
+            )
+            if control_state is None or control_state.can_control is not False:
+                failures.append(
+                    "expected can_control=False after PropertiesChanged, got "
+                    f"{getattr(control_state, 'can_control', None)!r}"
                 )
             # Known position: the ±10 s skips become absolute SetPosition
             # calls deckd computes from a fresh Position read.
@@ -244,6 +298,27 @@ async def _run() -> int:
                 failures.append(
                     f"expected Seek offsets [-10000000, 10000000], got {player_iface.seeks}"
                 )
+            # Paused + CanPause=false (#232): PlayPause would be refused
+            # per the spec, so the play-pause button must reach Play.
+            player_iface.playback_status = "Paused"
+            player_iface.emit_properties_changed({"PlaybackStatus": "Paused"})
+            paused_state = None
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                paused_state = await backend.read_state(ROW_SUFFIX)
+                if paused_state is not None and paused_state.playing is False:
+                    break
+            if paused_state is None or paused_state.playing is not False:
+                failures.append(
+                    "expected playing=False after PropertiesChanged(Paused), got "
+                    f"{getattr(paused_state, 'playing', None)!r}"
+                )
+            await backend.send_command(ROW_SUFFIX, "play-pause")
+            print(f"paused, can't pause: play-pause reached {player_iface.transport_calls}")
+            if player_iface.transport_calls != ["Play"]:
+                failures.append(
+                    f"expected play-pause to call Play, got {player_iface.transport_calls}"
+                )
             # The player quits: releasing the name must drop the row via a
             # live NameOwnerChanged, which is what the server's removal
             # frame (``available: false``) keys off (#227).
@@ -265,7 +340,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, playhead and seeks, and dropped it on quit")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks and play-pause, and dropped it on quit")
     return 0
 
 

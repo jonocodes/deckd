@@ -26,6 +26,9 @@ const VLC: MediaReading = {
   can_go_next: true,
   can_go_previous: true,
   can_seek: true,
+  can_control: true,
+  can_play: true,
+  can_pause: true,
 };
 
 /** Playing, every transport button live, with the ``Album · Track N`` line
@@ -79,6 +82,29 @@ export const LongTitleNoAppName: Story = () => (
         track_number: null,
         app_name: null,
         desktop_entry: "firefox",
+      }}
+      onCommand={noop}
+      onBack={noop}
+    />
+  </div>
+);
+
+/** ``CanControl = false`` (issue #232): a banner under the header, and every
+ * control disabled. ``‹ Players`` stays live. */
+export const ViewOnly: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded
+      id="mpris.kiosk"
+      reading={{
+        ...VLC,
+        id: "mpris.kiosk",
+        title: "Lobby loop",
+        artist: "Signage",
+        app_name: "Kiosk player",
+        desktop_entry: null,
+        can_control: false,
+        can_play: false,
+        can_pause: false,
       }}
       onCommand={noop}
       onBack={noop}

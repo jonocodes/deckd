@@ -1356,8 +1356,13 @@ header are three slots:
 - **Transport** (right) — previous / play-pause / next buttons. The
   play-pause icon follows `PlaybackStatus`; previous and next are
   present but become non-reactive when the underlying player reports
-  `CanGoPrevious == false` / `CanGoNext == false`. Play-pause is
-  always reactive. The row's buttons act in place.
+  `CanGoPrevious == false` / `CanGoNext == false`. Play-pause becomes
+  non-reactive only when the action it would take isn't allowed:
+  `CanPause == false` while playing, `CanPlay == false` while paused or
+  stopped. A paused or stopped player that can play but not pause (a
+  live stream) is sent `Play` rather than `PlayPause`, since the MPRIS
+  spec has `PlayPause` fail when `CanPause` is false. The row's buttons
+  act in place.
 - **Progress line** (along the row's bottom edge) — a thin, passive
   bar showing how far into the track the player is. It appears only
   when the player reports a track length (`mpris:length > 0`), so a
@@ -1368,6 +1373,15 @@ header are three slots:
 The view is always this list, even with a single player, so a paused
 player can be started straight from it.
 
+A player that reports `CanControl == false` is **view-only**: its row
+shows a small "view only" tag after the app name and every transport
+button is non-reactive. It still opens the expanded player, which shows a
+"view-only" banner with every control disabled. As with the other
+capability flags, a player that doesn't report a flag keeps its controls
+live. Nearly every player hard-codes these flags to true (see
+[`docs/research/mpris-capabilities.md`](research/mpris-capabilities.md)),
+so in practice this rarely changes what you see.
+
 #### Expanded player
 
 Tapping a row's app name, art or title opens a **full-screen player**
@@ -1376,7 +1390,9 @@ button and the app name, big cover art (same proxy as the row), the
 title and artist, an `Album · Track 3` line, and a larger transport:
 previous / back 10 s / play-pause / forward 10 s / next. The two 10 s skips become
 non-reactive when the player reports `CanSeek == false` (e.g. a live
-stream); a player that doesn't report `CanSeek` keeps them live.
+stream); a player that doesn't report `CanSeek` keeps them live. The
+transport follows the same `CanControl` / `CanPlay` / `CanPause` rules
+as the row, and a view-only player gets a banner under the header.
 
 - The album / track line drops whichever part the player didn't
   publish, and disappears when it published neither. The album is
@@ -1502,7 +1518,7 @@ The forwarded state subset is the documented one: `PlaybackStatus`,
 `mpris:artUrl` (hashed into a stable
 `art_token` the client stamps on the cover-art proxy, see [Album
 art](#album-art)), `DesktopEntry`, `CanGoNext`, `CanGoPrevious`,
-`CanSeek` from
+`CanSeek`, `CanControl`, `CanPlay`, `CanPause` from
 the Player interface, plus `Identity` (the `app_name` header) from
 the root `org.mpris.MediaPlayer2` interface — a separate `GetAll`
 fetched once per player and cached, since the name is stable for a

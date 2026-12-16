@@ -11,6 +11,9 @@
     "rate": 1,
     "can_go_next": true,
     "can_go_previous": true,
-    "can_seek": true
+    "can_seek": true,
+    "can_control": true,
+    "can_play": true,
+    "can_pause": true
   }
 }
