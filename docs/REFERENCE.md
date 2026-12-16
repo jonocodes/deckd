@@ -120,7 +120,7 @@ All are read-only and unauthenticated unless noted.
 | `GET /metrics` | Prometheus text-format scrape target. Counters: `deckd_actions_total{primitive,outcome}`, `deckd_dbus_calls*`, `deckd_deck_reloads*`, `deckd_ws_sessions_active`, `deckd_mpris_*`, etc. |
 | `GET /decks` | Enumeration of every loaded deck with safe widget summaries (id, kind, label, grid, `has_action`; no raw shell/dbus/url/text command bodies). |
 | `GET /actions/recent?limit=N` | Bounded ring buffer of recent action attempts (id, outcome, timestamp; no command text). Default 64. |
-| `GET /mpris/players` | Redacted MPRIS player snapshot: playback and capability flags, plus `position` (seconds, as of the request), `duration`, `rate` and its `minimum_rate` / `maximum_rate` range, and `raise` — how the bring-to-front command would reach the player right now (`"window"`, `"mpris"` or `null`). |
+| `GET /mpris/players` | Redacted MPRIS player snapshot: playback and capability flags, plus `position` (seconds, as of the request), `duration`, `rate` and its `minimum_rate` / `maximum_rate` range, `volume` (0–100; `null` when unreported or for a browser player), and `raise` — how the bring-to-front command would reach the player right now (`"window"`, `"mpris"` or `null`). |
 | `GET /mpris/events/recent?limit=N` | Bounded ring buffer of MPRIS subsystem events. Default 64. |
 | `POST /reload` | **Auth.** Reload all decks on disk, push to clients. |
 | `POST /deck/<id>` | **Auth.** Force-switch all clients to the named deck (runtime override, not sticky; singular `/deck` to distinguish from the write API below). |
@@ -193,7 +193,7 @@ Primary development operations. Run `just` (no args) to list all available recip
 - Client chrome: app badge, connection indicator, manual-control toggle, media icon, settings.
 - Scroll strip (persistent right-side jogstrip with release momentum, per-deck disable).
 - Manual control mode: combined trackpad + keyboard passthrough (IME → evdev).
-- Now playing (chrome view with per-player transport, a progress line per track, album art proxy, passive playback indicator; tap a player for a full-screen view with a position scrubber, ±10 s skips and, on VLC / mpv, speed chips).
+- Now playing (chrome view with per-player transport, a progress line per track, album art proxy, passive playback indicator; tap a player for a full-screen view with a position scrubber, ±10 s skips, per-player volume and, on VLC / mpv, speed chips).
 - VLC media widget (HTTP-backed live state, album art proxy).
 - Live `meter` / `stats` widgets (`cpu_percent`, `mem_percent`, `swap_percent`, `disk_percent` sensors).
 - Deck hot-reload (watches `decks/` directory; bad YAML surfaces as diagnostic on client).

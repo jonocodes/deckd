@@ -1422,6 +1422,16 @@ banner under the header.
   `Track 3`); 0 (Rhythmbox's "unknown") or anything unparsable is
   hidden. Browsers and mpv never send a track number. The list rows
   don't show either.
+
+Below the transport is a **volume slider** for that player's own
+volume (MPRIS `Volume`), not the system volume. It shows only when the
+player reports `Volume`, and never for browser players (Firefox, and
+Chrome / Chromium and the other Chromium browsers): Chrome's value is a
+constant and it ignores writes, and Firefox can't report a page's
+volume and un-mutes the tab on a write. So a YouTube tab has no slider;
+use the page's own control or the system volume. The slider follows
+volume changes made in the player itself.
+
 - The player follows its row by id, so track changes and play/pause
   update it live. If the player quits while open, the view drops back
   to the list within about a second. The daemon notices the player
@@ -1490,8 +1500,9 @@ disabled, like the rest of its controls. Things to know:
   window was in order and the rest came in stacking or creation order,
   so a browser could bring forward a window buried at the back.
 
-Per-player volume is being added to this view in the follow-ups of epic #225
-(design: [docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)).
+The view's design is in
+[docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)
+(epic #225).
 
 Tapping a transport button sends a typed `media_command` over the
 existing WebSocket — `play-pause` / `next` / `previous` /
@@ -1524,7 +1535,7 @@ position" error toast with no Retry. If the daemon can't read the
 player's properties at all (a busy player, a D-Bus timeout) the toast
 says "couldn't read the player's position" and offers Retry. See
 [docs/research/mpris-capabilities.md](research/mpris-capabilities.md)
-for what each player supports. Per-player volume is a follow-up.
+for what each player supports.
 
 A speed chip sends the VLC widget's value-bearing command —
 `media_command` `rate` with a `value` — keyed by the row's id. The
@@ -1535,6 +1546,24 @@ A player without a usable range is never written to: the phone gets a
 "can't change speed" notice (no Retry) instead. `media_state` carries
 the range as `minimum_rate` / `maximum_rate`, and `GET /mpris/players`
 shows them too.
+
+**How per-player volume works.** The row's `media_state` carries
+`volume` 0–100, the same field the VLC widget uses: MPRIS `Volume`
+(1.0 = full) × 100, rounded. VLC reports its stream volume, which can go
+above 1.0; that shows as 100. Dragging the slider sends the existing
+`media_command` `volume` with a `value` (at most ~10 a second while the
+finger moves, and always the last value). The daemon writes
+`Volume = value / 100`, clamped to 0–1 (mpv silently ignores a value
+outside that range), then reads `Volume` back and sends what the player
+actually did. Several players reply OK and change nothing, so the reply
+is not trusted. The slider holds the value you picked until the daemon
+confirms it, or for 1.5 s, then shows the daemon's value. A change made
+in the player arrives as a `PropertiesChanged` signal and moves the
+slider. The daemon decides the browser rule from the bus name
+(`org.mpris.MediaPlayer2.firefox.*` / `.chromium.*`): those rows never
+carry a `volume`, and a `volume` command for one is dropped without
+touching D-Bus. `GET /mpris/players` shows each row's `volume` for
+checking a player by hand.
 
 **Where the progress line comes from.** Each row's `media_state` carries
 `position` and `duration` in seconds (MPRIS `Position` and
@@ -1696,11 +1725,6 @@ transport), side by side and not interfering.
 
 #### Future follow-ups
 
-- **Volume** — each now-playing row shows the transport buttons and a
-  passive progress line (#226); the expanded player adds the
-  `CanSeek`-gated ±10 s skips, the length-gated position scrubber
-  (#228) and the range-gated speed chips (#230). A per-player volume
-  control is in progress under epic #225 (#229).
 - **Raise from the list** — the GNOME 50 media widget calls MPRIS
   `Raise` when a card is tapped. In deckd a row tap opens the expanded
   player, whose header app name does the raise (#233, above).
