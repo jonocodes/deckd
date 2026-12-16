@@ -271,23 +271,6 @@ async def _run() -> int:
                     failures.append(
                         f"expected desktop_entry {DESKTOP_ENTRY!r}, got {state.desktop_entry!r}"
                     )
-            # Bring to front (#233): the window-matching hints come from the
-            # root interface plus the bus owner's pid — this very process.
-            hints = await backend.window_hints(ROW_SUFFIX)
-            print(f"window_hints({ROW_SUFFIX!r}) -> {hints}")
-            expected_hints = (DESKTOP_ENTRY, "deckd smoke player", True, os.getpid())
-            got_hints = (
-                (hints.desktop_entry, hints.identity, hints.can_raise, hints.pid)
-                if hints is not None
-                else None
-            )
-            if got_hints != expected_hints:
-                failures.append(f"expected window hints {expected_hints}, got {got_hints}")
-            # The MPRIS fallback: ``raise`` calls the root ``Raise``.
-            await backend.send_command(ROW_SUFFIX, "raise")
-            print(f"player received Raise x{root_iface.raises}")
-            if root_iface.raises != 1:
-                failures.append(f"expected one Raise call, got {root_iface.raises}")
                 # Playhead (#226): Position / mpris:length (µs) arrive as
                 # seconds, Rate as-is.
                 expected_playhead = (
@@ -305,6 +288,23 @@ async def _run() -> int:
                     failures.append(
                         f"expected minimum/maximum rate {(MIN_RATE, MAX_RATE)}, got {rate_range}"
                     )
+            # Bring to front (#233): the window-matching hints come from the
+            # root interface plus the bus owner's pid — this very process.
+            hints = await backend.window_hints(ROW_SUFFIX)
+            print(f"window_hints({ROW_SUFFIX!r}) -> {hints}")
+            expected_hints = (DESKTOP_ENTRY, "deckd smoke player", True, os.getpid())
+            got_hints = (
+                (hints.desktop_entry, hints.identity, hints.can_raise, hints.pid)
+                if hints is not None
+                else None
+            )
+            if got_hints != expected_hints:
+                failures.append(f"expected window hints {expected_hints}, got {got_hints}")
+            # The MPRIS fallback: ``raise`` calls the root ``Raise``.
+            await backend.send_command(ROW_SUFFIX, "raise")
+            print(f"player received Raise x{root_iface.raises}")
+            if root_iface.raises != 1:
+                failures.append(f"expected one Raise call, got {root_iface.raises}")
             # ``Seeked`` is Position's only change signal: emit one over the
             # real bus and check the backend resyncs from its payload.
             # ``Position`` deliberately still reads 30 s, so landing on the
