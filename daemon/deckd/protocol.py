@@ -145,6 +145,12 @@ class MediaStateMessage(BaseModel):
     duration: float | None = Field(default=None, ge=0)
     volume: int | None = Field(default=None, ge=0, le=100)
     rate: float | None = Field(default=None, gt=0)
+    # MPRIS ``MinimumRate`` / ``MaximumRate`` (issue #230). The expanded
+    # player shows speed chips only when both are present and
+    # ``minimum_rate < maximum_rate``, and only the chips inside the range.
+    # ``None`` for the VLC widget path and for players without a range.
+    minimum_rate: float | None = Field(default=None, gt=0)
+    maximum_rate: float | None = Field(default=None, gt=0)
     title: str | None = None
     artist: str | None = None
     album: str | None = None
@@ -671,7 +677,9 @@ class MprisCommandRequest(BaseModel):
     """Body for ``POST /mpris/{row}/command`` (issue #72).
 
     Only ``play-pause``, ``next``, ``previous``, ``seek-back`` and
-    ``seek-forward`` (±10 s) are dispatched to the MPRIS backend — the dispatch table is intentionally small enough
+    ``seek-forward`` (±10 s), plus ``rate`` with a ``value`` (the
+    playback speed, clamped to the player's range — #230), are
+    dispatched to the MPRIS backend — the dispatch table is intentionally small enough
     that a bug or a typo in the wire shape can't invoke arbitrary
     D-Bus methods. ``raise`` is accepted at the validation layer
     (the spec's acceptance criterion mentions it) but currently
@@ -681,7 +689,16 @@ class MprisCommandRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    command: Literal["play-pause", "next", "previous", "seek-back", "seek-forward", "raise"]
+    command: Literal["play-pause", "next", "previous", "seek-back", "seek-forward", "rate", "raise"]
+    value: float | None = None
+
+    @model_validator(mode="after")
+    def validate_value(self) -> "MprisCommandRequest":
+        if self.command == "rate" and self.value is None:
+            raise ValueError("mpris command rate requires a value")
+        if self.command != "rate" and self.value is not None:
+            raise ValueError(f"mpris command {self.command} does not accept a value")
+        return self
 
 
 ClientMessage = Annotated[

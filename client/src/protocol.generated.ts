@@ -175,6 +175,14 @@ export type MediaStateMessage = {
    * constraint: gt=0
    */
   rate?: number | null;
+  /**
+   * constraint: gt=0
+   */
+  minimum_rate?: number | null;
+  /**
+   * constraint: gt=0
+   */
+  maximum_rate?: number | null;
 
   title?: string | null;
 
@@ -785,7 +793,9 @@ export type DisableEventsMessage = {
  * Body for ``POST /mpris/{row}/command`` (issue #72).
  *
  *     Only ``play-pause``, ``next``, ``previous``, ``seek-back`` and
- *     ``seek-forward`` (±10 s) are dispatched to the MPRIS backend — the dispatch table is intentionally small enough
+ *     ``seek-forward`` (±10 s), plus ``rate`` with a ``value`` (the
+ *     playback speed, clamped to the player's range — #230), are
+ *     dispatched to the MPRIS backend — the dispatch table is intentionally small enough
  *     that a bug or a typo in the wire shape can't invoke arbitrary
  *     D-Bus methods. ``raise`` is accepted at the validation layer
  *     (the spec's acceptance criterion mentions it) but currently
@@ -795,7 +805,9 @@ export type DisableEventsMessage = {
  */
 export type MprisCommandRequest = {
 
-  command: "play-pause" | "next" | "previous" | "seek-back" | "seek-forward" | "raise";
+  command: "play-pause" | "next" | "previous" | "seek-back" | "seek-forward" | "rate" | "raise";
+
+  value?: number | null;
 };
 
 export type ClientMessage = HelloMessage | PressMessage | JogMessage | JogEndMessage | PadMessage | PadTapMessage | PadDragMessage | TypeMessage | KeyMessage | MediaCommandMessage | SelectViewMessage | ClearViewMessage | RaiseWindowMessage | EnableEventsMessage | DisableEventsMessage | ConfirmResponseMessage;

@@ -185,6 +185,30 @@ class FakeDbusBus:
             return _ok(signature="v", body=[value])
 
         if (
+            record["interface"] == PROPERTIES_INTERFACE
+            and record["member"] == "Set"
+        ):
+            # ``Properties.Set(interface, name, value)`` — the speed
+            # chips' ``Rate`` write (#230). ``player_methods`` sees it as
+            # member ``"Set"``; an accepted write is stored, so a later
+            # GetAll / Get reads it back like a real player.
+            if self.player_methods is not None and not self.player_methods(
+                record["destination"], "Set"
+            ):
+                return Message(
+                    message_type=MessageType.ERROR,
+                    reply_serial=message.serial or 1,
+                    error_name="org.freedesktop.DBus.Error.NotSupported",
+                    body=["synthetic failure"],
+                )
+            interface, name, value = (record["body"] + ["", "", None])[:3]
+            if interface == PLAYER_INTERFACE:
+                self._properties.setdefault(record["destination"], {})[name] = getattr(
+                    value, "value", value
+                )
+            return _ok()
+
+        if (
             record["interface"] == PLAYER_INTERFACE
             and record["member"] in {"Play", "Pause", "PlayPause", "Next", "Previous", "Seek", "SetPosition"}
         ):
