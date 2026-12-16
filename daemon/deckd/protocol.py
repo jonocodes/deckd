@@ -143,6 +143,10 @@ class MediaStateMessage(BaseModel):
     playing: bool | None = None
     position: float | None = Field(default=None, ge=0)
     duration: float | None = Field(default=None, ge=0)
+    # 0..100. For an ``mpris.*`` row it is the player's own MPRIS
+    # ``Volume`` x 100 (capped at 100; issue #229), ``None`` when the
+    # player reports none or is a browser (``firefox.*`` / ``chromium.*``),
+    # whose volume is hidden on purpose.
     volume: int | None = Field(default=None, ge=0, le=100)
     rate: float | None = Field(default=None, gt=0)
     # MPRIS ``MinimumRate`` / ``MaximumRate`` (issue #230). The expanded
@@ -563,7 +567,9 @@ class MediaCommandMessage(BaseModel):
     # ±10 s skips, value-less like the rest of the MPRIS transport.
     # ``raise`` brings an ``mpris.*`` row's player to the front (#233):
     # deckd's own window raise, else MPRIS ``Raise``; refused while the
-    # screen is locked. Ignored for any other id.
+    # screen is locked. ``volume`` (0..100) also drives an ``mpris.*`` row's
+    # own volume (issue #229); the daemon clamps it and refuses browser
+    # rows. ``raise`` is ignored for any other id.
     command: Literal[
         "volume", "seek", "rate", "play-pause", "next", "previous",
         "seek-back", "seek-forward", "raise",

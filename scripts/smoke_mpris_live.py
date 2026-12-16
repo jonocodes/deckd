@@ -29,6 +29,9 @@ import os
 # The synthetic player advertises this bus-name suffix; the backend
 # surfaces MPRIS players keyed by the suffix after the well-known prefix.
 ROW_SUFFIX = "deckdsmoke"
+# A second synthetic player under a browser bus name, whose volume deckd
+# must hide and never write (#229).
+BROWSER_SUFFIX = "firefox.instance_deckdsmoke"
 TRACK_TITLE = "Live Smoke Track"
 TRACK_ARTIST = "The Live Bus"
 TRACK_ALBUM = "Smoke Signals"
@@ -42,6 +45,7 @@ SEEKED_TO_US = 95_250_000
 MIN_RATE = 0.032
 MAX_RATE = 32.0
 DESKTOP_ENTRY = "org.deckd.SmokePlayer"
+START_VOLUME = 0.7
 
 
 def _build_player_interfaces():
@@ -55,7 +59,9 @@ def _build_player_interfaces():
     the ``Seeked`` signal (#226), plus
     ``Play`` / ``PlayPause`` / ``Seek`` / ``SetPosition`` methods that record
     what they receive so the ±10 s skips, the scrubber (#228), play-pause
-    and the speed writes can be checked over the real wire;
+    and the speed writes can be checked over the real wire. ``Volume`` is
+    read-write (#229) and records every write; ``honour_volume`` off
+    makes it reply OK and keep its old value, like Chrome.
     ``trackid_type`` publishes the trackid as ``o`` or ``s``. ``position_known``
     toggles whether Position / length / trackid are published, which
     decides between deckd's SetPosition and Seek paths. dbus_fast serves the
@@ -112,6 +118,9 @@ def _build_player_interfaces():
             self.transport_calls: list[str] = []
             self.rate = 1.0
             self.rate_writes: list[float] = []
+            self.volume = START_VOLUME
+            self.volume_writes: list[float] = []
+            self.honour_volume = True
 
         @method()
         def Play(self) -> "":  # type: ignore[name-defined]
@@ -120,6 +129,16 @@ def _build_player_interfaces():
         @method()
         def PlayPause(self) -> "":  # type: ignore[name-defined]
             self.transport_calls.append("PlayPause")
+
+        @dbus_property()
+        def Volume(self) -> "d":  # type: ignore[name-defined]
+            return self.volume
+
+        @Volume.setter
+        def Volume(self, value: "d") -> None:  # type: ignore[name-defined]
+            self.volume_writes.append(value)
+            if self.honour_volume:
+                self.volume = value
 
         @method()
         def Seek(self, offset: "x") -> "":  # type: ignore[name-defined]
@@ -220,6 +239,11 @@ async def _run() -> int:
     player_bus.export("/org/mpris/MediaPlayer2", root_iface)
     player_bus.export("/org/mpris/MediaPlayer2", player_iface)
     await player_bus.request_name(f"org.mpris.MediaPlayer2.{ROW_SUFFIX}")
+    browser_bus = await MessageBus(bus_type=BusType.SESSION).connect()
+    browser_root, browser_iface = _build_player_interfaces()
+    browser_bus.export("/org/mpris/MediaPlayer2", browser_root)
+    browser_bus.export("/org/mpris/MediaPlayer2", browser_iface)
+    await browser_bus.request_name(f"org.mpris.MediaPlayer2.{BROWSER_SUFFIX}")
     print(f"published synthetic player org.mpris.MediaPlayer2.{ROW_SUFFIX}")
 
     # 2. Drive the *production* backend against the live bus.
@@ -476,6 +500,71 @@ async def _run() -> int:
                 failures.append(
                     f"expected play-pause to call Play, got {player_iface.transport_calls}"
                 )
+            # Volume (#229): read as 0..100, written as a clamped 0..1
+            # ``Properties.Set``, and re-read rather than trusted.
+            volume_state = await backend.read_state(ROW_SUFFIX)
+            print(f"volume read -> {getattr(volume_state, 'volume', None)}")
+            if volume_state is None or volume_state.volume != round(START_VOLUME * 100):
+                failures.append(
+                    f"expected volume {round(START_VOLUME * 100)}, got "
+                    f"{getattr(volume_state, 'volume', None)}"
+                )
+            await backend.send_command(ROW_SUFFIX, "volume", 35)
+            await backend.send_command(ROW_SUFFIX, "volume", 150)
+            print(f"player received Volume writes: {player_iface.volume_writes}")
+            if player_iface.volume_writes != [0.35, 1.0]:
+                failures.append(
+                    f"expected Volume writes [0.35, 1.0], got {player_iface.volume_writes}"
+                )
+            written = await backend.read_state(ROW_SUFFIX)
+            if written is None or written.volume != 100:
+                failures.append(
+                    f"expected read-back volume 100, got {getattr(written, 'volume', None)}"
+                )
+            # A player that replies OK and ignores the write keeps showing
+            # its real volume.
+            player_iface.honour_volume = False
+            await backend.send_command(ROW_SUFFIX, "volume", 10)
+            ignored = await backend.read_state(ROW_SUFFIX)
+            print(f"after an ignored write -> volume {getattr(ignored, 'volume', None)}")
+            if ignored is None or ignored.volume != 100:
+                failures.append(
+                    f"expected volume to stay 100 after an ignored write, got "
+                    f"{getattr(ignored, 'volume', None)}"
+                )
+            # A change made in the app arrives as PropertiesChanged.
+            player_iface.volume = 0.2
+            player_iface.emit_properties_changed({"Volume": 0.2})
+            followed = None
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                followed = await backend.read_state(ROW_SUFFIX)
+                if followed is not None and followed.volume == 20:
+                    break
+            print(f"after the app changed its volume -> {getattr(followed, 'volume', None)}")
+            if followed is None or followed.volume != 20:
+                failures.append(
+                    f"expected volume 20 after PropertiesChanged, got "
+                    f"{getattr(followed, 'volume', None)}"
+                )
+            # A browser-named player: Volume is published but hidden, and a
+            # volume command never reaches it (a Firefox write un-mutes
+            # the tab).
+            browser_state = await backend.read_state(BROWSER_SUFFIX)
+            await backend.send_command(BROWSER_SUFFIX, "volume", 30)
+            print(
+                f"browser row volume -> {getattr(browser_state, 'volume', 'missing')}, "
+                f"writes received: {browser_iface.volume_writes}"
+            )
+            if browser_state is None or browser_state.volume is not None:
+                failures.append(
+                    f"expected the browser row's volume hidden, got "
+                    f"{getattr(browser_state, 'volume', 'no row')}"
+                )
+            if browser_iface.volume_writes:
+                failures.append(
+                    f"browser row received Volume writes {browser_iface.volume_writes}"
+                )
             # The player quits: releasing the name must drop the row via a
             # live NameOwnerChanged, which is what the server's removal
             # frame (``available: false``) keys off (#227).
@@ -492,12 +581,13 @@ async def _run() -> int:
     finally:
         await backend.stop()
         player_bus.disconnect()
+        browser_bus.disconnect()
 
     if failures:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause, speed writes and raise hints, and dropped it on quit")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause, speed writes, volume and raise hints, and dropped it on quit")
     return 0
 
 
