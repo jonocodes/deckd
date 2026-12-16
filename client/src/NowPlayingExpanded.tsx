@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { ChevronLeft } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import { ArtSlot } from "./NowPlayingArt";
+import { isViewOnly } from "./nowplaying-gating";
 import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTransport";
 
 /** Full-screen player for one MPRIS row (issue #227, epic #225).
@@ -24,7 +25,9 @@ import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTranspo
  * that names its issue. Expanded-only controls (±10 s, scrubber, volume,
  * speed, album / track, bring to front) live here, never in the list rows.
  * Gate them on observable data, not ``Can*`` flags — see
- * ``docs/research/mpris-capabilities.md``. */
+ * ``docs/research/mpris-capabilities.md`` — **and** on ``isViewOnly`` from
+ * ``nowplaying-gating.ts``: ``CanControl = false`` (#232) disables every
+ * control here, not just the transport. */
 type Props = {
   id: string;
   reading: MediaReading;
@@ -58,7 +61,11 @@ export function NowPlayingExpanded({ id, reading, onCommand, onBack }: Props) {
         {/* #233 turns this into the bring-to-front button. */}
         <ExpandedAppName reading={reading} />
       </div>
-      {/* #232: view-only banner (CanControl = false) goes here. */}
+      {isViewOnly(reading) ? (
+        <p className="nowplaying-banner" role="note">
+          This player is view-only: it doesn't accept remote control.
+        </p>
+      ) : null}
       <div className="nowplaying-xart" aria-hidden>
         <ArtSlot id={id} reading={reading} />
       </div>

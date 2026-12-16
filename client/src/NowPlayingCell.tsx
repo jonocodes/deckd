@@ -4,6 +4,7 @@ import type { MediaReading } from "./media-store";
 import type { NowPlayingEmptyState, Widget } from "./protocol";
 import { ArtSlot } from "./NowPlayingArt";
 import { NowPlayingExpanded } from "./NowPlayingExpanded";
+import { isViewOnly } from "./nowplaying-gating";
 import { NowPlayingProgress } from "./NowPlayingProgress";
 import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTransport";
 
@@ -148,40 +149,46 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
 
   return (
     <ul ref={listRef} className="nowplaying-list" role="list">
-      {rows.map(({ id, reading }) => (
-        <li
-          key={id}
-          data-row-id={id}
-          className="nowplaying-row"
-          role="listitem"
-        >
-          {/* Tap target for the expanded player (#227): the app header, art
-              and text. The transport sits outside it, so row buttons act in
-              place and never open the player. */}
-          <button
-            type="button"
-            className="nowplaying-open"
-            aria-label={`Open ${reading.app_name ?? "player"}: ${reading.title ?? "unknown track"}`}
-            onClick={() => open(id)}
+      {rows.map(({ id, reading }) => {
+        const viewOnly = isViewOnly(reading);
+        return (
+          <li
+            key={id}
+            data-row-id={id}
+            className="nowplaying-row"
+            role="listitem"
           >
-            {reading.app_name ? (
-              <span className="nowplaying-app">
-                <span className="nowplaying-app-name">{reading.app_name}</span>
-                <ChevronRight className="nowplaying-app-chevron" aria-hidden />
+            {/* Tap target for the expanded player (#227): the app header, art
+                and text. The transport sits outside it, so row buttons act in
+                place and never open the player. A view-only row (#232) still
+                opens: the expanded player shows what's playing. */}
+            <button
+              type="button"
+              className="nowplaying-open"
+              aria-label={`Open ${reading.app_name ?? "player"}: ${reading.title ?? "unknown track"}${viewOnly ? " (view only)" : ""}`}
+              onClick={() => open(id)}
+            >
+              {reading.app_name || viewOnly ? (
+                <span className="nowplaying-app">
+                  {reading.app_name ? <span className="nowplaying-app-name">{reading.app_name}</span> : null}
+                  {/* CanControl = false (#232): every control is disabled. */}
+                  {viewOnly ? <span className="nowplaying-viewonly">view only</span> : null}
+                  <ChevronRight className="nowplaying-app-chevron" aria-hidden />
+                </span>
+              ) : null}
+              <span className="nowplaying-art" aria-hidden>
+                <ArtSlot id={id} reading={reading} />
               </span>
-            ) : null}
-            <span className="nowplaying-art" aria-hidden>
-              <ArtSlot id={id} reading={reading} />
-            </span>
-            <span className="nowplaying-text">
-              <span className="nowplaying-title">{reading.title ?? "—"}</span>
-              <span className="nowplaying-subtitle">{reading.artist ?? "—"}</span>
-            </span>
-          </button>
-          <NowPlayingTransport id={id} reading={reading} onCommand={onCommand} />
-          <NowPlayingProgress reading={reading} />
-        </li>
-      ))}
+              <span className="nowplaying-text">
+                <span className="nowplaying-title">{reading.title ?? "—"}</span>
+                <span className="nowplaying-subtitle">{reading.artist ?? "—"}</span>
+              </span>
+            </button>
+            <NowPlayingTransport id={id} reading={reading} onCommand={onCommand} />
+            <NowPlayingProgress reading={reading} />
+          </li>
+        );
+      })}
     </ul>
   );
 }

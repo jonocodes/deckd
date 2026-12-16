@@ -1,5 +1,6 @@
 import { Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from "lucide-react";
 import type { MediaReading } from "./media-store";
+import { commandEnabled } from "./nowplaying-gating";
 
 /** The value-less transport verbs a now-playing control can send.
  * ``seek-back`` / ``seek-forward`` jump ∓``SEEK_STEP_SECONDS`` (the daemon
@@ -22,9 +23,11 @@ type Props = {
 
 /** Previous / [−10 s] / play-pause / [+10 s] / next for one MPRIS row.
  *
- * Buttons stay in the DOM and go non-reactive (disabled) when the player
- * reports ``CanGoPrevious`` / ``CanGoNext`` / ``CanSeek`` = false; an
- * unreported flag keeps the button live. Play-pause is always reactive. */
+ * Buttons stay in the DOM and go non-reactive (disabled) when
+ * ``commandEnabled`` says so (``nowplaying-gating.ts``): ``CanControl`` /
+ * ``CanGoPrevious`` / ``CanGoNext`` / ``CanSeek`` = false, or play-pause when
+ * the player can't play / pause right now (#232). An unreported flag keeps
+ * the button live. */
 export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, className }: Props) {
   return (
     <div className={className ? `nowplaying-transport ${className}` : "nowplaying-transport"}>
@@ -32,7 +35,7 @@ export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, 
         type="button"
         className="nowplaying-skip"
         aria-label="Previous"
-        disabled={reading.can_go_previous === false}
+        disabled={!commandEnabled(reading, "previous")}
         onClick={() => onCommand(id, "previous")}
       >
         <SkipBack fill="currentColor" />
@@ -42,7 +45,7 @@ export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, 
           type="button"
           className="nowplaying-skip nowplaying-seek"
           aria-label={`Back ${SEEK_STEP_SECONDS} seconds`}
-          disabled={reading.can_seek === false}
+          disabled={!commandEnabled(reading, "seek-back")}
           onClick={() => onCommand(id, "seek-back")}
         >
           <RotateCcw aria-hidden />
@@ -57,6 +60,7 @@ export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, 
         data-autofocus
         aria-label={reading.playing ? "Pause" : "Play"}
         aria-pressed={Boolean(reading.playing)}
+        disabled={!commandEnabled(reading, "play-pause")}
         onClick={() => onCommand(id, "play-pause")}
       >
         {reading.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
@@ -66,7 +70,7 @@ export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, 
           type="button"
           className="nowplaying-skip nowplaying-seek"
           aria-label={`Forward ${SEEK_STEP_SECONDS} seconds`}
-          disabled={reading.can_seek === false}
+          disabled={!commandEnabled(reading, "seek-forward")}
           onClick={() => onCommand(id, "seek-forward")}
         >
           <RotateCw aria-hidden />
@@ -79,7 +83,7 @@ export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, 
         type="button"
         className="nowplaying-skip"
         aria-label="Next"
-        disabled={reading.can_go_next === false}
+        disabled={!commandEnabled(reading, "next")}
         onClick={() => onCommand(id, "next")}
       >
         <SkipForward fill="currentColor" />
