@@ -415,7 +415,9 @@ export function App() {
   // ``mpris.`` prefix to the MPRIS backend and the rest of the
   // ``media_command`` family keeps going to the VLC path. This
   // callback is the only thing the cell needs to know about the
-  // wire surface.
+  // wire surface. The expanded player's value-bearing controls (the
+  // speed chips' ``rate``, #230) reuse ``mediaCommand`` above — the same
+  // ``media_command`` + ``value`` the VLC widget sends.
   const nowPlayingCommand = (id: string, command: NowPlayingCommand) => {
     lastMediaCommandRef.current[id] = { command };
     send({ type: "media_command", id, command });
@@ -907,6 +909,7 @@ export function App() {
                   widget={nowPlayingWidget}
                   states={media.states}
                   onCommand={nowPlayingCommand}
+                  onValueCommand={mediaCommand}
                 />
               ) : (
                 <div className="nowplaying-empty">Nothing playing</div>

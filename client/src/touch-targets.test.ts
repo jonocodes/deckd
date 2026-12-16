@@ -80,6 +80,12 @@ describe("Touch targets — issue #61", () => {
     expect(back).toMatch(/min-height:\s*44px/);
   });
 
+  it("gives the expanded player's speed chips a 44x44 floor (#230)", () => {
+    const chip = ruleBody("\\.nowplaying-speed-chip");
+    expect(chip).toMatch(/min-width:\s*44px/);
+    expect(chip).toMatch(/min-height:\s*44px/);
+  });
+
   it("gives the media-cell transport controls a 44x44 hit area", () => {
     const skip = ruleBody("\\.media-skip");
     expect(skip).toMatch(/min-width:\s*44px/);

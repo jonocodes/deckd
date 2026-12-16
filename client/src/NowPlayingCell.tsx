@@ -6,9 +6,17 @@ import { ArtSlot } from "./NowPlayingArt";
 import { NowPlayingExpanded } from "./NowPlayingExpanded";
 import { isViewOnly } from "./nowplaying-gating";
 import { NowPlayingProgress } from "./NowPlayingProgress";
-import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTransport";
+import {
+  NowPlayingTransport,
+  type NowPlayingCommand,
+  type NowPlayingValueCommand,
+} from "./NowPlayingTransport";
 
-export { SEEK_STEP_SECONDS, type NowPlayingCommand } from "./NowPlayingTransport";
+export {
+  SEEK_STEP_SECONDS,
+  type NowPlayingCommand,
+  type NowPlayingValueCommand,
+} from "./NowPlayingTransport";
 
 type Props = {
   widget: Widget;
@@ -17,6 +25,10 @@ type Props = {
    * widget (e.g. the VLC media card) and is not shown here. */
   states: Record<string, MediaReading>;
   onCommand: (id: string, command: NowPlayingCommand) => void;
+  /** Value-bearing commands from the expanded player (the speed chips'
+   * ``rate``, #230): ``media_command`` with a ``value``, the same wire
+   * surface as the VLC widget. */
+  onValueCommand?: (id: string, command: NowPlayingValueCommand, value: number) => void;
 };
 
 type Row = {
@@ -85,7 +97,7 @@ function useExpandedPlayer(ids: readonly string[]) {
   return { openId: present ? openId : null, open, close };
 }
 
-export function NowPlayingCell({ widget, states, onCommand }: Props) {
+export function NowPlayingCell({ widget, states, onCommand, onValueCommand }: Props) {
   const emptyState: NowPlayingEmptyState = widget.empty_state ?? "show";
 
   // Filter the parent store down to MPRIS rows. The store is keyed by
@@ -131,6 +143,7 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
         id={openRow.id}
         reading={openRow.reading}
         onCommand={onCommand}
+        onValueCommand={onValueCommand}
         onBack={close}
       />
     );

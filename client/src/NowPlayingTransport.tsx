@@ -7,6 +7,11 @@ import { commandEnabled } from "./nowplaying-gating";
  * sends MPRIS ``SetPosition``, falling back to ``Seek``). */
 export type NowPlayingCommand = "play-pause" | "next" | "previous" | "seek-back" | "seek-forward";
 
+/** The value-bearing ``media_command`` verbs the expanded player sends —
+ * the same wire surface as the VLC widget (``rate`` is the speed chips,
+ * #230). The daemon clamps the value to what the player accepts. */
+export type NowPlayingValueCommand = "volume" | "seek" | "rate";
+
 /** Display-only mirror of the daemon's ``deckd.mpris.SEEK_STEP_SECONDS``:
  * the daemon owns the actual offset, this only labels the buttons. */
 export const SEEK_STEP_SECONDS = 10;
