@@ -179,8 +179,17 @@ export type MediaStateMessage = {
   title?: string | null;
 
   artist?: string | null;
-
+  /**
+   * The track's 1-based number on its album (issue #231), shown as
+   * ``Album · Track 3`` in the expanded now-playing player. Filled from
+   * MPRIS ``xesam:trackNumber`` (or VLC's ``xesam:tracknumber`` string);
+   * ``None`` when unknown, and always ``None`` for the VLC widget path.
+   */
   album?: string | null;
+  /**
+   * constraint: gt=0
+   */
+  track_number?: number | null;
   /**
    * MPRIS-only fields populated only for ``id == "mpris.<suffix>"``
    * state messages (issue #52). The VLC path leaves them ``None``.

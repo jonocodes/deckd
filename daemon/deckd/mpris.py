@@ -114,6 +114,41 @@ def _rate_value(value: object) -> float | None:
     return float(value)
 
 
+def _album(metadata: dict[str, Any]) -> str | None:
+    """``xesam:album``, or ``None`` when it's missing or blank. Firefox and
+    VLC send ``""`` for anything without an album (issue #231)."""
+    value = metadata.get("xesam:album")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value
+
+
+def _positive_track_number(value: object) -> int | None:
+    """A track number as a positive int, from an int (the spec's ``i``) or a
+    string ``"3"`` / ``"3/12"`` (VLC). Zero (Rhythmbox's "unknown"),
+    negatives, bools, floats and anything unparsable are ``None``."""
+    if isinstance(value, str):
+        head = value.split("/", 1)[0].strip()
+        if not (head.isascii() and head.isdigit()):
+            return None
+        value = int(head)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _track_number(metadata: dict[str, Any]) -> int | None:
+    """The track's number on its album (issue #231).
+
+    The spec key is ``xesam:trackNumber`` (an int). VLC publishes a
+    lower-case string ``xesam:tracknumber`` instead (``"3"`` or ``"3/12"``),
+    so it's the fallback when the spec key is missing or unusable. Browsers
+    and mpv-mpris never send one."""
+    return _positive_track_number(
+        metadata.get("xesam:trackNumber")
+    ) or _positive_track_number(metadata.get("xesam:tracknumber"))
+
+
 def _is_object_path(value: object) -> bool:
     """True for a syntactically valid D-Bus object path (``/`` or
     ``/seg/seg`` with ``[A-Za-z0-9_]`` segments)."""
@@ -1504,8 +1539,10 @@ def _properties_to_state(
     the client cache-busts an ``<img>`` on), ``DesktopEntry``,
     ``CanGoNext``, ``CanGoPrevious``, ``CanSeek``, plus the playhead
     (issue #226): ``Position`` and ``Metadata.mpris:length`` in seconds,
-    and ``Rate``. A known ``Position`` is stamped as sampled at ``now``
-    (monotonic seconds). Everything else on ``MediaState`` is ``None``
+    and ``Rate``, and the album / track number (issue #231):
+    ``Metadata.xesam:album`` and ``Metadata.xesam:trackNumber`` (or VLC's
+    ``xesam:tracknumber`` string). A known ``Position`` is stamped as
+    sampled at ``now`` (monotonic seconds). Everything else on ``MediaState`` is ``None``
     so the relay contract stays explicit.
     ``available=True`` whenever the row exists in the owned-names set
     (that's the gate the caller already passed).
@@ -1539,6 +1576,8 @@ def _properties_to_state(
         rate=_rate_value(properties.get("Rate")),
         title=title if isinstance(title, str) else None,
         artist=artist,
+        album=_album(metadata),
+        track_number=_track_number(metadata),
         desktop_entry=desktop_entry if isinstance(desktop_entry, str) else None,
         can_go_next=properties.get("CanGoNext")
         if isinstance(properties.get("CanGoNext"), bool)
@@ -1576,8 +1615,9 @@ def _apply_properties_changed(
     (a non-positive one — Firefox's 0 while paused — is ignored), and a
     play / pause flip re-anchors the sampled position at ``now`` so the
     cache never extrapolates across the transition. ``Position`` itself
-    never signals; the backend re-reads it. Volume and album are not
-    relayed yet.
+    never signals; the backend re-reads it. Issue #231 adds the album and
+    track number, replaced on a track change like ``duration``. Volume is
+    not relayed yet.
 
     The ``Metadata`` dict carries ``xesam:title`` /
     ``xesam:artist`` and the spec's documented field subset, so we
@@ -1610,6 +1650,11 @@ def _apply_properties_changed(
     metadata = changed.get("Metadata")
     if isinstance(metadata, dict):
         updates["duration"] = _length_seconds(metadata)
+        # Album and track number belong to the track, so a new
+        # ``Metadata`` replaces both, with ``None`` when the new item has
+        # none (a podcast after an album track must not keep its album).
+        updates["album"] = _album(metadata)
+        updates["track_number"] = _track_number(metadata)
         title = metadata.get("xesam:title")
         if isinstance(title, str):
             updates["title"] = title

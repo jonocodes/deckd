@@ -30,6 +30,9 @@ import asyncio
 ROW_SUFFIX = "deckdsmoke"
 TRACK_TITLE = "Live Smoke Track"
 TRACK_ARTIST = "The Live Bus"
+TRACK_ALBUM = "Smoke Signals"
+# VLC's lower-case string key, the off-spec shape (#231): "3/12" -> 3.
+TRACK_NUMBER_VLC = "3/12"
 TRACK_ID = "/org/deckd/smoke/track/1"
 TRACK_LENGTH_US = 200_000_000
 START_POSITION_US = 30_000_000
@@ -38,7 +41,8 @@ SEEKED_TO_US = 95_250_000
 
 def _build_player_interfaces():
     """The two MPRIS interfaces the backend reads: the root's
-    ``Identity`` and the Player's ``PlaybackStatus`` / ``Metadata`` /
+    ``Identity`` and the Player's ``PlaybackStatus`` / ``Metadata`` (incl.
+    album and VLC's string ``xesam:tracknumber``, #231) /
     ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``Position`` /
     ``Rate``, the ``Seeked`` signal (#226), plus
     ``Seek`` / ``SetPosition`` methods that record what they receive so
@@ -96,6 +100,8 @@ def _build_player_interfaces():
             meta = {
                 "xesam:title": Variant("s", TRACK_TITLE),
                 "xesam:artist": Variant("as", [TRACK_ARTIST]),
+                "xesam:album": Variant("s", TRACK_ALBUM),
+                "xesam:tracknumber": Variant("s", TRACK_NUMBER_VLC),
             }
             if self.position_known:
                 meta["mpris:trackid"] = Variant("o", TRACK_ID)
@@ -162,6 +168,13 @@ async def _run() -> int:
                 if state.artist != TRACK_ARTIST:
                     failures.append(
                         f"expected artist {TRACK_ARTIST!r}, got {state.artist!r}"
+                    )
+                # Album / track number (#231): VLC's string key over the
+                # real wire still lands as an int.
+                album_track = (state.album, state.track_number)
+                if album_track != (TRACK_ALBUM, 3):
+                    failures.append(
+                        f"expected album/track_number {(TRACK_ALBUM, 3)}, got {album_track}"
                     )
                 if state.can_seek is not True:
                     failures.append(f"expected can_seek=True, got {state.can_seek!r}")

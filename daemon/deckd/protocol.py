@@ -148,6 +148,11 @@ class MediaStateMessage(BaseModel):
     title: str | None = None
     artist: str | None = None
     album: str | None = None
+    # The track's 1-based number on its album (issue #231), shown as
+    # ``Album · Track 3`` in the expanded now-playing player. Filled from
+    # MPRIS ``xesam:trackNumber`` (or VLC's ``xesam:tracknumber`` string);
+    # ``None`` when unknown, and always ``None`` for the VLC widget path.
+    track_number: int | None = Field(default=None, gt=0)
     art_token: str | None = None
     # MPRIS-only fields populated only for ``id == "mpris.<suffix>"``
     # state messages (issue #52). The VLC path leaves them ``None``.
