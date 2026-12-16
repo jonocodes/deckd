@@ -40,6 +40,7 @@ from .mpris import (
     DbusMprisBackend,
     MprisBackend,
     MprisCommandError,
+    ROW_GONE as MPRIS_ROW_GONE,
     connect_mpris_backend,
 )
 from .mpris_art import resolve_mpris_art_async
@@ -1709,6 +1710,11 @@ class Server:
         if self.media is None and self.mpris is None:
             return
         last: dict[str, MediaState] = {}
+        # MPRIS rows seen on the previous tick. A row that drops out of
+        # ``row_ids`` (the player left the bus) gets one ``available:
+        # false`` tombstone so clients drop it — otherwise the list, and
+        # an open expanded player (#227), would keep the dead row forever.
+        mpris_rows: set[str] = set()
         try:
             while True:
                 if self.media is not None:
@@ -1727,12 +1733,19 @@ class Server:
                         if await self._broadcast_media_state(widget.id, state, widget.art_source or ["vlc"]):
                             last[widget.id] = state
                 if self.mpris is not None and self._has_nowplaying():
-                    for row_id in self.mpris.row_ids():
+                    row_ids = self.mpris.row_ids()
+                    for row_id in row_ids:
                         state = await self.mpris.read_state(row_id)
                         if state is None or last.get(f"mpris.{row_id}") == state:
                             continue
                         if await self._broadcast_media_state(f"mpris.{row_id}", state, []):
                             last[f"mpris.{row_id}"] = state
+                    for gone in mpris_rows.difference(row_ids):
+                        last.pop(f"mpris.{gone}", None)
+                        await self._broadcast_media_state(
+                            f"mpris.{gone}", MPRIS_ROW_GONE, []
+                        )
+                    mpris_rows = set(row_ids)
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             return
