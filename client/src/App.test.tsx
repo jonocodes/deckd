@@ -224,6 +224,56 @@ describe("App — nowplaying per-row cell", () => {
     });
     void view;
   });
+
+  // Issue #227: the expanded player pushes a same-URL history entry. In
+  // ``?demo=mpris`` the URL path is "/" while the view is now-playing, so a
+  // popstate must not be read as "the URL says deck".
+  it("‹ Players returns to the list without leaving the now-playing view", async () => {
+    render(<App />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open / })[0]);
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.queryByRole("region", { name: "VLC media player player" })).toBeNull();
+    expect(screen.getByRole("region", { name: "now playing" })).toBeTruthy();
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+  });
+
+  it("the back gesture closes the expanded player, then a second back leaves the view", async () => {
+    window.history.replaceState(null, "", "/?demo=default");
+    render(<App />);
+    fireEvent.pointerDown(screen.getByRole("button", { name: /now playing/i }));
+    expect(window.location.pathname).toBe("/now-playing");
+    // The default demo has no MPRIS rows; the per-row assertions live in the
+    // ``?demo=mpris`` tests. Here we only pin the routing: a same-path
+    // popstate (the expanded player's entry) keeps the view.
+    act(() => {
+      window.history.pushState({ nowPlayingPlayer: "mpris.vlc" }, "");
+    });
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.getByRole("region", { name: "now playing" })).toBeTruthy();
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "now playing" })).toBeNull());
+  });
+
+  it("leaving the now-playing view and coming back shows the list", () => {
+    render(<App />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open / })[0]);
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+    const chrome = screen.getByRole("button", { name: /now playing/i });
+    fireEvent.pointerDown(chrome); // leave to the deck
+    expect(screen.queryByRole("region", { name: "now playing" })).toBeNull();
+    fireEvent.pointerDown(chrome); // and back
+    expect(screen.getByRole("region", { name: "now playing" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "VLC media player player" })).toBeNull();
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+  });
 });
 
 /** Chrome media icon passive playback indicator (issue #47).
