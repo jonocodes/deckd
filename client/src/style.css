@@ -2473,6 +2473,7 @@ img[data-icon-source="desktop"] {
 .a11y-reduce-motion .media-play:active,
 .a11y-reduce-motion .media-skip:active { transform: none; }
 .a11y-reduce-motion .tooltip-floating { animation: none; }
+.a11y-reduce-motion .nowplaying-progress-fill { transition: none; }
 
 /* ---------------------------------------------------------------------
    Deck editor chrome view (issue #100).
