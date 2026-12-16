@@ -37,6 +37,9 @@ TRACK_ID = "/org/deckd/smoke/track/1"
 TRACK_LENGTH_US = 200_000_000
 START_POSITION_US = 30_000_000
 SEEKED_TO_US = 95_250_000
+# The synthetic player's rate range (#230): VLC's real one.
+MIN_RATE = 0.032
+MAX_RATE = 32.0
 
 
 def _build_player_interfaces():
@@ -45,9 +48,11 @@ def _build_player_interfaces():
     album and VLC's string ``xesam:tracknumber``, #231) /
     ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``CanControl`` /
     ``CanPlay`` / ``CanPause`` (#232) / ``Position`` /
-    ``Rate``, the ``Seeked`` signal (#226), plus
-    ``Play`` / ``PlayPause`` / ``Seek`` / ``SetPosition`` methods that record what they receive so
-    the ±10 s skips can be checked over the real wire. ``position_known``
+    ``Rate`` (writable, with ``MinimumRate`` / ``MaximumRate`` — #230),
+    the ``Seeked`` signal (#226), plus
+    ``Play`` / ``PlayPause`` / ``Seek`` / ``SetPosition`` methods that record
+    what they receive so the ±10 s skips, play-pause and the speed writes can
+    be checked over the real wire. ``position_known``
     toggles whether Position / length / trackid are published, which
     decides between deckd's SetPosition and Seek paths. dbus_fast serves the
     ``org.freedesktop.DBus.Properties.GetAll`` the backend calls for
@@ -79,6 +84,8 @@ def _build_player_interfaces():
             self.playback_status = "Playing"
             # Transport methods the play-pause button reached (#232).
             self.transport_calls: list[str] = []
+            self.rate = 1.0
+            self.rate_writes: list[float] = []
 
         @method()
         def Play(self) -> "":  # type: ignore[name-defined]
@@ -100,9 +107,24 @@ def _build_player_interfaces():
         def Position(self) -> "x":  # type: ignore[name-defined]
             return START_POSITION_US if self.position_known else 0
 
-        @dbus_property(access=PropertyAccess.READ)
+        @dbus_property()
         def Rate(self) -> "d":  # type: ignore[name-defined]
-            return 1.0
+            return self.rate
+
+        @Rate.setter
+        def Rate(self, value: "d") -> None:  # type: ignore[name-defined]
+            # Like VLC / mpv-mpris: apply the write and signal it.
+            self.rate_writes.append(value)
+            self.rate = value
+            self.emit_properties_changed({"Rate": value})
+
+        @dbus_property(access=PropertyAccess.READ)
+        def MinimumRate(self) -> "d":  # type: ignore[name-defined]
+            return MIN_RATE
+
+        @dbus_property(access=PropertyAccess.READ)
+        def MaximumRate(self) -> "d":  # type: ignore[name-defined]
+            return MAX_RATE
 
         @signal()
         def Seeked(self) -> "x":  # type: ignore[name-defined]
@@ -225,6 +247,11 @@ async def _run() -> int:
                     failures.append(
                         f"expected position/duration/rate {expected_playhead}, got {playhead}"
                     )
+                rate_range = (state.minimum_rate, state.maximum_rate)
+                if rate_range != (MIN_RATE, MAX_RATE):
+                    failures.append(
+                        f"expected minimum/maximum rate {(MIN_RATE, MAX_RATE)}, got {rate_range}"
+                    )
             # ``Seeked`` is Position's only change signal: emit one over the
             # real bus and check the backend resyncs from its payload.
             # ``Position`` deliberately still reads 30 s, so landing on the
@@ -288,6 +315,32 @@ async def _run() -> int:
                     f"expected re-read position {START_POSITION_US / 1e6}, got "
                     f"{getattr(reread, 'position', None)}"
                 )
+            # Speed (#230): ``rate`` writes the Rate property over a real
+            # Properties.Set, clamped into MinimumRate..MaximumRate — so a
+            # 0 becomes the minimum, never a pause — and the player's
+            # PropertiesChanged carries the new rate back into the cache.
+            await backend.send_command(ROW_SUFFIX, "rate", 1.5)
+            await backend.send_command(ROW_SUFFIX, "rate", 0.0)
+            await backend.send_command(ROW_SUFFIX, "rate", 1000.0)
+            print(f"player received Rate writes: {player_iface.rate_writes}")
+            if player_iface.rate_writes != [1.5, MIN_RATE, MAX_RATE]:
+                failures.append(
+                    f"expected Rate writes [1.5, {MIN_RATE}, {MAX_RATE}], got "
+                    f"{player_iface.rate_writes}"
+                )
+            await backend.send_command(ROW_SUFFIX, "rate", 1.25)
+            rate_state = None
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                rate_state = await backend.read_state(ROW_SUFFIX)
+                if rate_state is not None and rate_state.rate == 1.25:
+                    break
+            print(f"after Rate write -> cached rate {getattr(rate_state, 'rate', None)}")
+            if rate_state is None or rate_state.rate != 1.25:
+                failures.append(
+                    f"expected cached rate 1.25 after the write, got "
+                    f"{getattr(rate_state, 'rate', None)}"
+                )
             # Unknown position (no length / trackid): fall back to a
             # relative Seek(x) with a signed microsecond offset.
             player_iface.position_known = False
@@ -340,7 +393,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks and play-pause, and dropped it on quit")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, play-pause and speed writes, and dropped it on quit")
     return 0
 
 
