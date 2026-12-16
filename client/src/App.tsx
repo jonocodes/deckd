@@ -110,16 +110,28 @@ export function App() {
     const demoView = getDemoView();
     return demoView === "deck" ? viewFromPath(window.location.pathname) : demoView;
   });
+  // The path the current view was routed from. A popstate that lands on the
+  // same path is a sub-view's own history entry (the now-playing expanded
+  // player, #227) — not a view change — so it must not re-route. That matters
+  // in ``?demo=`` mode, where the URL stays "/" while the view is a chrome
+  // view: reading that "/" as "deck" would kick the user out of the view.
+  const routedPathRef = useRef(window.location.pathname);
   const navigate = useCallback((nextView: View) => {
     setView(nextView);
     const path = pathForView(nextView);
     if (window.location.pathname !== path) {
       window.history.pushState(null, "", `${path}${window.location.search}`);
     }
+    routedPathRef.current = window.location.pathname;
   }, []);
 
   useEffect(() => {
-    const onPopState = () => setView(viewFromPath(window.location.pathname));
+    const onPopState = () => {
+      const path = window.location.pathname;
+      if (path === routedPathRef.current) return;
+      routedPathRef.current = path;
+      setView(viewFromPath(path));
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);

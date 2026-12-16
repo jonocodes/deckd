@@ -1,18 +1,13 @@
-import { useMemo, useState } from "react";
-import { Disc, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from "lucide-react";
-import { Icon } from "./Icon";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import type { NowPlayingEmptyState, Widget } from "./protocol";
-import { DESKTOP_ICONS } from "./nowplaying-icons";
+import { ArtSlot } from "./NowPlayingArt";
+import { NowPlayingExpanded } from "./NowPlayingExpanded";
 import { NowPlayingProgress } from "./NowPlayingProgress";
+import { NowPlayingTransport, type NowPlayingCommand } from "./NowPlayingTransport";
 
-/** The value-less transport verbs a row can send. ``seek-back`` /
- * ``seek-forward`` jump ∓``SEEK_STEP_SECONDS`` via MPRIS ``Seek``. */
-export type NowPlayingCommand = "play-pause" | "next" | "previous" | "seek-back" | "seek-forward";
-
-/** Display-only mirror of the daemon's ``deckd.mpris.SEEK_STEP_SECONDS``:
- * the daemon owns the actual offset, this only labels the buttons. */
-export const SEEK_STEP_SECONDS = 10;
+export { SEEK_STEP_SECONDS, type NowPlayingCommand } from "./NowPlayingTransport";
 
 type Props = {
   widget: Widget;
@@ -28,30 +23,65 @@ type Row = {
   reading: MediaReading;
 };
 
+/** ``history.state`` key holding the open expanded player's row id. */
+const HISTORY_KEY = "nowPlayingPlayer";
 
-/** The art slot for a single row. When the daemon reported an
- * ``art_token`` we render a real ``<img>`` pointing at the daemon's
- * ``/mpris/<row-suffix>/art?token=<art_token>`` proxy (issue #57);
- * the token is the cache-buster so the browser only refetches on
- * track change. A network / 404 error falls back through the
- * ``desktop_entry`` brand icon to the Lucide ``Disc`` glyph so the
- * row never reads as broken. */
-function ArtSlot({ id, reading }: { id: string; reading: MediaReading }) {
-  const [failedToken, setFailedToken] = useState<string | null>(null);
-  const rowSuffix = id.startsWith("mpris.") ? id.slice("mpris.".length) : id;
-  if (reading.art_token && failedToken !== reading.art_token) {
-    return (
-      <img
-        className="nowplaying-art-img"
-        alt=""
-        src={`/mpris/${encodeURIComponent(rowSuffix)}/art?token=${encodeURIComponent(reading.art_token)}`}
-        onError={() => setFailedToken(reading.art_token ?? null)}
-      />
-    );
-  }
-  const entry = reading.desktop_entry ? DESKTOP_ICONS[reading.desktop_entry] : null;
-  if (entry) return <Icon icon={entry} className="nowplaying-art-icon" />;
-  return <Disc className="nowplaying-art-icon" />;
+function historyPlayer(): string | null {
+  const state: unknown = window.history.state;
+  if (state === null || typeof state !== "object") return null;
+  const id = (state as Record<string, unknown>)[HISTORY_KEY];
+  return typeof id === "string" ? id : null;
+}
+
+/** Which row's expanded player is open (issue #227), backed by a same-URL
+ * history entry so the browser / Android back gesture closes the player
+ * before it leaves the now-playing view — the same "back goes up one level"
+ * the chrome views get from their own URL paths.
+ *
+ * - ``open`` pushes ``{nowPlayingPlayer: id}`` without changing the URL.
+ * - ``close`` (``‹ Players``) pops that entry, so the back gesture never
+ *   lands on a dead "player" entry afterwards.
+ * - ``popstate`` while the view is up re-reads the entry: back closes the
+ *   player, forward reopens it if that player still exists.
+ * - A player that vanishes while open closes the view (the daemon's
+ *   ``available: false`` frame drops its row from the media store).
+ *
+ * Re-entering the view always shows the list, as the issue asks: the chrome
+ * button pushes a fresh entry with no player, and landing on an old player
+ * entry (back from settings, a reload) clears it on mount. Clearing it also
+ * keeps a stale entry from sitting under a newly opened player, where the
+ * next back would reopen the wrong one. */
+function useExpandedPlayer(ids: readonly string[]) {
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (historyPlayer() !== null) window.history.replaceState(null, "");
+    const onPopState = () => setOpenId(historyPlayer());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const open = useCallback((id: string) => {
+    setOpenId(id);
+    window.history.pushState({ [HISTORY_KEY]: id }, "");
+  }, []);
+
+  const close = useCallback(() => {
+    setOpenId(null);
+    if (historyPlayer() !== null) window.history.back();
+  }, []);
+
+  // A vanished player closes the view: ``present`` hides it on this render,
+  // and popping its history entry (always the top one while ``openId`` is
+  // set — it was pushed by ``open`` or re-read by ``popstate``) clears
+  // ``openId`` via the popstate listener, so the same id reappearing later
+  // doesn't spring the player back open.
+  const present = openId !== null && ids.includes(openId);
+  useEffect(() => {
+    if (openId !== null && !present && historyPlayer() === openId) window.history.back();
+  }, [openId, present]);
+
+  return { openId: present ? openId : null, open, close };
 }
 
 export function NowPlayingCell({ widget, states, onCommand }: Props) {
@@ -72,6 +102,38 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
     }
     return result;
   }, [states]);
+  const ids = useMemo(() => rows.map((r) => r.id), [rows]);
+  const { openId, open, close } = useExpandedPlayer(ids);
+
+  // Coming back from the expanded player: return focus to the row that
+  // opened it, so keyboard / switch users keep their place in the list.
+  const listRef = useRef<HTMLUListElement>(null);
+  const returnFocusTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (openId !== null) {
+      returnFocusTo.current = openId;
+      return;
+    }
+    const id = returnFocusTo.current;
+    returnFocusTo.current = null;
+    if (id === null) return;
+    const li = Array.from(listRef.current?.querySelectorAll<HTMLElement>("li[data-row-id]") ?? []).find(
+      (el) => el.dataset.rowId === id,
+    );
+    li?.querySelector<HTMLElement>(".nowplaying-open")?.focus({ preventScroll: true });
+  }, [openId]);
+
+  const openRow = openId !== null ? rows.find((r) => r.id === openId) : undefined;
+  if (openRow) {
+    return (
+      <NowPlayingExpanded
+        id={openRow.id}
+        reading={openRow.reading}
+        onCommand={onCommand}
+        onBack={close}
+      />
+    );
+  }
 
   if (rows.length === 0) {
     if (emptyState === "hide") return null;
@@ -85,7 +147,7 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
   }
 
   return (
-    <ul className="nowplaying-list" role="list">
+    <ul ref={listRef} className="nowplaying-list" role="list">
       {rows.map(({ id, reading }) => (
         <li
           key={id}
@@ -93,70 +155,30 @@ export function NowPlayingCell({ widget, states, onCommand }: Props) {
           className="nowplaying-row"
           role="listitem"
         >
-          {reading.app_name ? (
-            <div className="nowplaying-app">{reading.app_name}</div>
-          ) : null}
-          <div className="nowplaying-art" aria-hidden>
-            <ArtSlot id={id} reading={reading} />
-          </div>
-          <div className="nowplaying-text">
-            <div className="nowplaying-title">{reading.title ?? "—"}</div>
-            <div className="nowplaying-subtitle">{reading.artist ?? "—"}</div>
-          </div>
-          <div className="nowplaying-transport">
-            <button
-              type="button"
-              className="nowplaying-skip"
-              aria-label="Previous"
-              disabled={reading.can_go_previous === false}
-              onClick={() => onCommand(id, "previous")}
-            >
-              <SkipBack fill="currentColor" />
-            </button>
-            <button
-              type="button"
-              className="nowplaying-skip nowplaying-seek"
-              aria-label={`Back ${SEEK_STEP_SECONDS} seconds`}
-              disabled={reading.can_seek === false}
-              onClick={() => onCommand(id, "seek-back")}
-            >
-              <RotateCcw aria-hidden />
-              <span className="nowplaying-seek-label" aria-hidden>
-                {SEEK_STEP_SECONDS}
+          {/* Tap target for the expanded player (#227): the app header, art
+              and text. The transport sits outside it, so row buttons act in
+              place and never open the player. */}
+          <button
+            type="button"
+            className="nowplaying-open"
+            aria-label={`Open ${reading.app_name ?? "player"}: ${reading.title ?? "unknown track"}`}
+            onClick={() => open(id)}
+          >
+            {reading.app_name ? (
+              <span className="nowplaying-app">
+                <span className="nowplaying-app-name">{reading.app_name}</span>
+                <ChevronRight className="nowplaying-app-chevron" aria-hidden />
               </span>
-            </button>
-            <button
-              type="button"
-              className="nowplaying-play"
-              data-autofocus
-              aria-label={reading.playing ? "Pause" : "Play"}
-              aria-pressed={Boolean(reading.playing)}
-              onClick={() => onCommand(id, "play-pause")}
-            >
-              {reading.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-            </button>
-            <button
-              type="button"
-              className="nowplaying-skip nowplaying-seek"
-              aria-label={`Forward ${SEEK_STEP_SECONDS} seconds`}
-              disabled={reading.can_seek === false}
-              onClick={() => onCommand(id, "seek-forward")}
-            >
-              <RotateCw aria-hidden />
-              <span className="nowplaying-seek-label" aria-hidden>
-                {SEEK_STEP_SECONDS}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="nowplaying-skip"
-              aria-label="Next"
-              disabled={reading.can_go_next === false}
-              onClick={() => onCommand(id, "next")}
-            >
-              <SkipForward fill="currentColor" />
-            </button>
-          </div>
+            ) : null}
+            <span className="nowplaying-art" aria-hidden>
+              <ArtSlot id={id} reading={reading} />
+            </span>
+            <span className="nowplaying-text">
+              <span className="nowplaying-title">{reading.title ?? "—"}</span>
+              <span className="nowplaying-subtitle">{reading.artist ?? "—"}</span>
+            </span>
+          </button>
+          <NowPlayingTransport id={id} reading={reading} onCommand={onCommand} />
           <NowPlayingProgress reading={reading} />
         </li>
       ))}

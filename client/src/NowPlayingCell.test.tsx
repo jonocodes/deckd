@@ -28,7 +28,7 @@
  *     typed command — that's the contract the parent App uses to send
  *     the wire ``media_command`` message.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NowPlayingCell } from "./NowPlayingCell";
@@ -260,7 +260,7 @@ describe("NowPlayingCell", () => {
     ]);
   });
 
-  it("fires the matching media_command for each transport button", () => {
+  it("fires the matching media_command for each row transport button", () => {
     const onCommand = vi.fn();
     render(
       <NowPlayingCell
@@ -274,18 +274,14 @@ describe("NowPlayingCell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
-    fireEvent.click(screen.getByRole("button", { name: "Back 10 seconds" }));
-    fireEvent.click(screen.getByRole("button", { name: "Forward 10 seconds" }));
     expect(onCommand.mock.calls).toEqual([
       ["mpris.vlc", "play-pause"],
       ["mpris.vlc", "next"],
       ["mpris.vlc", "previous"],
-      ["mpris.vlc", "seek-back"],
-      ["mpris.vlc", "seek-forward"],
     ]);
   });
 
-  it("orders the transport previous, back 10, play, forward 10, next", () => {
+  it("gives each row exactly previous, play, next — ±10 s lives in the expanded player (issue #227)", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
@@ -293,41 +289,248 @@ describe("NowPlayingCell", () => {
         onCommand={vi.fn()}
       />,
     );
-    const labels = screen
+    const [li] = screen.getAllByRole("listitem");
+    const transport = li.querySelector(".nowplaying-transport") as HTMLElement;
+    const labels = within(transport)
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label"));
-    expect(labels).toEqual([
+    expect(labels).toEqual(["Previous", "Play", "Next"]);
+    expect(screen.queryByRole("button", { name: /10 seconds/ })).toBeNull();
+  });
+});
+
+/** Expanded player (issue #227): tapping a row's art / text opens a
+ * full-screen player for that row; ``‹ Players`` (or the browser / Android
+ * back gesture, via a same-URL history entry) returns to the list. */
+describe("NowPlayingCell — expanded player", () => {
+  afterEach(() => {
+    cleanup();
+    // Each test may push a history entry; start the next one clean.
+    window.history.replaceState(null, "", "/");
+  });
+
+  const TWO: Record<string, MediaReading> = {
+    "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player" }),
+    "mpris.spotify": row("mpris.spotify", false, { app_name: "Spotify" }),
+  };
+
+  function openRow(name: RegExp) {
+    fireEvent.click(screen.getByRole("button", { name }));
+  }
+
+  it("tapping a row's art/text opens the expanded player for that row", () => {
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open Spotify/);
+    const player = screen.getByRole("region", { name: "Spotify player" });
+    expect(player.getAttribute("data-row-id")).toBe("mpris.spotify");
+    expect(within(player).getByText("Title mpris.spotify")).toBeTruthy();
+    expect(within(player).getByText("Artist mpris.spotify")).toBeTruthy();
+    expect(within(player).getByText("Spotify")).toBeTruthy();
+    // The list is replaced, not stacked under the player.
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("the row's open target covers the app name, art and text", () => {
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    const open = screen.getByRole("button", { name: /^Open VLC media player/ });
+    expect(open.querySelector(".nowplaying-app")).not.toBeNull();
+    expect(open.querySelector(".nowplaying-art")).not.toBeNull();
+    expect(open.querySelector(".nowplaying-title")).not.toBeNull();
+    expect(open.querySelector(".nowplaying-subtitle")).not.toBeNull();
+    // ...but not the transport.
+    expect(open.querySelector(".nowplaying-transport")).toBeNull();
+  });
+
+  it("row transport taps act in place and do not open the player", () => {
+    const onCommand = vi.fn();
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={onCommand} />);
+    const [vlc] = screen.getAllByRole("listitem");
+    fireEvent.click(within(vlc).getByRole("button", { name: "Pause" }));
+    fireEvent.click(within(vlc).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(vlc).getByRole("button", { name: "Previous" }));
+    expect(onCommand).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("‹ Players returns to the list", () => {
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open VLC media player/);
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("closes back to the list when the open player disappears", () => {
+    const view = render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open Spotify/);
+    expect(screen.getByRole("region", { name: "Spotify player" })).toBeTruthy();
+    const rest = { "mpris.vlc": TWO["mpris.vlc"] };
+    view.rerender(<NowPlayingCell widget={WIDGET} states={rest} onCommand={vi.fn()} />);
+    expect(screen.queryByRole("region")).toBeNull();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((r) => r.getAttribute("data-row-id"))).toEqual(["mpris.vlc"]);
+  });
+
+  it("tracks the row by id: live updates to that row re-render the open player", () => {
+    const view = render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open VLC media player/);
+    view.rerender(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ ...TWO, "mpris.vlc": { ...TWO["mpris.vlc"], title: "Next track", playing: false } }}
+        onCommand={vi.fn()}
+      />,
+    );
+    const player = screen.getByRole("region", { name: "VLC media player player" });
+    expect(within(player).getByText("Next track")).toBeTruthy();
+    expect(within(player).getByRole("button", { name: "Play" })).toBeTruthy();
+  });
+
+  it("orders the expanded transport previous, back 10, play, forward 10, next and sends each command", () => {
+    const onCommand = vi.fn();
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={onCommand} />);
+    openRow(/^Open VLC media player/);
+    const player = screen.getByRole("region", { name: "VLC media player player" });
+    const transport = player.querySelector(".nowplaying-transport") as HTMLElement;
+    const buttons = within(transport).getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Previous",
       "Back 10 seconds",
-      "Play",
+      "Pause",
       "Forward 10 seconds",
       "Next",
+    ]);
+    buttons.forEach((b) => fireEvent.click(b));
+    expect(onCommand.mock.calls).toEqual([
+      ["mpris.vlc", "previous"],
+      ["mpris.vlc", "seek-back"],
+      ["mpris.vlc", "play-pause"],
+      ["mpris.vlc", "seek-forward"],
+      ["mpris.vlc", "next"],
     ]);
   });
 
   it("disables the ±10 s buttons only when the player reports can_seek false", () => {
     const onCommand = vi.fn();
+    const states = {
+      "mpris.live": row("mpris.live", true, { app_name: "Radio", can_seek: false }),
+      // ``can_seek`` absent (unknown): stay live rather than guessing.
+      "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player" }),
+    };
+    render(<NowPlayingCell widget={WIDGET} states={states} onCommand={onCommand} />);
+    openRow(/^Open Radio/);
+    const back = () => screen.getByRole("button", { name: "Back 10 seconds" });
+    const forward = () => screen.getByRole("button", { name: "Forward 10 seconds" });
+    expect(back().hasAttribute("disabled")).toBe(true);
+    expect(forward().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(back());
+    expect(onCommand).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    openRow(/^Open VLC media player/);
+    expect(back().hasAttribute("disabled")).toBe(false);
+    expect(forward().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("disables expanded previous / next from the row's capabilities", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
-        states={{
-          "mpris.live": row("mpris.live", true, { can_seek: false }),
-          // ``can_seek`` absent (unknown): stay live rather than guessing.
-          "mpris.vlc": row("mpris.vlc", true),
-        }}
-        onCommand={onCommand}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC", can_go_next: false, can_go_previous: false }) }}
+        onCommand={vi.fn()}
       />,
     );
-    const [live, vlc] = screen.getAllByRole("listitem");
-    const back = (li: HTMLElement) =>
-      within(li).getByRole("button", { name: "Back 10 seconds" });
-    const forward = (li: HTMLElement) =>
-      within(li).getByRole("button", { name: "Forward 10 seconds" });
-    expect(back(live).hasAttribute("disabled")).toBe(true);
-    expect(forward(live).hasAttribute("disabled")).toBe(true);
-    expect(back(vlc).hasAttribute("disabled")).toBe(false);
-    expect(forward(vlc).hasAttribute("disabled")).toBe(false);
-    fireEvent.click(back(live));
-    expect(onCommand).not.toHaveBeenCalled();
+    openRow(/^Open VLC/);
+    expect(screen.getByRole("button", { name: "Previous" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("reuses the row's art proxy for the big art", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC", art_token: "tok1" }) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    openRow(/^Open VLC/);
+    const img = document.querySelector(".nowplaying-xart img");
+    expect(img?.getAttribute("src")).toBe("/mpris/vlc/art?token=tok1");
+  });
+
+  it("labels the open target by title when the player publishes no app_name", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.x": row("mpris.x", false, { app_name: null }) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    openRow(/^Open player: Title mpris\.x/);
+    expect(screen.getByRole("region", { name: "Player" })).toBeTruthy();
+  });
+
+  it("opening pushes a same-URL history entry so the back gesture closes the player", async () => {
+    window.history.replaceState(null, "", "/now-playing");
+    const before = window.history.length;
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open Spotify/);
+    expect(window.history.length).toBe(before + 1);
+    expect(window.location.pathname).toBe("/now-playing");
+    // Android's back gesture / the browser back button pops that entry.
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("‹ Players pops the entry it pushed rather than stacking another", async () => {
+    window.history.replaceState(null, "", "/now-playing");
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open Spotify/);
+    expect(window.history.state).toEqual({ nowPlayingPlayer: "mpris.spotify" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    // history.back() is async in jsdom; wait for the entry to be popped.
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  // Issue #227: "leaving the now-playing chrome view returns to the list" —
+  // however you come back. Landing on the player's history entry (back from
+  // settings, say) shows the list and clears the entry, so it can't reopen
+  // the player on a later popstate.
+  it("re-entering the view on a player's history entry shows the list and clears the entry", () => {
+    window.history.replaceState({ nowPlayingPlayer: "mpris.spotify" }, "", "/now-playing");
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(window.history.state).toBeNull();
+  });
+
+  it("a stale player entry under a newly opened player doesn't reopen on back", async () => {
+    window.history.replaceState({ nowPlayingPlayer: "mpris.gone" }, "", "/now-playing");
+    const view = render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    expect(screen.queryByRole("region")).toBeNull();
+    openRow(/^Open Spotify/);
+    // The stale player turns up after mount; back must still land on the list.
+    const withGone = { ...TWO, "mpris.gone": row("mpris.gone", true, { app_name: "Gone" }) };
+    view.rerender(<NowPlayingCell widget={WIDGET} states={withGone} onCommand={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("moves focus into the player on open and back to the row on close", async () => {
+    render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open Spotify/);
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Play"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Open Spotify/),
+    );
   });
 });

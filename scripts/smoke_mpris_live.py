@@ -231,6 +231,19 @@ async def _run() -> int:
                 failures.append(
                     f"expected Seek offsets [-10000000, 10000000], got {player_iface.seeks}"
                 )
+            # The player quits: releasing the name must drop the row via a
+            # live NameOwnerChanged, which is what the server's removal
+            # frame (``available: false``) keys off (#227).
+            await player_bus.release_name(f"org.mpris.MediaPlayer2.{ROW_SUFFIX}")
+            for _ in range(40):
+                if ROW_SUFFIX not in backend.row_ids():
+                    break
+                await asyncio.sleep(0.05)
+            print(f"rows after releasing the name: {backend.row_ids()}")
+            if ROW_SUFFIX in backend.row_ids():
+                failures.append(
+                    f"{ROW_SUFFIX!r} still listed 2 s after its bus name was released"
+                )
     finally:
         await backend.stop()
         player_bus.disconnect()
@@ -239,7 +252,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, playhead and seeks")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, playhead and seeks, and dropped it on quit")
     return 0
 
 

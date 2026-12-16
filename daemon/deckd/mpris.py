@@ -190,6 +190,13 @@ SEEKED = "Seeked"
 # the same list rather than hard-coding the strings.
 EXCLUDED_PLAYER_SUFFIXES = frozenset({"playerctld"})
 
+# The state the server broadcasts once for an ``mpris.<suffix>`` row whose
+# player has left the bus: ``available: false`` with every other field
+# empty. A live MPRIS row is always ``available: true``, so the client reads
+# this as "drop the row" (and closes its expanded player, #227). It reuses
+# the existing ``media_state`` frame rather than adding a removal message.
+ROW_GONE = MediaState(available=False)
+
 
 def _is_mpris_bus_name(name: str) -> bool:
     """True for ``org.mpris.MediaPlayer2.<suffix>`` where ``suffix`` is a

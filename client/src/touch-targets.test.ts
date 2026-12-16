@@ -73,6 +73,13 @@ describe("Touch targets — issue #61", () => {
     expect(ruleBody("\\.nowplaying-play")).toMatch(/height:\s*44px/);
   });
 
+  it("gives the now-playing row's open target and the expanded player's back button a 44px floor (#227)", () => {
+    expect(ruleBody("\\.nowplaying-open")).toMatch(/min-height:\s*44px/);
+    const back = ruleBody("\\.nowplaying-back");
+    expect(back).toMatch(/min-width:\s*44px/);
+    expect(back).toMatch(/min-height:\s*44px/);
+  });
+
   it("gives the media-cell transport controls a 44x44 hit area", () => {
     const skip = ruleBody("\\.media-skip");
     expect(skip).toMatch(/min-width:\s*44px/);

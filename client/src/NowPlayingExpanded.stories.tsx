@@ -1,0 +1,81 @@
+import type { Story } from "@ladle/react";
+import { NowPlayingExpanded } from "./NowPlayingExpanded";
+import type { MediaReading } from "./media-store";
+
+export default { title: "NowPlayingExpanded" };
+
+const noop = () => {};
+
+/** Phone-sized frame: the expanded player fills the now-playing surface. */
+const frame = { display: "flex", flexDirection: "column" as const, width: 375, height: 600 };
+
+const VLC: MediaReading = {
+  id: "mpris.vlc",
+  available: true,
+  stale: false,
+  playing: true,
+  title: "One More Time",
+  artist: "Daft Punk",
+  app_name: "VLC media player",
+  desktop_entry: "vlc",
+  position: 83,
+  duration: 320,
+  rate: 1,
+  can_go_next: true,
+  can_go_previous: true,
+  can_seek: true,
+};
+
+/** Playing, every transport button live. The art falls back to the VLC
+ * brand icon (no ``art_token``). */
+export const Playing: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded id="mpris.vlc" reading={VLC} onCommand={noop} onBack={noop} />
+  </div>
+);
+
+/** A live stream: ``CanSeek`` false disables the ±10 s skips, and no
+ * previous / next. */
+export const LiveStream: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded
+      id="mpris.rhythmbox"
+      reading={{
+        ...VLC,
+        id: "mpris.rhythmbox",
+        playing: false,
+        title: "KEXP 90.3 — Live",
+        artist: "Internet radio",
+        app_name: "Rhythmbox",
+        desktop_entry: "rhythmbox",
+        can_seek: false,
+        position: null,
+        duration: null,
+        can_go_next: false,
+        can_go_previous: false,
+      }}
+      onCommand={noop}
+      onBack={noop}
+    />
+  </div>
+);
+
+/** A long YouTube title wraps to two lines; no ``Identity`` means no app
+ * name in the header. */
+export const LongTitleNoAppName: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded
+      id="mpris.firefox"
+      reading={{
+        ...VLC,
+        id: "mpris.firefox",
+        title: "The Final Fantasy House | Down the Rabbit Hole — an unusually long video title that keeps going",
+        artist: "Fredrik Knudsen",
+        app_name: null,
+        desktop_entry: "firefox",
+      }}
+      onCommand={noop}
+      onBack={noop}
+    />
+  </div>
+);

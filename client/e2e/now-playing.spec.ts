@@ -43,9 +43,39 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(region.getByRole("button", { name: "Pause" })).toBeVisible();
     await expect(region.getByRole("button", { name: "Previous" })).toBeEnabled();
     await expect(region.getByRole("button", { name: "Next" })).toBeEnabled();
-    // ±10 s skips (MPRIS Seek); the seed reports CanSeek = true.
-    await expect(region.getByRole("button", { name: "Back 10 seconds" })).toBeEnabled();
-    await expect(region.getByRole("button", { name: "Forward 10 seconds" })).toBeEnabled();
+    // The ±10 s skips live in the expanded player, not the row (#227).
+    await expect(region.getByRole("button", { name: /10 seconds/ })).toHaveCount(0);
+  });
+
+  test("tapping the row opens the expanded player; ‹ Players and browser back return to the list", async ({ page }) => {
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "now playing" }).click();
+    const region = page.getByRole("region", { name: "now playing" });
+
+    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
+    const player = page.getByRole("region", { name: "VLC media player player" });
+    await expect(player).toBeVisible();
+    await expect(player.locator(".nowplaying-xtitle")).toHaveText(SEED_TITLE);
+    await expect(player.locator(".nowplaying-xsubtitle")).toHaveText(SEED_ARTIST);
+    // ±10 s skips (MPRIS SetPosition / Seek); the seed reports CanSeek = true.
+    await expect(player.getByRole("button", { name: "Back 10 seconds" })).toBeEnabled();
+    await expect(player.getByRole("button", { name: "Forward 10 seconds" })).toBeEnabled();
+    await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
+
+    await player.getByRole("button", { name: "Back to players" }).click();
+    await expect(player).toHaveCount(0);
+    await expect(region.locator(".nowplaying-row")).toHaveCount(1);
+    await expect(page).toHaveURL(/\/now-playing$/);
+
+    // The browser / Android back gesture closes the player first, then
+    // leaves the now-playing view.
+    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
+    await expect(player).toBeVisible();
+    await page.goBack();
+    await expect(player).toHaveCount(0);
+    await expect(region.locator(".nowplaying-row")).toHaveCount(1);
+    await page.goBack();
+    await expect(region).toHaveCount(0);
   });
 
   test("the playing row's progress line starts at the seeded position and advances", async ({ page }) => {

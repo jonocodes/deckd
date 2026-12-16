@@ -111,25 +111,53 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     toggles.forEach((box, i) => expectMinTarget(box, `settings toggle ${i}`));
   });
 
-  test("media-browser transport buttons are at least 44x44", async ({ page }) => {
+  test("now-playing rows: three 44x44 transport buttons beside a 44px open target", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "now playing" }).click();
-    const transport = page.locator(".nowplaying-transport button");
+    const row = page.locator(".nowplaying-row").first();
+    const transport = row.locator(".nowplaying-transport button");
     await expect(transport.first()).toBeVisible();
     const measured = await boxes(transport);
-    // previous, back 10 s, play-pause, forward 10 s, next.
-    expect(measured).toHaveLength(5);
+    // previous, play-pause, next — the ±10 s skips moved to the expanded
+    // player (#227).
+    expect(measured).toHaveLength(3);
     measured.forEach((box, i) => expectMinTarget(box, `transport button ${i}`));
-    expectNoOverlap(measured, "now-playing transport");
-    // Five buttons don't fit beside the title on a phone; the transport
-    // drops to its own line and must still sit wholly inside the row
-    // (nothing clipped or pushed off-screen).
-    const rowBox = (await page.locator(".nowplaying-row").first().boundingBox()) as Box;
+    const open = (await row.locator(".nowplaying-open").boundingBox()) as Box;
+    expect(open.height, "open target height").toBeGreaterThanOrEqual(MIN - EPS);
+    expect(open.width, "open target width").toBeGreaterThanOrEqual(MIN - EPS);
+    expectNoOverlap([open, ...measured], "now-playing row");
+    // Three buttons fit beside the title on a phone: one line, all inside
+    // the row (nothing clipped or pushed off-screen).
+    const rowBox = (await row.boundingBox()) as Box;
     measured.forEach((box, i) => {
+      expect(Math.abs(box.y - measured[0].y), `transport button ${i} on one line`).toBeLessThan(1);
       expect(box.x, `transport button ${i} left`).toBeGreaterThanOrEqual(rowBox.x - EPS);
       expect(box.x + box.width, `transport button ${i} right`).toBeLessThanOrEqual(
         rowBox.x + rowBox.width + EPS,
       );
+    });
+  });
+
+  test("expanded player controls are at least 44x44, apart, and on screen", async ({ page }) => {
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "now playing" }).click();
+    await page.locator(".nowplaying-open").first().click();
+    const player = page.locator(".nowplaying-expanded");
+    await expect(player).toBeVisible();
+    const controls = player.locator("button");
+    const measured = await boxes(controls);
+    // ‹ Players, previous, back 10 s, play-pause, forward 10 s, next.
+    expect(measured).toHaveLength(6);
+    measured.forEach((box, i) => expectMinTarget(box, `expanded control ${i}`));
+    expectNoOverlap(measured, "expanded player");
+    // Every control is visible at 375x667 without scrolling: inside the
+    // viewport and above the bottom chrome.
+    const chrome = (await page.locator(".chrome-bottom").boundingBox()) as Box;
+    measured.forEach((box, i) => {
+      expect(box.x, `expanded control ${i} left`).toBeGreaterThanOrEqual(-EPS);
+      expect(box.x + box.width, `expanded control ${i} right`).toBeLessThanOrEqual(375 + EPS);
+      expect(box.y, `expanded control ${i} top`).toBeGreaterThanOrEqual(-EPS);
+      expect(box.y + box.height, `expanded control ${i} bottom`).toBeLessThanOrEqual(chrome.y + EPS);
     });
   });
 });

@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import websockets
 from aiohttp.test_utils import TestServer
@@ -307,3 +308,90 @@ async def test_all_browser_commands_round_trip_through_dbus(tmp_path: Path) -> N
         [10_000_000],
     ]
     assert all(c["destination"] == "org.mpris.MediaPlayer2.vlc" for c in player_calls)
+
+
+async def _recv_media_state(ws: Any, row_id: str, timeout: float = 3.0) -> dict[str, Any]:
+    """Read frames until the next ``media_state`` for ``row_id``, skipping
+    everything else (``chrome_media`` frames, other rows)."""
+
+    async def _loop() -> dict[str, Any]:
+        while True:
+            message = json.loads(await ws.recv())
+            if message.get("type") == "media_state" and message.get("id") == row_id:
+                return message
+
+    return await asyncio.wait_for(_loop(), timeout)
+
+
+async def test_vanished_player_broadcasts_an_unavailable_tombstone(
+    tmp_path: Path,
+) -> None:
+    """A player that leaves the bus must reach the client as a
+    ``media_state`` with ``available: false`` for its row (issue #227
+    review): without a removal frame the client keeps the dead row — and
+    an open expanded player — forever, since the pump only broadcasts
+    rows that are still on the bus."""
+    (tmp_path / "default.yaml").write_text(
+        """
+match: [default]
+widgets:
+  - id: browser
+    kind: nowplaying
+    size: [4, 2]
+"""
+    )
+    backend = FakeMprisBackend(
+        {
+            "vlc": MediaState(available=True, stale=False, playing=True, title="VLC"),
+            "spotify": MediaState(available=True, stale=False, playing=False, title="Spotify"),
+        }
+    )
+    server, *_ = make_test_server(decks_dir=tmp_path, mpris_backend=backend)
+    test_server = TestServer(server.app, host="127.0.0.1")
+    await test_server.start_server()
+    server.start_media_pump()
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{test_server.port}/ws") as ws:
+            assert (await _recv_media_state(ws, "mpris.vlc"))["available"] is True
+            del backend.states["vlc"]
+            tombstone = await _recv_media_state(ws, "mpris.vlc")
+            assert tombstone["available"] is False
+            assert tombstone["title"] is None
+            # The player coming back is a fresh row again, not swallowed by
+            # the pump's change cache.
+            backend.states["vlc"] = MediaState(available=True, stale=False, title="VLC again")
+            back = await _recv_media_state(ws, "mpris.vlc")
+            assert back["available"] is True
+            assert back["title"] == "VLC again"
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+@requires_dbus
+async def test_name_owner_changed_removal_reaches_the_client(tmp_path: Path) -> None:
+    """The real backend end to end: a ``NameOwnerChanged`` pure removal
+    (the player quit) produces the ``available: false`` frame for that
+    row, and the surviving row stays."""
+    bus = FakeDbusBus()
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.vlc",
+        {"PlaybackStatus": "Playing", "Metadata": {"xesam:title": "VLC Playing"}},
+    )
+    bus.set_player_properties(
+        "org.mpris.MediaPlayer2.spotify",
+        {"PlaybackStatus": "Paused", "Metadata": {"xesam:title": "Spotify"}},
+    )
+    bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
+    test_server, server, bus = await _boot_mpris_websocket(tmp_path, bus)
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{test_server.port}/ws") as ws:
+            assert (await _recv_media_state(ws, "mpris.vlc"))["available"] is True
+            bus.emit_name_owner_changed("org.mpris.MediaPlayer2.vlc", ":1.42", None)
+            tombstone = await _recv_media_state(ws, "mpris.vlc")
+            assert tombstone["available"] is False
+        assert isinstance(server.mpris, DbusMprisBackend)
+        assert server.mpris.row_ids() == ["spotify"]
+    finally:
+        await server.stop()
+        await test_server.close()

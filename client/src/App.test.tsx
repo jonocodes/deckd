@@ -16,7 +16,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClientMessage, ServerChromeMedia, ServerDeck, ServerMediaError, ServerActionError, ServerState } from "./protocol";
+import type { ClientMessage, MediaStateMessage, ServerChromeMedia, ServerDeck, ServerMediaError, ServerActionError, ServerState } from "./protocol";
 
 /** Replace the real socket hook with a controllable fake. The chrome
  * icon's job is to call ``send`` with the right message; the test
@@ -43,11 +43,14 @@ const retryNow = vi.fn();
 let sessionStateHandler: ((m: ServerState) => void) | null = null;
 let mediaErrorHandler: ((m: ServerMediaError) => void) | null = null;
 let actionErrorHandler: ((m: ServerActionError) => void) | null = null;
+/** Captured ``onMediaState`` callback — the same path a daemon
+ * ``media_state`` frame takes into the media store. */
+let mediaStateHandler: ((m: MediaStateMessage) => void) | null = null;
 vi.mock("./socket", () => ({
   useDeckdSocket: (
     deckCb: (m: ServerDeck) => void,
     _widgetUpdate: unknown,
-    _mediaState: unknown,
+    mediaStateCb: ((m: MediaStateMessage) => void) | undefined,
     chromeMediaCb: ((m: ServerChromeMedia) => void) | undefined,
     _confirmRequestCb: unknown,
     _runningWindowsCb: unknown,
@@ -58,6 +61,7 @@ vi.mock("./socket", () => ({
     _options: unknown,
   ) => {
     onDeck.mockImplementation(deckCb);
+    mediaStateHandler = mediaStateCb ?? null;
     chromeMediaHandler = chromeMediaCb ?? null;
     sessionStateHandler = sessionStateCb ?? null;
     mediaErrorHandler = mediaErrorCb ?? null;
@@ -223,6 +227,77 @@ describe("App — nowplaying per-row cell", () => {
       command: "play-pause",
     });
     void view;
+  });
+
+  // Issue #227: the expanded player pushes a same-URL history entry. In
+  // ``?demo=mpris`` the URL path is "/" while the view is now-playing, so a
+  // popstate must not be read as "the URL says deck".
+  it("‹ Players returns to the list without leaving the now-playing view", async () => {
+    render(<App />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open / })[0]);
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to players" }));
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.queryByRole("region", { name: "VLC media player player" })).toBeNull();
+    expect(screen.getByRole("region", { name: "now playing" })).toBeTruthy();
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+  });
+
+  it("the back gesture closes the expanded player, then a second back leaves the view", async () => {
+    window.history.replaceState(null, "", "/?demo=default");
+    render(<App />);
+    fireEvent.pointerDown(screen.getByRole("button", { name: /now playing/i }));
+    expect(window.location.pathname).toBe("/now-playing");
+    // The default demo has no MPRIS rows; the per-row assertions live in the
+    // ``?demo=mpris`` tests. Here we only pin the routing: a same-path
+    // popstate (the expanded player's entry) keeps the view.
+    act(() => {
+      window.history.pushState({ nowPlayingPlayer: "mpris.vlc" }, "");
+    });
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.getByRole("region", { name: "now playing" })).toBeTruthy();
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "now playing" })).toBeNull());
+  });
+
+  // The daemon's removal frame for a player that left the bus is a
+  // ``media_state`` with ``available: false``. Fed through the real
+  // ``onMediaState`` → media store path (not a re-render with a trimmed
+  // ``states``), it must drop the row and close its open expanded player.
+  it("a player quitting while its expanded view is open drops back to the list", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /^Open VLC media player/ }));
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+    act(() => {
+      mediaStateHandler?.({ type: "media_state", id: "mpris.vlc", available: false, stale: false });
+    });
+    expect(screen.queryByRole("region", { name: "VLC media player player" })).toBeNull();
+    expect(screen.getByRole("region", { name: "now playing" })).toBeTruthy();
+    const ids = screen.getAllByRole("listitem").map((li) => li.getAttribute("data-row-id"));
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids).not.toContain("mpris.vlc");
+    // The dead player's history entry is popped, so the next back gesture
+    // leaves the view instead of landing on a stale player entry.
+    await waitFor(() => expect(window.history.state).toBeNull());
+  });
+
+  it("leaving the now-playing view and coming back shows the list", () => {
+    render(<App />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open / })[0]);
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+    const chrome = screen.getByRole("button", { name: /now playing/i });
+    fireEvent.pointerDown(chrome); // leave to the deck
+    expect(screen.queryByRole("region", { name: "now playing" })).toBeNull();
+    fireEvent.pointerDown(chrome); // and back
+    expect(screen.getByRole("region", { name: "now playing" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "VLC media player player" })).toBeNull();
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
   });
 });
 
