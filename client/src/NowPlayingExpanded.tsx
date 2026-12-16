@@ -3,6 +3,7 @@ import { ChevronLeft } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import { ArtSlot } from "./NowPlayingArt";
 import { isViewOnly } from "./nowplaying-gating";
+import { NowPlayingScrubber } from "./NowPlayingScrubber";
 import { NowPlayingSpeed } from "./NowPlayingSpeed";
 import {
   NowPlayingTransport,
@@ -20,7 +21,7 @@ import {
  *   [banner]    view-only notice
  *   art         big cover (same ``ArtSlot`` / art proxy as the row)
  *   meta        title / artist / album · track
- *   [scrubber]  position + times
+ *   scrubber    position + times, or LIVE (``NowPlayingScrubber``, #228)
  *   transport   prev / −10 / play-pause / +10 / next
  *   [volume]
  *   speed       0.75× … 2× chips, only with a real rate range (#230)
@@ -37,7 +38,9 @@ type Props = {
   id: string;
   reading: MediaReading;
   onCommand: (id: string, command: NowPlayingCommand) => void;
-  /** Value-bearing commands (the speed chips' ``rate``, #230). */
+  /** Value-bearing ``media_command``s: the scrubber's absolute ``seek``
+   * (seconds, #228) and the speed chips' ``rate`` (#230). Omitted
+   * (stories, older tests) = a no-op. */
   onValueCommand?: (id: string, command: NowPlayingValueCommand, value: number) => void;
   /** ``‹ Players``: back to the list. */
   onBack: () => void;
@@ -80,7 +83,11 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
         <ArtSlot id={id} reading={reading} />
       </div>
       <ExpandedMeta reading={reading} />
-      {/* #228: scrubber + elapsed / remaining (only when mpris:length > 0) goes here. */}
+      {/* #228: scrubber + elapsed / remaining; LIVE when there's no mpris:length. */}
+      <NowPlayingScrubber
+        reading={reading}
+        onSeek={(seconds) => onValueCommand?.(id, "seek", seconds)}
+      />
       <NowPlayingTransport
         id={id}
         reading={reading}

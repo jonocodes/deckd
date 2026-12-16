@@ -1388,12 +1388,31 @@ so in practice this rarely changes what you see.
 Tapping a row's app name, art or title opens a **full-screen player**
 for that row (the bottom chrome stays). It shows a `‹ Players` back
 button and the app name, big cover art (same proxy as the row), the
-title and artist, an `Album · Track 3` line, and a larger transport:
-previous / back 10 s / play-pause / forward 10 s / next. The two 10 s skips become
-non-reactive when the player reports `CanSeek == false` (e.g. a live
-stream); a player that doesn't report `CanSeek` keeps them live. The
-transport follows the same `CanControl` / `CanPlay` / `CanPause` rules
-as the row, and a view-only player gets a banner under the header.
+title and artist, an `Album · Track 3` line, a position scrubber, and a
+larger transport: previous / back 10 s / play-pause / forward 10 s /
+next. The two 10 s skips become non-reactive when the player reports
+`CanSeek == false` (e.g. a live stream); a player that doesn't report
+`CanSeek` keeps them live. The transport follows the same `CanControl` /
+`CanPlay` / `CanPause` rules as the row, and a view-only player gets a
+banner under the header.
+
+- **Scrubber** — a slider with the elapsed time under its left end and
+  the time remaining (`−1:04`) under its right. Drag it and let go: the
+  phone sends **one** seek when you lift your finger, not a stream
+  while you drag, and updates from the player don't move the thumb
+  while your finger is on it. After you let go, the thumb stays where
+  you dropped it until the player reports a position near it (or 3 s
+  pass, in case the seek didn't take). Keyboard arrows seek one step
+  per press. Between updates the thumb moves on its own, like the
+  row's progress line.
+- It appears only when the player reports a track length
+  (`mpris:length > 0`). With no length — a live stream, or a player
+  that doesn't say — the view shows a red **● LIVE** tag instead. This
+  goes by the length, not `CanSeek`, because Firefox and mpv report
+  `CanSeek == true` even for live streams. A player that reports
+  `CanSeek == false` for a track with a length, or a view-only player
+  (`CanControl == false`), gets the scrubber disabled: it still shows
+  the position.
 
 - The album / track line drops whichever part the player didn't
   publish, and disappears when it published neither. The album is
@@ -1427,7 +1446,7 @@ Chrome and Rhythmbox report a fixed 1×, so they get no chips. For web
 apps, use the deck's own speed shortcuts instead. On a view-only
 player the chips are shown but disabled.
 
-Scrubber, per-player volume and bring to front are being added to this view in the follow-ups of epic #225
+Per-player volume and bring to front are being added to this view in the follow-ups of epic #225
 (design: [docs/mockups/nowplaying-expanded.html](mockups/nowplaying-expanded.html)).
 
 Tapping a transport button sends a typed `media_command` over the
@@ -1441,10 +1460,27 @@ daemon reads the player's current `Position` and sends an absolute
 `SetPosition` clamped to the track, because MPRIS `Seek(offset)` isn't
 delivered faithfully: YouTube steps 5 s whatever the offset, Chromium
 drops it, and Firefox caps it at 10 s. When the player reports no
-position or length (a live stream), it falls back to `Seek(∓10 s)`. See
+position or length (a live stream), it falls back to `Seek(∓10 s)`.
+
+The scrubber reuses the VLC widget's value-bearing `media_command`:
+`seek` with `value` = absolute seconds. For an `mpris.*` id the daemon
+reads the player's properties fresh and sends one
+`SetPosition(trackid, seconds × 10⁶)`, clamped to `[0, length]` (the
+same rule as the 10 s skips: Rhythmbox turns a negative position into a
+huge seek). Rhythmbox and Spotify publish `mpris:trackid` as a string
+rather than an object path; deckd sends it as an object path either
+way. A player with a position but no usable trackid (old Spotify builds
+send a `spotify:track:` URI) gets `Seek` by the difference instead; if
+that difference is zero the daemon sends nothing and shows no error.
+Those same old Spotify builds report `Position` 0 wherever they are, so
+the daemon never takes a difference from a zero position: a `Seek` from
+a bogus 0 would land in the wrong place. A player with no usable
+trackid and a zero or missing position gets a "can't jump to a
+position" error toast with no Retry. If the daemon can't read the
+player's properties at all (a busy player, a D-Bus timeout) the toast
+says "couldn't read the player's position" and offers Retry. See
 [docs/research/mpris-capabilities.md](research/mpris-capabilities.md)
-for what each player supports. Volume and a scrubber are deferred
-follow-ups.
+for what each player supports. Per-player volume is a follow-up.
 
 A speed chip sends the VLC widget's value-bearing command —
 `media_command` `rate` with a `value` — keyed by the row's id. The
@@ -1616,12 +1652,11 @@ transport), side by side and not interfering.
 
 #### Future follow-ups
 
-- **Volume, scrubber** — each now-playing row shows the transport
-  buttons and a passive progress line (#226), which only displays the
-  relayed `Position` / `mpris:length`; the expanded player adds the
-  `CanSeek`-gated ±10 s skips and the range-gated speed chips (#230).
-  A draggable scrubber (`SetPosition`) and a volume control are in
-  progress under epic #225 (#228, #229).
+- **Volume** — each now-playing row shows the transport buttons and a
+  passive progress line (#226); the expanded player adds the
+  `CanSeek`-gated ±10 s skips, the length-gated position scrubber
+  (#228) and the range-gated speed chips (#230). A per-player volume
+  control is in progress under epic #225 (#229).
 - **Per-row select / raise** — the GNOME 50 media widget calls
   MPRIS `Raise` to bring the player to the foreground when the
   card is tapped. Out of scope for v1.

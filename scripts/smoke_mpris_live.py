@@ -51,8 +51,9 @@ def _build_player_interfaces():
     ``Rate`` (writable, with ``MinimumRate`` / ``MaximumRate`` — #230),
     the ``Seeked`` signal (#226), plus
     ``Play`` / ``PlayPause`` / ``Seek`` / ``SetPosition`` methods that record
-    what they receive so the ±10 s skips, play-pause and the speed writes can
-    be checked over the real wire. ``position_known``
+    what they receive so the ±10 s skips, the scrubber (#228), play-pause
+    and the speed writes can be checked over the real wire;
+    ``trackid_type`` publishes the trackid as ``o`` or ``s``. ``position_known``
     toggles whether Position / length / trackid are published, which
     decides between deckd's SetPosition and Seek paths. dbus_fast serves the
     ``org.freedesktop.DBus.Properties.GetAll`` the backend calls for
@@ -74,6 +75,14 @@ def _build_player_interfaces():
             self.seeks: list[int] = []
             self.set_positions: list[tuple[str, int]] = []
             self.position_known = True
+            # The D-Bus type ``mpris:trackid`` is published as: ``o`` per
+            # the spec, ``s`` like Rhythmbox and Spotify.
+            self.trackid_type = "o"
+            # Old Spotify builds (#228 review): a ``spotify:track:`` URI
+            # instead of an object path, and a Position stuck at 0. ``None``
+            # publishes the normal trackid / Position.
+            self.trackid_override: str | None = None
+            self.position_override: int | None = None
             # The payload the next ``Seeked`` emission carries.
             self.seeked_to_us = 0
             # #232: distinct values so a mix-up between the three flags
@@ -105,6 +114,8 @@ def _build_player_interfaces():
 
         @dbus_property(access=PropertyAccess.READ)
         def Position(self) -> "x":  # type: ignore[name-defined]
+            if self.position_override is not None:
+                return self.position_override
             return START_POSITION_US if self.position_known else 0
 
         @dbus_property()
@@ -143,7 +154,10 @@ def _build_player_interfaces():
                 "xesam:tracknumber": Variant("s", TRACK_NUMBER_VLC),
             }
             if self.position_known:
-                meta["mpris:trackid"] = Variant("o", TRACK_ID)
+                if self.trackid_override is not None:
+                    meta["mpris:trackid"] = Variant("s", self.trackid_override)
+                else:
+                    meta["mpris:trackid"] = Variant(self.trackid_type, TRACK_ID)
                 meta["mpris:length"] = Variant("x", TRACK_LENGTH_US)
             return meta
 
@@ -192,7 +206,7 @@ async def _run() -> int:
     print(f"published synthetic player org.mpris.MediaPlayer2.{ROW_SUFFIX}")
 
     # 2. Drive the *production* backend against the live bus.
-    from deckd.mpris import DbusMprisBackend
+    from deckd.mpris import DbusMprisBackend, MprisCommandError
 
     backend = DbusMprisBackend(bus_factory=lambda bt: MessageBus(bus_type=bt))
     failures: list[str] = []
@@ -341,6 +355,57 @@ async def _run() -> int:
                     f"expected cached rate 1.25 after the write, got "
                     f"{getattr(rate_state, 'rate', None)}"
                 )
+            # The scrubber (#228): ``seek`` with absolute seconds is one
+            # SetPosition, clamped to [0, length]. Then the same with the
+            # trackid published typed ``s`` (Rhythmbox, Spotify): the
+            # player's SetPosition only accepts ``ox``, so a call that lands
+            # proves deckd re-typed it as an object path.
+            before = len(player_iface.set_positions)
+            await backend.send_command(ROW_SUFFIX, "seek", 123.4)
+            await backend.send_command(ROW_SUFFIX, "seek", -3.0)
+            await backend.send_command(ROW_SUFFIX, "seek", 999.0)
+            player_iface.trackid_type = "s"
+            await backend.send_command(ROW_SUFFIX, "seek", 50.0)
+            player_iface.trackid_type = "o"
+            scrubs = player_iface.set_positions[before:]
+            print(f"player received scrub SetPosition: {scrubs}")
+            expected_scrubs = [
+                (TRACK_ID, 123_400_000),
+                (TRACK_ID, 0),
+                (TRACK_ID, TRACK_LENGTH_US),
+                (TRACK_ID, 50_000_000),
+            ]
+            if scrubs != expected_scrubs or player_iface.seeks:
+                failures.append(
+                    f"expected scrub SetPosition {expected_scrubs} and no Seek, got "
+                    f"{scrubs} / Seek {player_iface.seeks}"
+                )
+            # No usable trackid (an old Spotify URI) but a Position: the
+            # scrub becomes Seek by the difference. Landing on the Position
+            # sends nothing; a Position stuck at 0 refuses rather than jump
+            # by the whole target.
+            player_iface.trackid_override = "spotify:track:smoke"
+            await backend.send_command(ROW_SUFFIX, "seek", 75.0)
+            await backend.send_command(ROW_SUFFIX, "seek", START_POSITION_US / 1e6)
+            player_iface.position_override = 0
+            refused = None
+            try:
+                await backend.send_command(ROW_SUFFIX, "seek", 120.0)
+            except MprisCommandError as exc:
+                refused = exc
+            player_iface.trackid_override = None
+            player_iface.position_override = None
+            print(f"player received no-trackid scrub Seek: {player_iface.seeks}")
+            expected_seeks = [75_000_000 - START_POSITION_US]
+            if player_iface.seeks != expected_seeks:
+                failures.append(
+                    f"expected no-trackid scrub Seek {expected_seeks}, got {player_iface.seeks}"
+                )
+            if refused is None or refused.retryable:
+                failures.append(
+                    f"expected a non-retryable refusal from a zero Position, got {refused!r}"
+                )
+            player_iface.seeks.clear()
             # Unknown position (no length / trackid): fall back to a
             # relative Seek(x) with a signed microsecond offset.
             player_iface.position_known = False
@@ -393,7 +458,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, play-pause and speed writes, and dropped it on quit")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause and speed writes, and dropped it on quit")
     return 0
 
 

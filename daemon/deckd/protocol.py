@@ -551,9 +551,11 @@ class MediaCommandMessage(BaseModel):
 
     type: Literal["media_command"]
     id: str
-    # ``seek`` is the VLC card's absolute seek (seconds); ``seek-back`` /
-    # ``seek-forward`` are the now-playing row's relative ±10 s skips
-    # (MPRIS ``Seek``), value-less like the rest of the MPRIS transport.
+    # ``seek`` is an absolute seek in seconds: the VLC card's position
+    # slider, and the now-playing expanded player's scrubber for
+    # ``mpris.*`` ids (MPRIS ``SetPosition``, clamped to the track — #228).
+    # ``seek-back`` / ``seek-forward`` are the expanded player's relative
+    # ±10 s skips, value-less like the rest of the MPRIS transport.
     command: Literal[
         "volume", "seek", "rate", "play-pause", "next", "previous",
         "seek-back", "seek-forward",

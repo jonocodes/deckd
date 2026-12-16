@@ -2277,6 +2277,70 @@ img[data-icon-source="desktop"] {
   text-align: center;
 }
 
+/* Position scrubber (#228). Reuses the settings ``.slider`` (a 44px tall
+   hit area with a thin visible track, larger thumb under "larger
+   controls"); the track is filled up to the thumb from ``--scrub-fill``.
+   Elapsed / remaining sit tucked under the track. */
+.nowplaying-scrub {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nowplaying-scrub-input {
+  /* Vertical swipes still scroll the player; horizontal drags seek. */
+  touch-action: pan-y;
+}
+
+.nowplaying-scrub-input::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    90deg,
+    #7dd3fc var(--scrub-fill, 0%),
+    #2a333d var(--scrub-fill, 0%)
+  );
+}
+
+.nowplaying-scrub-input::-moz-range-track {
+  background: #2a333d;
+}
+
+.nowplaying-scrub-input::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #7dd3fc;
+}
+
+.nowplaying-scrub-input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.nowplaying-scrub-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -10px;
+  /* The times tuck under the slider's 44px hit box and paint on top of
+     it; they're display-only (aria-hidden), so let taps fall through to
+     the slider (issue #61). */
+  pointer-events: none;
+  font-size: 11px;
+  color: #8a96a3;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Live stream: no length, so no scrubber — a red LIVE tag in its place. */
+.nowplaying-scrub-live {
+  min-height: 28px;
+  justify-content: center;
+}
+
+.nowplaying-live {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f87171;
+}
+
 /* prev / −10 / play-pause / +10 / next spread across the width, with a
    bigger play-pause. Each keeps its 44x44 floor from the row rules. */
 .nowplaying-xtransport {

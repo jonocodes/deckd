@@ -42,7 +42,9 @@ SEEK_STEP_SECONDS = 10
 
 # Relative-seek commands -> signed offset in microseconds. Kept out of
 # ``_COMMANDS`` because the call takes an argument; the table is still a
-# closed set so no client input ever reaches the D-Bus body.
+# closed set. The only client number that reaches a D-Bus body is the
+# scrubber's ``seek`` value (#228), and only after it is checked finite and
+# clamped to the track (:func:`_plan_absolute_seek`).
 _SEEK_OFFSETS_US: dict[str, int] = {
     "seek-back": -SEEK_STEP_SECONDS * 1_000_000,
     "seek-forward": SEEK_STEP_SECONDS * 1_000_000,
@@ -188,10 +190,59 @@ def _is_object_path(value: object) -> bool:
     )
 
 
+# ``(member, signature, body)`` for one Player-interface seek call.
+SeekPlan = tuple[str, str, list[Any]]
+
+
+def _whole_us(value: object) -> int | None:
+    """A non-negative integer microsecond count (``Position``,
+    ``mpris:length``), or ``None``. D-Bus ``x`` / ``t`` both arrive as
+    ``int``; ``bool`` is never a time."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+class _SeekTarget:
+    """What a fresh ``GetAll`` says about where a player can be aimed: its
+    ``Position``, its ``mpris:length`` (only when positive) and a trackid
+    ``SetPosition`` will accept (an object path that isn't ``NoTrack``).
+    Each is ``None`` when the player doesn't publish a usable one."""
+
+    def __init__(self, player_props: dict[str, Any] | None) -> None:
+        props = player_props or {}
+        metadata = props.get("Metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        self.position = _whole_us(props.get("Position"))
+        length = _whole_us(metadata.get("mpris:length"))
+        self.length = length if length else None
+        trackid = metadata.get("mpris:trackid")
+        self.trackid = (
+            trackid if _is_object_path(trackid) and trackid != _NO_TRACK else None
+        )
+
+    def clamp(self, target_us: int) -> int:
+        """``target_us`` clamped to ``[0, length]`` (just ``>= 0`` with no
+        length). Rhythmbox wraps a negative position into a huge seek, and
+        the spec ignores one past the end."""
+        target = max(0, target_us)
+        return min(self.length, target) if self.length is not None else target
+
+    def set_position(self, target_us: int) -> SeekPlan | None:
+        """``SetPosition(trackid, target)``, clamped, when the player
+        publishes a positive length and a usable trackid; else ``None``.
+        The trackid is sent typed ``o`` even when the player published it
+        as ``s`` (Rhythmbox, Spotify): the unwrapped value is the same
+        string either way."""
+        if self.length is None or self.trackid is None:
+            return None
+        return "SetPosition", "ox", [self.trackid, self.clamp(target_us)]
+
+
 def _plan_relative_seek(
     player_props: dict[str, Any] | None, offset_us: int
-) -> tuple[str, str, list[Any]]:
-    """Choose how to move a player by ``offset_us``: ``(member, signature, body)``.
+) -> SeekPlan:
+    """Choose how to move a player by ``offset_us`` (the ±10 s skips).
 
     MPRIS ``Seek(offset)`` looks like the obvious call, but the browsers
     don't deliver the offset faithfully (docs/research/mpris-capabilities.md):
@@ -202,32 +253,60 @@ def _plan_relative_seek(
 
     When the player tells us where it is — a ``Position``, a positive
     ``mpris:length`` and a usable ``mpris:trackid`` — compute the target
-    ourselves and send an absolute ``SetPosition``, clamped to
-    ``[0, length]`` (Rhythmbox wraps a negative position into a huge seek,
-    and the spec ignores one past the end). The trackid is re-typed as an
-    object path: Rhythmbox and Spotify publish it as a string. Otherwise
-    fall back to ``Seek``, the only option for live streams / unknown
-    positions.
+    ourselves and send an absolute, clamped ``SetPosition``
+    (:meth:`_SeekTarget.set_position`). Otherwise fall back to ``Seek``,
+    the only option for live streams / unknown positions.
     """
-    props = player_props or {}
-    position = props.get("Position")
-    metadata = props.get("Metadata")
-    metadata = metadata if isinstance(metadata, dict) else {}
-    length = metadata.get("mpris:length")
-    trackid = metadata.get("mpris:trackid")
-    if (
-        isinstance(position, int)
-        and not isinstance(position, bool)
-        and position >= 0
-        and isinstance(length, int)
-        and not isinstance(length, bool)
-        and length > 0
-        and _is_object_path(trackid)
-        and trackid != _NO_TRACK
-    ):
-        target = max(0, min(length, position + offset_us))
-        return "SetPosition", "ox", [trackid, target]
+    target = _SeekTarget(player_props)
+    if target.position is not None:
+        plan = target.set_position(target.position + offset_us)
+        if plan is not None:
+            return plan
     return "Seek", "x", [offset_us]
+
+
+# :func:`_plan_absolute_seek`'s answer when the ``Seek`` fallback's target
+# is where the player already is: nothing to send, and not a failure.
+_ALREADY_THERE: Literal["already-there"] = "already-there"
+
+
+def _plan_absolute_seek(
+    player_props: dict[str, Any] | None, seconds: float
+) -> SeekPlan | Literal["already-there"] | None:
+    """Choose how to move a player to ``seconds`` (the scrubber, #228).
+
+    One ``SetPosition`` to the target, clamped to ``[0, length]`` — the
+    same rule and trackid handling as the ±10 s skips. A player with a
+    known ``Position`` but no usable trackid (old Spotify builds publish a
+    ``spotify:track:`` URI) gets ``Seek`` by the difference instead, still
+    clamped.
+
+    The difference is only as good as the ``Position`` it is taken from,
+    and those same old Spotify builds report ``Position`` 0 wherever they
+    are. ``Seek`` from a bogus 0 lands at the wrong place (1:30, drag to
+    2:00, ``Seek(+2:00)``, 3:30), so a zero ``Position`` isn't aimed from:
+    a refusal beats a wrong jump. ``SetPosition`` is absolute, so it
+    doesn't care.
+
+    Returns :data:`_ALREADY_THERE` when the ``Seek`` would be zero
+    (nothing to send — and Chromium trips an internal check on
+    ``Seek(0)``), and ``None`` when the player can't be aimed: a
+    non-finite target, or neither a trackid + length nor a non-zero
+    ``Position``.
+    """
+    if not _is_number(seconds):
+        return None
+    target = _SeekTarget(player_props)
+    target_us = round(seconds * 1_000_000)
+    plan = target.set_position(target_us)
+    if plan is not None:
+        return plan
+    if not target.position:
+        return None
+    offset = target.clamp(target_us) - target.position
+    if offset == 0:
+        return _ALREADY_THERE
+    return "Seek", "x", [offset]
 
 
 # MPRIS protocol constants. Documented in the upstream MPRIS spec
@@ -426,9 +505,10 @@ class MprisBackend(Protocol):
     async def send_command(
         self, row_id: str, command: str, value: float | None = None
     ) -> None:
-        """Dispatch a ``media_command``. ``value`` rides only with the
-        value-bearing commands (``rate`` — the speed, #230); the transport
-        verbs leave it ``None``."""
+        """Run a ``media_command`` on the row's player. ``value`` is the
+        wire's optional number and rides only with the value-bearing
+        commands: absolute seconds for ``seek`` (#228), the speed for
+        ``rate`` (#230); the transport verbs leave it ``None``."""
         ...
 
     def art_url(self, row_id: str) -> str | None:
@@ -559,7 +639,10 @@ class FakeMprisBackend(MprisBackend):
 
     def __init__(self, states: dict[str, MediaState] | None = None) -> None:
         self.states = dict(states or {})
-        self.commands: list[tuple[Any, ...]] = []
+        # ``(row, command)``, or ``(row, command, value)`` when the
+        # command carried a value (the scrubber's ``seek`` — #228, the
+        # speed chips' ``rate`` — #230).
+        self.commands: list[tuple[str, str] | tuple[str, str, float]] = []
         # Synthetic artUrl table; tests that exercise the proxy inject
         # entries here. Keys are row suffixes, values are the raw URL
         # the proxy would serve (``file://…``, ``https://…``, ``data:…``).
@@ -604,12 +687,20 @@ class FakeMprisBackend(MprisBackend):
     async def send_command(
         self, row_id: str, command: str, value: float | None = None
     ) -> None:
-        # Value-less commands record as ``(row, command)`` and value-bearing
-        # ones as ``(row, command, value)``, so a test reads what was sent.
-        self.commands.append((row_id, command) if value is None else (row_id, command, value))
+        """Record the command — ``(row, command)``, or ``(row, command,
+        value)`` for a value-bearing one like the scrubber's ``seek`` or the
+        speed chips' ``rate`` — and publish the same ``command`` diagnostic
+        the real backend does, so the e2e can read what a tap sent from
+        ``/mpris/events/recent``. A ``seek`` never moves the seeded state
+        (it is shared by every e2e test); a ``rate`` write does, mirroring
+        the real backend's rule (#230) so the highlighted chip follows."""
+        data: dict[str, Any] = {"command": command}
+        if value is None:
+            self.commands.append((row_id, command))
+        else:
+            self.commands.append((row_id, command, value))
+            data["value"] = value
         if command == "rate" and value is not None:
-            # Mirror the real backend's rule (#230) so the e2e fixture and
-            # the tests see the highlighted chip follow a write.
             state = self.states.get(row_id)
             if state is None:
                 # Like the real backend: an unknown row is a player that
@@ -619,6 +710,7 @@ class FakeMprisBackend(MprisBackend):
             if rate is None:
                 raise MprisCommandError(row_id, _NO_SPEED_CONTROL, retryable=False)
             self.states[row_id] = replace(state, rate=rate)
+        self._emit_diagnostic("command", row_id, data)
 
     def art_url(self, row_id: str) -> str | None:
         """The row's current ``mpris:artUrl`` (one of the proxy-servable
@@ -1453,12 +1545,15 @@ class DbusMprisBackend(MprisBackend):
     async def _read_player_properties(self, row_id: str) -> dict[str, Any] | None:
         """A fresh ``GetAll`` of the row's Player interface, unwrapped.
 
-        Used by the relative seeks, which need the *current* ``Position``
-        — a property players never signal, so the cached state can't
-        supply it — and by the speed write, which clamps to the current
+        Used by the seeks, which need the *current* ``Position`` — a
+        property players never signal, so the cached state can't supply
+        it — and by the speed write, which clamps to the current
         ``MinimumRate`` / ``MaximumRate`` (#230). Any failure returns
-        ``None`` and the caller falls back (a plain ``Seek``; the cached
-        rate range); a probe error must not turn a tap into an error toast.
+        ``None``. The ±10 s skips then fall back to a plain ``Seek`` and the
+        speed write to the cached rate range (a probe error must not turn a
+        tap into an error toast); the scrubber's absolute ``seek`` has no
+        fallback, so it reports a *retryable* read failure rather than
+        "can't jump".
         """
         if self._bus is None:
             return None
@@ -1510,22 +1605,30 @@ class DbusMprisBackend(MprisBackend):
         ``seek-back`` / ``seek-forward`` move ∓``SEEK_STEP_SECONDS``: an
         absolute ``SetPosition`` computed from a fresh ``Position`` read
         when the player reports one, else a relative ``Seek`` (see
-        :func:`_plan_relative_seek`). ``play-pause`` is ``PlayPause``, or
+        :func:`_plan_relative_seek`). ``seek`` with a ``value`` (absolute
+        seconds, the expanded player's scrubber — #228) is one clamped
+        ``SetPosition`` aimed at the same fresh read's trackid (see
+        :func:`_plan_absolute_seek`); one that can't be aimed raises a
+        non-retryable :class:`MprisCommandError`, a failed read a retryable
+        one, and one already at the target sends nothing (its ``command``
+        diagnostic says ``skipped``). ``play-pause`` is ``PlayPause``, or
         ``Play`` for a stopped / paused player that can't pause (see
         :func:`_play_pause_method`). ``rate`` with a ``value`` writes the
         Player's ``Rate`` property, clamped into the player's
         ``MinimumRate``..``MaximumRate`` and never 0 (see
         :func:`_plan_rate_write`); a player without a usable range raises
         a non-retryable :class:`MprisCommandError` instead of a write that
-        would error (Firefox) or do nothing (Chrome). Unknown *commands*
-        — and ``rate`` without a value — are no-ops (the wire model makes
-        them impossible from a real client). A row that vanished before the
+        would error (Firefox) or do nothing (Chrome). Unknown *commands* —
+        and ``seek`` / ``rate`` without a value — are no-ops (the wire
+        model makes them impossible from a real client). A row that
+        vanished before the
         command arrived, or a player that rejected the method, raises
         :class:`MprisCommandError` so the server can explain the failure
         to the requesting session (issue #64).
 
         Diagnostic event emission is unchanged: successful dispatches
-        still publish ``command``; failures publish ``dbus_error`` first.
+        still publish ``command`` (with the ``value`` for a ``seek``);
+        failures publish ``dbus_error`` first.
         """
         if self._bus is None or row_id not in self._owned_names:
             raise MprisCommandError(row_id, "player disappeared")
@@ -1535,7 +1638,27 @@ class DbusMprisBackend(MprisBackend):
         seek_offset = _SEEK_OFFSETS_US.get(command)
         interface = PLAYER_INTERFACE
         args: dict[str, Any] = {}
-        if seek_offset is not None:
+        diagnostic: dict[str, Any] = {"command": command}
+        if command == "seek":
+            if value is None:
+                return
+            props = await self._read_player_properties(row_id)
+            if props is None:
+                # A failed probe (busy player, timeout) is transient.
+                raise MprisCommandError(row_id, "couldn't read the player's position")
+            plan = _plan_absolute_seek(props, value)
+            diagnostic["value"] = value
+            if plan == _ALREADY_THERE:
+                diagnostic["skipped"] = "already there"
+                self._emit_diagnostic("command", row_id, diagnostic)
+                return
+            if plan is None:
+                raise MprisCommandError(
+                    row_id, "player can't jump to a position", retryable=False
+                )
+            method, signature, body = plan
+            args = {"signature": signature, "body": body}
+        elif seek_offset is not None:
             method, signature, body = _plan_relative_seek(
                 await self._read_player_properties(row_id), seek_offset
             )
@@ -1599,7 +1722,7 @@ class DbusMprisBackend(MprisBackend):
         # it; not every player says so with ``Seeked`` — re-read
         # ``Position`` on the next tick.
         self._position_dirty.add(row_id)
-        self._emit_diagnostic("command", row_id, {"command": command})
+        self._emit_diagnostic("command", row_id, diagnostic)
 
 
 def _play_pause_method(state: MediaState | None) -> str:
