@@ -70,12 +70,20 @@ _NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
 # client extrapolates between frames, so this only bounds drift.
 POSITION_RESYNC_SECONDS = 5.0
 
-# Upper bound on one ``Get(Position)`` round trip. dbus_fast's
+# Upper bound on one ``Get(Position)`` (or post-write ``Get(Volume)``)
+# round trip. dbus_fast's
 # ``MessageBus.call`` has no timeout and dbus-broker enforces no reply
 # timeout, so a player that still owns its name but never answers (a hung
 # browser main thread, a SIGSTOPped app) would otherwise stall the media
 # pump — and every other row with it. A timeout is a failed read.
 POSITION_READ_TIMEOUT_SECONDS = 1.0
+
+# Upper bound on one command's D-Bus call (a transport verb, a seek or the
+# volume ``Set``). Same reason as above, but the stall would be worse: the
+# server dispatches ``media_command`` inline in the session's receive loop,
+# so a player that never answers would freeze every later press from that
+# phone. A timeout raises a retryable ``player did not answer``.
+COMMAND_TIMEOUT_SECONDS = 2.0
 
 # A track longer than this is a live-stream sentinel, not a length:
 # Chromium publishes ``TimeDelta::Max()`` (int64 max µs) for live media.
@@ -181,6 +189,42 @@ def _plan_rate_write(
     if not math.isfinite(requested):
         return None
     return max(minimum, min(maximum, float(requested)))
+
+
+# Browser bus-name families whose ``Volume`` deckd neither shows nor
+# writes (#225, #229). Chrome publishes a constant 1.0 and ignores writes;
+# Firefox keeps a write-only shadow value that never reflects the page, and
+# a write un-mutes the tab. Chrome, Chromium and the other Chromium-based
+# browsers all register ``chromium.instance<pid>``; Firefox registers
+# ``firefox.instance_<id>`` (docs/research/mpris-capabilities.md).
+_VOLUMELESS_PLAYERS = frozenset({"firefox", "chromium"})
+
+
+def _hides_volume(row_id: str) -> bool:
+    """True when the row is a browser player whose volume deckd hides:
+    the bus-name suffix's first segment is ``firefox`` or ``chromium``."""
+    return row_id.split(".", 1)[0] in _VOLUMELESS_PLAYERS
+
+
+def _volume_percent(value: object) -> int | None:
+    """MPRIS ``Volume`` (a double, 1.0 = full) as the wire's 0..100 int,
+    or ``None`` when it isn't a number.
+
+    Capped to ``[0, 100]``: VLC reports its stream volume, which can exceed
+    1.0, and the wire (shared with the VLC widget) tops out at 100."""
+    if not _is_number(value):
+        return None
+    return max(0, min(100, round(float(value) * 100)))
+
+
+def _volume_target(percent: object) -> float | None:
+    """A wire volume (0..100) as the MPRIS ``Volume`` to write, clamped to
+    ``[0, 1]`` — mpv silently ignores an out-of-range write, and the spec
+    caps it anyway. ``None`` for a missing or non-finite value, which is
+    never written."""
+    if not _is_number(percent):
+        return None
+    return max(0.0, min(1.0, float(percent) / 100))
 
 
 def _is_object_path(value: object) -> bool:
@@ -513,8 +557,9 @@ class MprisBackend(Protocol):
     ) -> None:
         """Run a ``media_command`` on the row's player. ``value`` is the
         wire's optional number and rides only with the value-bearing
-        commands: absolute seconds for ``seek`` (#228), the speed for
-        ``rate`` (#230); the transport verbs leave it ``None``."""
+        commands: 0..100 for ``volume`` (#229), absolute seconds for
+        ``seek`` (#228), the speed for ``rate`` (#230); the transport verbs
+        leave it ``None``."""
         ...
 
     async def window_hints(self, row_id: str) -> PlayerWindowHints | None:
@@ -653,7 +698,8 @@ class FakeMprisBackend(MprisBackend):
         self.states = dict(states or {})
         # ``(row, command)``, or ``(row, command, value)`` when the
         # command carried a value (the scrubber's ``seek`` — #228, the
-        # speed chips' ``rate`` — #230).
+        # speed chips' ``rate`` — #230, the volume slider's ``volume`` —
+        # #229).
         self.commands: list[tuple[str, str] | tuple[str, str, float]] = []
         # Synthetic artUrl table; tests that exercise the proxy inject
         # entries here. Keys are row suffixes, values are the raw URL
@@ -705,13 +751,22 @@ class FakeMprisBackend(MprisBackend):
         the real backend does, so the e2e can read what a tap sent from
         ``/mpris/events/recent``. A ``seek`` never moves the seeded state
         (it is shared by every e2e test); a ``rate`` write does, mirroring
-        the real backend's rule (#230) so the highlighted chip follows."""
+        the real backend's rule (#230) so the highlighted chip follows, and
+        a ``volume`` write moves a row that reports a volume (#229)."""
         data: dict[str, Any] = {"command": command}
         if value is None:
             self.commands.append((row_id, command))
         else:
             self.commands.append((row_id, command, value))
             data["value"] = value
+        # Behave like a player that honours a volume write, so the seeded
+        # e2e daemon round-trips a slider drag. A row that reports no
+        # volume has no slider, and stays that way.
+        if command == "volume":
+            state = self.states.get(row_id)
+            target = _volume_target(value)
+            if state is not None and state.volume is not None and target is not None:
+                self.states[row_id] = replace(state, volume=_volume_percent(target))
         if command == "rate" and value is not None:
             state = self.states.get(row_id)
             if state is None:
@@ -862,6 +917,11 @@ class DbusMprisBackend(MprisBackend):
         # playing rows; a failed read waits out the same interval rather
         # than retrying every pump tick.
         self._position_checked_at: dict[str, float] = {}
+        # Rows whose cache entry was started by a ``PropertiesChanged``
+        # before any ``GetAll``: it holds only what the signal carried (no
+        # ``Volume``, ``CanSeek``, ``Rate``...), so the next ``read_state``
+        # does the full read instead of answering from it.
+        self._needs_full_read: set[str] = set()
         # Owned MPRIS row suffixes in bus-discovery order — i.e. the
         # order :meth:`refresh_names` last saw on the session bus's
         # ``ListNames`` reply (matching GNOME Shell, issue #58). The
@@ -1014,6 +1074,7 @@ class DbusMprisBackend(MprisBackend):
         self._pids = {}
         self._position_dirty = set()
         self._position_checked_at = {}
+        self._needs_full_read = set()
 
     def _forget_row(self, row_id: str) -> None:
         """Drop every per-row cache entry for a player that left the bus
@@ -1025,6 +1086,7 @@ class DbusMprisBackend(MprisBackend):
         self._pids.pop(row_id, None)
         self._position_dirty.discard(row_id)
         self._position_checked_at.pop(row_id, None)
+        self._needs_full_read.discard(row_id)
 
     def _override_list_names_from_bus(self) -> None:
         """Bind ``list_names`` to the bus-backed ``ListNames`` caller.
@@ -1095,6 +1157,7 @@ class DbusMprisBackend(MprisBackend):
         }
         self._pids = {k: v for k, v in self._pids.items() if k in self._owned_names}
         self._position_dirty &= set(self._owned_names)
+        self._needs_full_read &= set(self._owned_names)
         self._position_checked_at = {
             k: v for k, v in self._position_checked_at.items() if k in self._owned_names
         }
@@ -1318,9 +1381,14 @@ class DbusMprisBackend(MprisBackend):
             # ``Position`` itself never signals (#226): a new track, a
             # play / pause or a speed change re-reads it on the next read.
             self._position_dirty.add(row_id)
-        previous = self._states.get(row_id) or MediaState(
-            available=True, stale=False
-        )
+        previous = self._states.get(row_id)
+        if previous is None:
+            # First word from a player the pump hasn't read yet (it can
+            # signal on play before the first 1 Hz tick). Keep what the
+            # signal says, but the entry is partial: have the next
+            # ``read_state`` fill it with a ``GetAll``.
+            previous = MediaState(available=True, stale=False)
+            self._needs_full_read.add(row_id)
         # Capture the prior ``playing`` flag before merging
         # the new ``changed`` dict — the chrome-media
         # debounce rule fires only on the boundary crossing,
@@ -1333,7 +1401,7 @@ class DbusMprisBackend(MprisBackend):
         # so the proxy's URL always tracks the state cache, no
         # second cache to keep in sync (issue #57).
         self._states[row_id] = _apply_properties_changed(
-            previous, changed, now=self._clock()
+            previous, changed, now=self._clock(), hide_volume=_hides_volume(row_id)
         )
         next_playing = self._states[row_id].playing is True
         # Issue #47 chrome-media debounce: emit on every flip of
@@ -1391,7 +1459,7 @@ class DbusMprisBackend(MprisBackend):
         app_name = await self._read_identity(row_id)
         desktop_entry = self._root_props.get(row_id, _NO_ROOT_PROPS).desktop_entry
         cached = self._states.get(row_id)
-        if cached is not None:
+        if cached is not None and row_id not in self._needs_full_read:
             # A signal-populated cache entry carries no app_name (the
             # Player interface doesn't expose Identity); stamp the cached
             # root-interface value on so the row header stays populated.
@@ -1424,7 +1492,9 @@ class DbusMprisBackend(MprisBackend):
         inner = _unwrap(_first_body_value(reply))
         now = self._clock()
         state, art_url = _properties_to_state(
-            inner if isinstance(inner, dict) else {}, now=now
+            inner if isinstance(inner, dict) else {},
+            now=now,
+            hide_volume=_hides_volume(row_id),
         )
         state = dataclasses.replace(
             state,
@@ -1437,6 +1507,7 @@ class DbusMprisBackend(MprisBackend):
         # reads its token (no second cache to drift out of sync —
         # issue #57).
         self._states[row_id] = state
+        self._needs_full_read.discard(row_id)
         # The GetAll carried a fresh ``Position``: that is the resync.
         self._position_dirty.discard(row_id)
         self._position_checked_at[row_id] = now
@@ -1499,6 +1570,13 @@ class DbusMprisBackend(MprisBackend):
 
     async def _read_position(self, row_id: str) -> float | None:
         """``Properties.Get(Player, "Position")`` in seconds, or ``None``."""
+        return _position_seconds(await self._get_player_property(row_id, "Position"))
+
+    async def _get_player_property(self, row_id: str, name: str) -> Any:
+        """``Properties.Get(Player, name)``, unwrapped, or ``None`` when the
+        read fails, errors or times out (``POSITION_READ_TIMEOUT_SECONDS``:
+        a player that owns its name but never answers must not stall the
+        caller)."""
         if self._bus is None:
             return None
         from dbus_fast import MessageType
@@ -1513,17 +1591,73 @@ class DbusMprisBackend(MprisBackend):
                         interface=PROPERTIES_INTERFACE,
                         member="Get",
                         signature="ss",
-                        body=[PLAYER_INTERFACE, "Position"],
+                        body=[PLAYER_INTERFACE, name],
                     )
                 ),
                 timeout=POSITION_READ_TIMEOUT_SECONDS,
             )
         except Exception as exc:  # includes TimeoutError
-            log.debug("MPRIS Position read on %s failed: %s", row_id, exc)
+            log.debug("MPRIS %s read on %s failed: %s", name, row_id, exc)
             return None
         if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
             return None
-        return _position_seconds(_unwrap(_first_body_value(reply)))
+        return _unwrap(_first_body_value(reply))
+
+    async def _set_volume(self, row_id: str, value: float | None) -> None:
+        """Write the row's ``Volume`` from a wire value (0..100), then read
+        it back (issue #229).
+
+        Browser rows are refused outright (:func:`_hides_volume`): a
+        Firefox write un-mutes the tab and Chrome ignores it, and the
+        client has no slider for them anyway. A missing or non-finite value
+        is a no-op. The write is ``Properties.Set(Player, "Volume", d)``
+        clamped to ``[0, 1]``.
+
+        Success is not trusted: several players reply OK and do nothing,
+        so the cache takes whatever a fresh ``Get(Volume)`` returns, and
+        the next media-pump tick sends it. A failed read-back leaves the
+        cached value alone — the write itself went through, and the
+        player's own ``PropertiesChanged`` will correct it.
+        """
+        if _hides_volume(row_id):
+            log.debug("MPRIS volume write to browser row %s refused", row_id)
+            return
+        target = _volume_target(value)
+        if target is None:
+            return
+        from dbus_fast.message import Message
+        from dbus_fast.signature import Variant
+
+        await self._call_player(
+            row_id,
+            "volume",
+            Message(
+                destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
+                path=MPRIS_OBJECT_PATH,
+                interface=PROPERTIES_INTERFACE,
+                member="Set",
+                signature="ssv",
+                body=[PLAYER_INTERFACE, "Volume", Variant("d", target)],
+            ),
+        )
+        owner = self._owners.get(row_id)
+        volume = _volume_percent(await self._get_player_property(row_id, "Volume"))
+        current = self._states.get(row_id)
+        if (
+            volume is not None
+            and current is not None
+            and row_id in self._owned_names
+            and self._owners.get(row_id) == owner
+            and current.volume != volume
+        ):
+            # Merged into the cache as it stands *after* the await, like
+            # the Position re-read: a signal may have landed meanwhile.
+            self._states[row_id] = dataclasses.replace(current, volume=volume)
+        self._emit_diagnostic(
+            "command",
+            row_id,
+            {"command": "volume", "requested": round(target * 100), "read_back": volume},
+        )
 
     def art_url(self, row_id: str) -> str | None:
         """The row's current ``mpris:artUrl`` (one of ``file://`` /
@@ -1667,17 +1801,20 @@ class DbusMprisBackend(MprisBackend):
         from dbus_fast.message import Message
 
         try:
-            reply = await self._bus.call(
-                Message(
-                    destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
-                    path=MPRIS_OBJECT_PATH,
-                    interface=PROPERTIES_INTERFACE,
-                    member="GetAll",
-                    signature="s",
-                    body=[PLAYER_INTERFACE],
-                )
+            reply = await asyncio.wait_for(
+                self._bus.call(
+                    Message(
+                        destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
+                        path=MPRIS_OBJECT_PATH,
+                        interface=PROPERTIES_INTERFACE,
+                        member="GetAll",
+                        signature="s",
+                        body=[PLAYER_INTERFACE],
+                    )
+                ),
+                timeout=POSITION_READ_TIMEOUT_SECONDS,
             )
-        except Exception as exc:
+        except Exception as exc:  # includes TimeoutError
             log.debug("MPRIS GetAll probe on %s failed: %s", row_id, exc)
             return None
         if reply is None or getattr(reply, "message_type", None) == MessageType.ERROR:
@@ -1708,6 +1845,9 @@ class DbusMprisBackend(MprisBackend):
     ) -> None:
         """Dispatch a browser command to the corresponding MPRIS method.
 
+        ``volume`` writes the player's own ``Volume`` from ``value``
+        (0..100) and reads it back; browser rows refuse it (see
+        :meth:`_set_volume`).
         ``seek-back`` / ``seek-forward`` move ∓``SEEK_STEP_SECONDS``: an
         absolute ``SetPosition`` computed from a fresh ``Position`` read
         when the player reports one, else a relative ``Seek`` (see
@@ -1738,7 +1878,9 @@ class DbusMprisBackend(MprisBackend):
         """
         if self._bus is None or row_id not in self._owned_names:
             raise MprisCommandError(row_id, "player disappeared")
-        from dbus_fast import MessageType
+        if command == "volume":
+            await self._set_volume(row_id, value)
+            return
         from dbus_fast.message import Message
 
         seek_offset = _SEEK_OFFSETS_US.get(command)
@@ -1792,20 +1934,58 @@ class DbusMprisBackend(MprisBackend):
             if command == "play-pause":
                 method = _play_pause_method(self._states.get(row_id))
 
+        await self._call_player(
+            row_id,
+            command,
+            Message(
+                destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
+                path=MPRIS_OBJECT_PATH,
+                interface=interface,
+                member=method,
+                **args,
+            ),
+        )
+        # A seek or a skip moves the playhead, and a speed change re-times
+        # it; not every player says so with ``Seeked`` — re-read
+        # ``Position`` on the next tick. A root-interface command
+        # (``Raise``) leaves the playhead alone. (A ``rate`` write goes
+        # through the Properties interface and still counts.)
+        if interface != ROOT_INTERFACE:
+            self._position_dirty.add(row_id)
+        self._emit_diagnostic("command", row_id, diagnostic)
+
+    async def _call_player(self, row_id: str, command: str, message: Any) -> None:
+        """Send one command's D-Bus call to the row's player, turning a
+        failure — a raised call, an ERROR reply, or no reply within
+        ``COMMAND_TIMEOUT_SECONDS`` — into :class:`MprisCommandError`
+        (issue #64) after logging it and publishing a ``dbus_error``
+        diagnostic."""
+        from dbus_fast import MessageType
+
+        assert self._bus is not None
+        method = message.member
         try:
-            reply = await self._bus.call(
-                Message(
-                    destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
-                    path=MPRIS_OBJECT_PATH,
-                    interface=interface,
-                    member=method,
-                    **args,
-                )
+            reply = await asyncio.wait_for(
+                self._bus.call(message), timeout=COMMAND_TIMEOUT_SECONDS
             )
+        except TimeoutError as exc:
+            log.warning(
+                "MPRIS %s.%s on %s got no reply in %ss",
+                message.interface,
+                method,
+                row_id,
+                COMMAND_TIMEOUT_SECONDS,
+            )
+            self._emit_diagnostic(
+                "dbus_error",
+                row_id,
+                {"command": command, "error": "no reply"},
+            )
+            raise MprisCommandError(row_id, "player did not answer") from exc
         except Exception as exc:
             log.warning(
                 "MPRIS %s.%s on %s failed: %s",
-                interface,
+                message.interface,
                 method,
                 row_id,
                 exc,
@@ -1820,21 +2000,13 @@ class DbusMprisBackend(MprisBackend):
             # A rejected method comes back as an ERROR *reply* (dbus-fast
             # returns it rather than raising), so checking the reply type
             # is the only way to notice it.
-            log.warning("MPRIS %s.%s on %s was rejected", interface, method, row_id)
+            log.warning("MPRIS %s.%s on %s was rejected", message.interface, method, row_id)
             self._emit_diagnostic(
                 "dbus_error",
                 row_id,
                 {"command": command, "error": "method rejected"},
             )
             raise MprisCommandError(row_id, "player rejected the command")
-        # A seek or a skip moves the playhead, and a speed change re-times
-        # it; not every player says so with ``Seeked`` — re-read
-        # ``Position`` on the next tick. A root-interface command
-        # (``Raise``) leaves the playhead alone. (A ``rate`` write goes
-        # through the Properties interface and still counts.)
-        if interface != ROOT_INTERFACE:
-            self._position_dirty.add(row_id)
-        self._emit_diagnostic("command", row_id, diagnostic)
 
 
 def _play_pause_method(state: MediaState | None) -> str:
@@ -1918,6 +2090,7 @@ def _properties_to_state(
     properties: dict[str, Any],
     *,
     now: float,
+    hide_volume: bool = False,
 ) -> tuple[MediaState, str | None]:
     """Map a Player-interface property dict to ``(state, art_url)``.
 
@@ -1932,7 +2105,9 @@ def _properties_to_state(
     #230; a non-positive bound is unknown), and the album / track number
     (issue #231): ``Metadata.xesam:album`` and ``Metadata.xesam:trackNumber``
     (or VLC's ``xesam:tracknumber`` string). A known ``Position`` is stamped
-    as sampled at ``now`` (monotonic seconds). Everything else on ``MediaState`` is ``None``
+    as sampled at ``now`` (monotonic seconds). ``Volume`` becomes ``volume``
+    (0..100, issue #229) unless ``hide_volume`` — a browser row, see
+    :func:`_hides_volume`. Everything else on ``MediaState`` is ``None``
     so the relay contract stays explicit.
     ``available=True`` whenever the row exists in the owned-names set
     (that's the gate the caller already passed).
@@ -1966,6 +2141,7 @@ def _properties_to_state(
         rate=_rate_value(properties.get("Rate")),
         minimum_rate=_rate_value(properties.get("MinimumRate")),
         maximum_rate=_rate_value(properties.get("MaximumRate")),
+        volume=None if hide_volume else _volume_percent(properties.get("Volume")),
         title=title if isinstance(title, str) else None,
         artist=artist,
         album=_album(metadata),
@@ -1990,7 +2166,11 @@ def _properties_to_state(
 
 
 def _apply_properties_changed(
-    previous: MediaState, changed: dict[str, Any], *, now: float
+    previous: MediaState,
+    changed: dict[str, Any],
+    *,
+    now: float,
+    hide_volume: bool = False,
 ) -> MediaState:
     """Merge a ``PropertiesChanged.changed`` dict into a previous state.
 
@@ -2006,8 +2186,9 @@ def _apply_properties_changed(
     play / pause flip re-anchors the sampled position at ``now`` so the
     cache never extrapolates across the transition. ``Position`` itself
     never signals; the backend re-reads it. Issue #231 adds the album and
-    track number, replaced on a track change like ``duration``. Volume is
-    not relayed yet.
+    track number, replaced on a track change like ``duration``. A usable
+    ``Volume`` replaces ``volume`` (issue #229) so the slider follows a
+    change made in the player, unless ``hide_volume`` (a browser row).
 
     The ``Metadata`` dict carries ``xesam:title`` /
     ``xesam:artist`` and the spec's documented field subset, so we
@@ -2037,6 +2218,9 @@ def _apply_properties_changed(
         bound = _rate_value(changed.get(prop))
         if bound is not None:
             updates[field] = bound
+    volume = None if hide_volume else _volume_percent(changed.get("Volume"))
+    if volume is not None:
+        updates["volume"] = volume
     position = _position_seconds(changed.get("Position"))
     if position is not None:
         # Off-spec, but some players do signal it; take it as a sample.

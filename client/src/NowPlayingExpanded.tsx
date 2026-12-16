@@ -10,6 +10,7 @@ import {
   type NowPlayingCommand,
   type NowPlayingValueCommand,
 } from "./NowPlayingTransport";
+import { NowPlayingVolume } from "./NowPlayingVolume";
 
 /** Full-screen player for one MPRIS row (issue #227, epic #225).
  *
@@ -23,7 +24,7 @@ import {
  *   meta        title / artist / album · track
  *   scrubber    position + times, or LIVE (``NowPlayingScrubber``, #228)
  *   transport   prev / −10 / play-pause / +10 / next
- *   [volume]
+ *   [volume]    player's own volume (#229; not for browsers)
  *   speed       0.75× … 2× chips, only with a real rate range (#230)
  *
  * This component is only the shell: the bracketed slots are filled by the
@@ -39,8 +40,9 @@ type Props = {
   reading: MediaReading;
   onCommand: (id: string, command: NowPlayingCommand) => void;
   /** Value-bearing ``media_command``s: the scrubber's absolute ``seek``
-   * (seconds, #228) and the speed chips' ``rate`` (#230). Omitted
-   * (stories, older tests) = a no-op. */
+   * (seconds, #228), the speed chips' ``rate`` (#230) and the volume
+   * slider's ``volume`` (0..100, #229). Omitted (stories, older tests) =
+   * a no-op. */
   onValueCommand?: (id: string, command: NowPlayingValueCommand, value: number) => void;
   /** ``‹ Players``: back to the list. */
   onBack: () => void;
@@ -94,7 +96,13 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
         withSeek
         className="nowplaying-xtransport"
       />
-      {/* #229: per-player volume (hidden for firefox.* / chromium.* players) goes here. */}
+      {/* #229: per-player volume. Hidden when the daemon sends none: the
+          player reports no Volume, or it is a browser (firefox.* / chromium.*). */}
+      <NowPlayingVolume
+        id={id}
+        reading={reading}
+        onVolume={(row, value) => onValueCommand?.(row, "volume", value)}
+      />
       {/* Speed chips (#230): only when MinimumRate < MaximumRate. */}
       <NowPlayingSpeed
         id={id}

@@ -2971,7 +2971,8 @@ class Server:
                     else:
                         # ``value`` rides along: the expanded player's
                         # scrubber sends ``seek`` with absolute seconds
-                        # (#228), the speed chips ``rate`` (#230).
+                        # (#228), the speed chips ``rate`` (#230), the volume
+                        # slider ``volume`` (#229).
                         await self.mpris.send_command(
                             row_id, media_command.command, media_command.value
                         )

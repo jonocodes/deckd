@@ -11,7 +11,8 @@ export type NowPlayingCommand = "play-pause" | "next" | "previous" | "seek-back"
 /** The value-bearing ``media_command`` verbs the expanded player sends —
  * the same wire surface as the VLC widget. ``seek`` is absolute seconds
  * from the scrubber (#228, MPRIS ``SetPosition``); ``rate`` is the speed
- * chips (#230). The daemon clamps the value to what the player accepts. */
+ * chips (#230); ``volume`` is the player's own volume, 0..100 (#229). The
+ * daemon clamps the value to what the player accepts. */
 export type NowPlayingValueCommand = "seek" | "volume" | "rate";
 
 /** Display-only mirror of the daemon's ``deckd.mpris.SEEK_STEP_SECONDS``:

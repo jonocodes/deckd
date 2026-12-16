@@ -11,6 +11,7 @@
     "rate": 1,
     "minimum_rate": 0.032,
     "maximum_rate": 32,
+    "volume": 70,
     "can_go_next": true,
     "can_go_previous": true,
     "can_seek": true,

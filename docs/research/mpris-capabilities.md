@@ -88,6 +88,9 @@ by hand**.
    and Firefox** (decided 2026-12-16). Chrome's value is fake and writes are
    ignored. Firefox's writes work, but it can't report the page's volume (the
    slider would always start at 100%), and a write un-mutes the tab.
+   *Built in #229:* the daemon drops `Volume` and refuses writes for
+   `firefox.*` / `chromium.*` bus names, caps VLC's >1.0 reading at 100 %,
+   clamps writes to `[0, 1]`, and re-reads `Volume` after each write.
 4. **Speed**: build it, knowing it will mainly appear for VLC and mpv. Web apps
    keep their deck's keyboard shortcuts for speed. Built in #230: chips show
    only when `MinimumRate < MaximumRate`, and a write is clamped to the range

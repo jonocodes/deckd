@@ -150,10 +150,11 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     // next, and the five speed chips (#230; the seed reports VLC's
     // 0.032–32 range).
     expect(buttons).toHaveLength(12);
-    // Plus the position scrubber (#228): a 44px tall hit area, the seed
-    // reports a length.
+    // Plus two sliders, in DOM order: the position scrubber (#228; a 44px
+    // tall hit area, the seed reports a length) and the volume slider
+    // (#229; the seed reports a volume).
     const sliders = await boxes(player.locator('input[type="range"]'));
-    expect(sliders).toHaveLength(1);
+    expect(sliders).toHaveLength(2);
     const measured = [...buttons, ...sliders];
     measured.forEach((box, i) => expectMinTarget(box, `expanded control ${i}`));
     expectNoOverlap(measured, "expanded player");

@@ -98,6 +98,12 @@ class FakeDbusBus:
         # A name without an entry answers with an ERROR reply, as the bus
         # does for a peer whose credentials it can't read.
         self._pids: dict[str, int] = {}
+        # What a ``Properties.Set`` on the Player interface does, given
+        # ``(bus_name, property, value)``. ``None`` (the default) stores the
+        # value so a later ``Get`` / ``GetAll`` reads it back, like an
+        # honest player; a test swaps in a no-op (a player that replies OK
+        # and ignores the write) or one that stores something else.
+        self.set_handler: Callable[[str, str, Any], None] | None = None
 
     # -- MessageBus surface the backend touches ----------------------------
 
@@ -215,7 +221,10 @@ class FakeDbusBus:
                 )
             value = row_props[name]
             if not isinstance(value, Variant):
-                value = Variant("x", value) if name == "Position" else value
+                if name == "Position":
+                    value = Variant("x", value)
+                elif isinstance(value, float):
+                    value = Variant("d", value)
             return _ok(signature="v", body=[value])
 
         if (
@@ -223,23 +232,25 @@ class FakeDbusBus:
             and record["member"] == "Set"
         ):
             # ``Properties.Set(interface, name, value)`` — the speed
-            # chips' ``Rate`` write (#230). ``player_methods`` sees it as
-            # member ``"Set"``; an accepted write is stored, so a later
-            # GetAll / Get reads it back like a real player.
-            if self.player_methods is not None and not self.player_methods(
-                record["destination"], "Set"
-            ):
+            # chips' ``Rate`` write (#230) and the volume write (#229).
+            # ``player_methods`` sees it as member ``"Set"`` and can reject
+            # it like a method call; an accepted Player write is stored (or
+            # handed to ``set_handler``), so a later GetAll / Get reads it
+            # back like a real player.
+            interface, name, value = (record["body"] + [None, None, None])[:3]
+            destination = record["destination"]
+            if self.player_methods is not None and not self.player_methods(destination, "Set"):
                 return Message(
                     message_type=MessageType.ERROR,
                     reply_serial=message.serial or 1,
                     error_name="org.freedesktop.DBus.Error.NotSupported",
                     body=["synthetic failure"],
                 )
-            interface, name, value = (record["body"] + ["", "", None])[:3]
-            if interface == PLAYER_INTERFACE:
-                self._properties.setdefault(record["destination"], {})[name] = getattr(
-                    value, "value", value
-                )
+            plain = getattr(value, "value", value)
+            if self.set_handler is not None:
+                self.set_handler(destination, name, plain)
+            elif interface == PLAYER_INTERFACE:
+                self._properties.setdefault(destination, {})[name] = plain
             return _ok()
 
         if (
@@ -986,7 +997,7 @@ async def test_send_command_unknown_command_is_a_noop() -> None:
     backend._bus = bus
     backend._owned_names = {"vlc"}
 
-    await backend.send_command("vlc", "volume")
+    await backend.send_command("vlc", "stop")
     assert bus.calls == []
 
 
@@ -1202,6 +1213,7 @@ async def test_read_state_extracts_documented_field_subset() -> None:
             "CanGoPrevious": False,
             # The spec says populate only the documented subset; other
             # Player properties the backend sees must be ignored.
+            "LoopStatus": "Track",
             "Rate": 1.5,
             "Volume": 0.42,
         },
@@ -1215,11 +1227,11 @@ async def test_read_state_extracts_documented_field_subset() -> None:
     assert state.desktop_entry == "vlc.desktop"
     assert state.can_go_next is True
     assert state.can_go_previous is False
-    # ``Rate`` drives the client's position extrapolation (#226), so it
-    # rides along now. ``Volume`` is still outside the subset: it must
-    # stay ``None`` rather than leaking through.
+    # ``Rate`` drives the client's position extrapolation (#226) and
+    # ``Volume`` the expanded player's slider (#229, 0..1 -> 0..100), so
+    # both ride along now.
     assert state.rate == 1.5
-    assert state.volume is None
+    assert state.volume == 42
 
 
 @pytest.mark.parametrize("can_seek", [True, False])
@@ -1453,7 +1465,9 @@ async def test_properties_changed_unwraps_variant_values() -> None:
         },
     )
 
-    state = await backend.read_state("vlc")
+    # The entry the signal built (``read_state`` would replace it with a
+    # full ``GetAll`` — the row had never been read — so look at the cache).
+    state = backend._states.get("vlc")
     assert state is not None
     assert state.playing is True
     assert state.title == "Two In The Bush"
