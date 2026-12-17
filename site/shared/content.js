@@ -16,7 +16,7 @@ const PLATFORMS = [
   ["Trackpad and clicks", YES, YES, YES, YES],
   ["Scroll strip with momentum", YES, YES, YES, PART],
   ["Running-windows switcher", YES, YES, NO, YES],
-  ["Now playing (every media player)", YES, YES, YES, NO],
+  ["Media control (any MPRIS player)", YES, YES, YES, NO],
   ["Screen-lock awareness", YES, NO, NO, NO],
 ];
 function platforms(root) {
@@ -30,10 +30,10 @@ function platforms(root) {
 }
 
 const SECURITY = [
-  ["Nothing leaves your network", "No account, no cloud service. Your phone talks straight to the program on your computer."],
-  ["Localhost until you say so", "It only listens on your own machine until you open it to your network, or just one interface — say, your Tailscale address."],
-  ["A password on every screen", "Each phone or tablet signs in once with a shared password."],
-  ["Locked means locked", "While your desktop is locked, presses, typing and the trackpad are refused (GNOME today)."],
+  ["Nothing leaves your network", "There's no account and no cloud service. Your phone talks directly to deckd on your computer."],
+  ["Closed until you open it", "Out of the box only your own computer can reach it. You decide when to open it to your network, or to one interface such as your Tailscale address."],
+  ["Password protected", "Each phone or tablet signs in once with a shared password."],
+  ["Ignored while locked", "When your desktop is locked, deckd ignores button presses, typing and the trackpad. GNOME only, for now."],
 ];
 function security(root) {
   root.append(el(`<dl class="dk-points">${SECURITY.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join("")}</dl>`));
@@ -59,15 +59,15 @@ function compare(root) {
 const TODAY = [
   "Decks that switch with the focused app",
   "Decks for websites: YouTube, Netflix, Google Meet, Gmail",
-  "Buttons for keys, commands, URLs, terminals and D-Bus",
+  "Buttons that press keys, run commands, open URLs and terminals, or call D-Bus",
   "Macros: several actions from one press",
   "Brand logos, icons and colours on every button",
   "A trackpad, a keyboard, and voice typing from your phone",
   "A scroll strip with momentum",
-  "Now playing for every media player, with album art",
+  "Media control for every player on Linux: a list of what's playing, plus a full-screen player with scrubbing, volume and speed",
   "Live CPU, memory, swap and disk readouts",
   "A switcher for every open window",
-  "An in-browser deck editor; every screen updates as you save",
+  "A deck editor in the app, with every screen updating as you save",
   "Per-device tuning: scroll speed, sizes, keep-awake",
   "Install to the home screen, full screen",
   "Password sign-in, network scope, lock awareness",
@@ -92,15 +92,17 @@ const FAQ = [
   ["Do I need to install an app on my phone?",
     "No. Open the address in any browser. Add it to your home screen and it runs full screen, and keeps the screen awake while you use it."],
   ["Which websites work?",
-    "Any site with keyboard shortcuts. deckd ships decks for Gmail, YouTube, Netflix, Google Meet and a piano site you play from the deck; adding another is a few buttons in the editor. It matches the browser's window title, so it's best-effort — a browser extension for exact matching is planned."],
+    "Any site with keyboard shortcuts. deckd ships decks for Gmail, YouTube, Netflix, Google Meet and a piano site you play from the deck; adding another is a few buttons in the editor. It goes by the browser's window title, so it's best effort. A browser extension for exact matching is planned."],
   ["Can more than one phone connect?",
     "Yes. Every connected screen shows the deck for the focused app, and edits reach all of them at once. Different decks per device is on the roadmap."],
   ["Does it work away from my Wi-Fi?",
-    `Over a private network like Tailscale, yes: point deckd at that interface. With Tailscale's HTTPS certificates, Android will also install it to the home screen — see the <a href="${GH}/blob/main/docs/GUIDE.md#pwa-install-over-https-tailscale">guide</a>.`],
+    `Over a private network like Tailscale, yes: point deckd at that interface. With Tailscale's HTTPS certificates, Android will also install it to the home screen. The <a href="${GH}/blob/main/docs/GUIDE.md#pwa-install-over-https-tailscale">guide</a> explains how.`],
   ["How do I make my own decks?",
-    "With the editor in the app: pick widgets, set icons and colours, drag to reorder, save. Every screen updates as you go. Decks are plain text files too, if you'd rather."],
+    "With the editor in the app: pick widgets, set icons and colours, drag to reorder, save. Every screen updates as you go. Decks are also plain text files, if you'd rather edit those."],
+  ["Does media control work on macOS?",
+    `Not yet. On Linux deckd uses MPRIS, which nearly every player supports. macOS has no public way for one app to see what another is playing, so it needs a workaround that's still being tested (<a href="${GH}/issues/56">#56</a>).`],
   ["What can a button do?",
-    "Press a key combination, run a command, open a URL, start a terminal, call D-Bus — or chain several into a macro."],
+    "Press a key combination, run a command, open a URL, start a terminal or call D-Bus. You can also chain several into a macro."],
   ["On my Mac the decks switch, but buttons and the trackpad do nothing. Why?",
     `deckd is missing the Accessibility permission, or still has it from an older version: macOS treats every upgrade as a new app until deckd is properly signed (<a href="${GH}/issues/194">#194</a>). Re-add deckd under System Settings → Privacy &amp; Security → Accessibility and reopen it. The <a href="${GH}/blob/main/docs/GUIDE.md#grant-permissions">guide</a> has the steps.`],
 ];

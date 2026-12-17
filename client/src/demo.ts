@@ -493,13 +493,13 @@ const MEET: ServerDeck = {
 /** Now-playing rows for the ``?demo=media`` showcase: several ordinary
  * players at once, so it reads as "any player" rather than one brand. The
  * Chromium row is a live stream: no ``duration``, so no progress line.
- * Rate ranges are each player's real one (#230): only mpv's expanded player
+ * Rate ranges are each player's real one (#230): only VLC's expanded player
  * gets speed chips; Rhythmbox and Chromium report a fixed 1/1. */
 export const SHOWCASE_MEDIA_STATES: MediaState[] = [
   { type: "media_state", id: "mpris.spotify", available: true, stale: false, playing: true, title: "Open Roads", artist: "The Long Weekend", app_name: "Spotify", desktop_entry: "spotify", position: 83, duration: 245, rate: 1, volume: 60, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
   { type: "media_state", id: "mpris.rhythmbox", available: true, stale: false, playing: false, title: "Night Drive", artist: "Lumen Park", app_name: "Rhythmbox", desktop_entry: "rhythmbox", position: 190, duration: 274, rate: 1, minimum_rate: 1, maximum_rate: 1, volume: 80, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
   { type: "media_state", id: "mpris.firefox", available: true, stale: false, playing: false, title: "Ep. 112 — Small tools", artist: "Builder Radio", app_name: "Firefox", desktop_entry: "firefox", position: 2016, duration: 2406, rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
-  { type: "media_state", id: "mpris.mpv", available: true, stale: false, playing: false, title: "Signals, lecture 4", artist: "mpv", app_name: "mpv", desktop_entry: "mpv", position: 640, duration: 3010, rate: 1.5, minimum_rate: 0.01, maximum_rate: 100, volume: 45, can_go_next: false, can_go_previous: false, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
+  { type: "media_state", id: "mpris.vlc", available: true, stale: false, playing: false, title: "Fourier series", artist: "Signals and Systems, lecture 4", app_name: "VLC media player", desktop_entry: "vlc", position: 640, duration: 3010, rate: 1.5, minimum_rate: 0.032, maximum_rate: 32, volume: 45, can_go_next: false, can_go_previous: false, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
   { type: "media_state", id: "mpris.audacity", available: true, stale: false, playing: false, title: "Interview, take 3", artist: "Audacity", app_name: "Audacity", desktop_entry: "audacity", position: 12, duration: 600, rate: 1, can_go_next: false, can_go_previous: false, can_seek: false, can_control: true, can_play: true, can_pause: true },
   { type: "media_state", id: "mpris.chromium", available: true, stale: false, playing: false, title: "Rain on a tin roof", artist: "Ambient Sounds", app_name: "Chromium", desktop_entry: "chromium", minimum_rate: 1, maximum_rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true },
 ];
@@ -557,12 +557,14 @@ const DEMO_VIEWS: Record<string, DemoView> = {
   trackpad: "trackpad",
   mpris: "nowplaying",
   media: "nowplaying",
+  "media-player": "nowplaying",
   editor: "editor",
 };
 const VIEW_DEMO_BASE = VLC;
 const VIEW_DEMO_BASE_FOR: Record<string, ServerDeck> = {
   mpris: MPRIS,
   media: MPRIS,
+  "media-player": MPRIS,
   editor: HOME,
 };
 
@@ -645,10 +647,21 @@ export const EDITOR_DEMO_DECKS = [
   },
 ];
 
+/** The one showcase player ``?demo=media-player`` seeds, playing. Alone, it
+ * opens straight into the full-screen player (#225), so the homepage can show
+ * that view next to the ``media`` list. VLC has the most to show there: a
+ * real rate range (speed chips), its own volume, seeking. */
+const SHOWCASE_PLAYER_ID = "mpris.vlc";
+
 /** The MPRIS rows to seed for the current ``?demo=`` page: the curated
- * showcase rows for ``media``, the test fixture rows otherwise. */
+ * showcase rows for ``media``, just one of them for ``media-player``, the
+ * test fixture rows otherwise. */
 export function getDemoMediaStates(): MediaState[] {
   if (typeof window === "undefined") return MPRIS_DEMO_STATES;
   const name = new URLSearchParams(window.location.search).get("demo");
-  return name === "media" ? SHOWCASE_MEDIA_STATES : MPRIS_DEMO_STATES;
+  if (name === "media") return SHOWCASE_MEDIA_STATES;
+  if (name === "media-player") {
+    return SHOWCASE_MEDIA_STATES.filter((s) => s.id === SHOWCASE_PLAYER_ID).map((s) => ({ ...s, playing: true }));
+  }
+  return MPRIS_DEMO_STATES;
 }
