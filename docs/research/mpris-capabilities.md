@@ -6,8 +6,11 @@
 > source by an independent fact-checker. Coverage: Firefox, Chromium / Chrome,
 > the streaming web apps deckd ships decks for, Spotify desktop, and VLC /
 > mpv (mpv-mpris) / Rhythmbox. Most claims come from **reading the players'
-> source** (searchfox, chromium.googlesource, upstream repos). Only the
-> Firefox 162 row was also observed live (busctl, user's machine). Everything
+> source** (searchfox, chromium.googlesource, upstream repos). The Firefox
+> 162 row was also observed live (busctl, user's machine), and a hand test
+> on 2026-12-16 checked Firefox + YouTube / Disney+, Chrome + YouTube,
+> Spotify desktop and VLC through deckd (marked **verified 2026-12-16**
+> below; see [Hand test 2026-12-16](#hand-test-2026-12-16)). Everything
 > else still needs the manual checklist below before we rely on it.
 
 ## Bottom line
@@ -19,12 +22,12 @@ observable, not on the `Can*` flags**:
 
 | Control | Show / enable when | Don't trust |
 |---|---|---|
-| Progress line + scrubber | `mpris:length` > 0 | `CanSeek` is always `true` on Firefox and mpv, even for live streams |
-| Position | Poll `Properties.Get(Position)`, which never emits a change signal. Extrapolate with `Rate` while `PlaybackStatus == Playing`, and resync on every `Seeked` | Treating `Rate` as the paused signal (Firefox reports 0 while paused, which is invalid). Treating `Seeked` as "the user seeked": it also fires on play/pause, rate change and track change |
-| **±10 s** | **`SetPosition(trackid, Position ± 10 s)`**, clamped to `[0, length]`, when length and position are known. Fall back to `Seek(±10 s)` otherwise. Never send `Seek(0)` or a negative position | `Seek(offset)` alone: YouTube ignores the offset and steps **5 s × speed**; Chrome drops the offset; Firefox caps it at 10 s |
+| Progress line + scrubber | `mpris:length` > 0 — but keep the last length when the *same* track (trackid + title + url) re-sends its `Metadata` without one (#243) | `CanSeek` is always `true` on Firefox and mpv, even for live streams. A `Metadata` without a length on its own: Firefox + YouTube drops it after every seek |
+| Position | Poll `Properties.Get(Position)`, which never emits a change signal. Extrapolate with `Rate` while `PlaybackStatus == Playing`, and resync on every `Seeked` | Treating `Rate` as the paused signal (Firefox reports 0 while paused, which is invalid). Treating `Seeked` as "the user seeked": it also fires on play/pause, rate change and track change. A `Position` of 0 while a dropped length is being carried (#243): Firefox reads 0 until a pause/play |
+| **±10 s** | **Hidden without a length** (#244; same test as the scrubber's LIVE tag). Otherwise **`SetPosition(trackid, Position ± 10 s)`**, clamped to `[0, length]`, when length and position are known (a carried length and the extrapolated position count, #243). Fall back to `Seek(±10 s)` otherwise. Never send `Seek(0)` or a negative position | `Seek(offset)` alone: YouTube ignores the offset and steps **5 s × speed**; Chrome drops the offset; Firefox caps it at 10 s. `CanSeek` as the live-stream test. Disney+ in Firefox ignores MPRIS seeks entirely |
 | Scrub | One `SetPosition` on release. Accept trackid typed `o` *or* `s` (Rhythmbox and Spotify send `s`) and always send it as `o`. With no usable trackid, `Seek` by the difference from a non-zero `Position` | Taking that difference from `Position` 0: old Spotify builds report 0 wherever they are, so the seek lands at position + target |
 | Volume | Not a browser player (`firefox.*` / `chromium.*` bus names), and `Volume` is readable | Chrome: a constant 1.0, and writes are silently ignored. Firefox: a write-only shadow value starting at 1.0 that never reflects the page (see below) |
-| Speed | `MinimumRate < MaximumRate`, both readable. Clamp to the range and never send 0 | Firefox (Min/Max missing, `Rate` write errors), Chrome (Min = Max = 1, writes ignored), Rhythmbox (fixed rate). **In practice only VLC and mpv get speed controls** |
+| Speed | `MinimumRate < MaximumRate`, both readable. Clamp to the range and never send 0 | Firefox (Min/Max "not supported", `Rate` write errors), Chrome (Min = Max = 1, writes ignored), Spotify (Min = Max = 1), Rhythmbox (fixed rate). **In practice only VLC and mpv get speed controls** (ranges verified live 2026-12-16 for Firefox, Chrome and Spotify) |
 | Album / track no. | Non-empty `xesam:album`. `xesam:trackNumber` > 0 (also accept VLC's lower-case string `xesam:tracknumber`) | Empty strings: Firefox and VLC send `""` |
 | Raise | Use **deckd's own window raise** (the running-windows backend, #122), matching on `DesktopEntry` / identity. Use MPRIS `Raise` only as a fallback where `CanRaise` is true | MPRIS `Raise` on Wayland: MPRIS has no way to pass an activation token, so compositors may just highlight the window. Chrome and Spotify: `Raise` is a no-op that returns success. VLC reports `CanRaise=false`, but Raise works |
 | CanControl / CanPlay / CanPause | Wired up in #232: `CanControl` false makes the row and expanded player view-only; `CanPause` false (while playing) or `CanPlay` false (while paused / stopped) disables play-pause; a paused / stopped player with `CanPause` false gets `Play` instead of `PlayPause` (the spec has `PlayPause` error then). Unreported = live | They're effectively constant `true` everywhere surveyed. This gating will rarely change what's shown |
@@ -45,16 +48,16 @@ Legend: ✅ works · ⚠️ works with caveats · ❌ no / fake · ❓ unknown (
 
 | Capability | Firefox 162 | Chrome / Chromium | Spotify desktop | VLC 3 | mpv + mpv-mpris | Rhythmbox |
 |---|---|---|---|---|---|---|
-| Position readable | ⚠️ whole seconds; 0 when no position state | ✅ ~100 ms extrapolated | ⚠️ accurate on 1.2.96 (one test); 0 on older builds | ✅ | ✅ (0 while loading) | ⚠️ whole seconds; Get errors when nothing is loaded |
-| `Seeked` signal | ⚠️ fires on every position update | ⚠️ fires on every material change | ❓ | ⚠️ heuristic; a seek while paused is reported late | ✅ | ✅ |
-| `mpris:length` | ⚠️ whole seconds; absent when unknown / live | ⚠️ 0 when unknown; huge value for live | ✅ (maybe `t`, not `x`) | ⚠️ may be −1 | ⚠️ omitted when unknown | ⚠️ always present; 0 for streams |
+| Position readable | ⚠️ whole seconds; 0 when no position state, **and 0 after every seek on YouTube until a pause/play** (verified 2026-12-16, #243) | ✅ ~100 ms extrapolated | ✅ accurate (verified 2026-12-16); 0 on older builds | ✅ | ✅ (0 while loading) | ⚠️ whole seconds; Get errors when nothing is loaded |
+| `Seeked` signal | ⚠️ fires on every position update; after a seek it carries the **correct** µs even though `Position` then reads 0 (verified 2026-12-16) | ⚠️ fires on every material change | ❓ | ⚠️ heuristic; a seek while paused is reported late | ✅ | ✅ |
+| `mpris:length` | ⚠️ whole seconds; absent when unknown / live; **removed ~30 ms after every seek on YouTube** (same track re-sent without it, verified 2026-12-16, #243) | ⚠️ 0 when unknown; huge value for live | ✅ typed `t`, not `x` (verified 2026-12-16) | ⚠️ may be −1 | ⚠️ omitted when unknown | ⚠️ always present; 0 for streams |
 | `Seek(offset)` | ⚠️ capped at 10 s; the site's handler may ignore the offset | ⚠️ the offset is dropped when the page has seek handlers | ❓ | ✅ | ✅ | ⚠️ whole seconds; under 1 s does nothing |
-| `SetPosition` | ✅ trackid ignored | ✅ trackid ignored | ⚠️ non-standard trackid | ⚠️ needs a valid trackid | ⚠️ trackid format varies by version | ⚠️ whole seconds; **a negative value wraps to a huge seek** |
+| `SetPosition` | ✅ trackid ignored (constant `/org/mpris/MediaPlayer2/firefox` for every track) | ✅ trackid ignored | ✅ trackid typed `s` (`/com/spotify/track/<id>`), sent back as `o` (verified 2026-12-16) | ✅ (verified 2026-12-16; needs a valid trackid) | ⚠️ trackid format varies by version | ⚠️ whole seconds; **a negative value wraps to a huge seek** |
 | `CanSeek` honest | ❌ always true | ⚠️ false for live | ❓ | ✅ | ❌ always true | ✅ |
-| Volume read | ❌ shadow value, starts at 1.0 | ❌ constant 1.0 | ⚠️ the app's own slider | ✅ the stream (PulseAudio) volume, can exceed 1 | ⚠️ mpv's software volume | ✅ |
-| Volume write | ⚠️ applies to the tab's media and un-mutes the tab; ignored if equal to the cached value | ❌ silently ignored | ✅ (since ~1.2.63) | ✅ | ⚠️ out-of-range writes silently ignored | ✅ clamped |
-| Rate write | ❌ errors | ❌ silently ignored | ❓ | ✅ 0.032–32 | ✅ 0.01–100 | ❌ NotSupported |
-| Min/MaxRate | ❌ missing | ❌ fake 1/1 | ❓ | ✅ | ✅ | ✅ 1/1 (fixed) |
+| Volume read | ❌ shadow value, starts at 1.0 | ❌ constant 1.0 | ✅ the app's own slider (reported 1.0 at full, verified 2026-12-16) | ✅ the stream (PulseAudio) volume, can exceed 1 | ⚠️ mpv's software volume | ✅ |
+| Volume write | ⚠️ applies to the tab's media and un-mutes the tab; ignored if equal to the cached value | ❌ silently ignored | ✅ (since ~1.2.63; verified 2026-12-16) | ✅ (verified 2026-12-16) | ⚠️ out-of-range writes silently ignored | ✅ clamped |
+| Rate write | ❌ errors | ❌ silently ignored | ❓ (moot: fixed 1/1 range) | ✅ 0.032–32 (verified 2026-12-16) | ✅ 0.01–100 | ❌ NotSupported |
+| Min/MaxRate | ❌ "not supported" (verified 2026-12-16) | ❌ fake 1/1 (verified 2026-12-16) | ❌ 1/1 (verified 2026-12-16) | ✅ | ✅ | ✅ 1/1 (fixed) |
 | `CanControl`/`CanPlay`/`CanPause` | ❌ always true | ⚠️ CanControl always true; CanPlay = CanPause | ❓ | ⚠️ CanPause accurate | ⚠️ depends on mpv-mpris version | ⚠️ CanPlay always true |
 | Raise | ⚠️ `CanRaise` true; on Wayland ❓ | ❌ no-op, `CanRaise=false` | ❌ no-op | ⚠️ works via Qt despite `CanRaise=false` | ❌ | ⚠️ `CanRaise` true; on Wayland ❓ |
 | Album | ⚠️ from the site; often `""` | ⚠️ from the site | ✅ | ⚠️ may be `""` | ✅ | ✅ |
@@ -75,7 +78,8 @@ by hand**.
 | YouTube Music | + album, art | ✅ | same as YouTube | ✅ with a queue |
 | Spotify Web | title, artists, album, art | ✅ | ✅ (honours the offset) | ✅ (not for some podcasts / audiobooks) |
 | Apple TV+ | title, show as artist, album, art | ✅ | seek ✅ only when the content allows; seeking past the end jumps to the next item | ❓ |
-| Netflix / Disney+ / Prime Video | ❓ | ❓ (Firefox's own picture-in-picture code uses the site's player API instead of the `<video>` element, which hints at trouble) | ❓ | ❓ |
+| Disney+ (Firefox) | ❓ | ❓ | ❌ MPRIS seeks do nothing: deckd's ±10 s buttons showed and had no effect (hand test 2026-12-16). Since #244 they hide if the page reports no length; either way, use the deck's keyboard shortcuts to skip | ❓ |
+| Netflix / Prime Video | ❓ | ❓ (Firefox's own picture-in-picture code uses the site's player API instead of the `<video>` element, which hints at trouble) | ❓ | ❓ |
 
 ## What this changes in our plan
 
@@ -107,6 +111,54 @@ by hand**.
    `wm_class` is `firefox`, so the window match works without a pid.
 6. **Gating (item 7)**: cheap but low-yield. Most players hard-code the flags.
    Done in #232; the client's `nowplaying-gating.ts` holds the rules.
+7. **Firefox forgets the length after a seek (#243)**: carry it over.
+   Built in #243: for the same track (`mpris:trackid` **and** `xesam:title`
+   **and** `xesam:url`, because Firefox's trackid is one constant for every
+   track) a `Metadata` without a usable length keeps the last one. While
+   it's carried, a `Position` of 0 is unknown: the daemon keeps the last
+   good anchor (the `Seeked` µs, or the last non-zero read) and goes on
+   extrapolating, and ±10 s / the scrubber plan `SetPosition` from the
+   carried length and that position. A real length, a non-zero `Position`
+   (for the position) or a different track ends it; a track that never had
+   a length (a real live stream) has nothing to carry. The rule is generic,
+   not a Firefox special case (`_TrackLength` in `daemon/deckd/mpris.py`).
+8. **Hide ±10 s without a length (#244)**: the expanded player hides the
+   skips when there's no usable length, the same test as the scrubber's
+   LIVE tag (`hasTrackLength` in `client/src/playback-position.ts`). Without
+   a length a skip can only be `Seek(offset)`, which a live stream ignores
+   or turns into a jump to the live edge.
+
+## Hand test 2026-12-16
+
+The maintainer drove each player through deckd's phone UI; the Firefox
+sequence was then reproduced on the live session bus (`dbus-monitor` +
+`busctl`) against `org.mpris.MediaPlayer2.firefox.instance_*`.
+
+- **Firefox + YouTube** (#243): after *any* seek (deckd's scrubber, ±10 s, or
+  YouTube's own progress bar):
+  1. `Seeked(x)` with the **correct** µs position (e.g. `2639000115`);
+  2. ~30 ms later, `PropertiesChanged` `Metadata` for the **same** track
+     (`mpris:trackid` `o "/org/mpris/MediaPlayer2/firefox"`, same
+     `xesam:title` and `xesam:url`) with `mpris:length` **removed**;
+  3. from then on `Get(Position)` answers **0**, while `PlaybackStatus` stays
+     `Playing` and `Rate` 1;
+  4. a pause / play makes YouTube resend its Media Session position state,
+     and the length and `Position` come back.
+
+  Before #243 the row's progress line and the scrubber disappeared until a
+  pause/play. Most likely YouTube clears its position state on a seek and
+  Firefox mirrors it. Chrome + YouTube and VLC don't do this.
+- **Disney+ in Firefox**: the ±10 s buttons showed but did nothing. The page
+  doesn't handle MPRIS seeks; use the deck's keyboard shortcuts. With #244
+  they hide if Disney+ reports no length.
+- **Spotify desktop**: position, seeking, track changes and volume all work.
+  `MinimumRate = MaximumRate = 1` (no speed chips), `Volume` 1.0 at full,
+  `mpris:trackid` typed `s` (`"/com/spotify/track/<id>"`), `mpris:length`
+  typed `t`.
+- **VLC**: seek, ±10 s, volume and speed all work.
+- **Speed ranges seen live**: Firefox `MinimumRate` / `MaximumRate` both
+  answer "not supported"; Chrome 1 / 1; Spotify 1 / 1. So only VLC (and,
+  from source, mpv) get speed chips.
 
 ## Manual test checklist
 
@@ -131,22 +183,23 @@ between versions (e.g. Firefox 162.0 vs 162.0.1).
 
 **Player-specific:**
 
-- [ ] **Firefox / YouTube**: `Seek x 30000000` moves only +10 s (the cap). On a YouTube page, `Seek x 10000000` moves **5 s** (the site's step). Clicking YouTube's own progress bar: on 162.0 Position drops to 0 and the length disappears until pause/play; fixed in 162.0.1.
+- [ ] **Firefox / YouTube**: `Seek x 30000000` moves only +10 s (the cap). On a YouTube page, `Seek x 10000000` moves **5 s** (the site's step). After any seek (including YouTube's own progress bar) Firefox re-sends the track's metadata without `mpris:length` and `Position` reads 0 until pause/play (seen 2026-12-16; earlier source reading suggested 162.0.1 fixed it). On the phone, the progress line and scrubber must stay put through a scrub, ±10 s and an in-page seek (#243). A YouTube **live** stream: no line, LIVE, and no ±10 s (#244).
 - [ ] **Firefox volume**: set YouTube's slider to 30%; MPRIS still reads 1. Mute with YouTube's own button, then set Volume 0.6: does the audio stay muted?
 - [ ] **Chrome**: `Volume d 0.3` and `Rate d 2.0` both "succeed" and change nothing. `Raise` does nothing. Don't send `Seek x 0`: it trips an internal check in Chromium.
-- [ ] **Spotify**: does Position stay at 0 (old builds)? Does `Seeked` fire? `Seek` ±10 s? `SetPosition` with the `/com/spotify/track/<id>` trackid?
+- [x] **Spotify** (verified 2026-12-16): Position is accurate, seeking (deckd's `SetPosition` with the `/com/spotify/track/<id>` trackid) and track changes work, volume works. Still open: does `Seeked` fire, and does raw `Seek` ±10 s honour the offset?
 - [ ] **Spotify (old build: `spotify:track:` URI trackid, Position stuck at 0)**: the phone's scrubber refuses with "can't jump to a position" rather than seeking by the whole target from 0.
 - [ ] **Rhythmbox**: a track with no number tag sends `xesam:trackNumber 0`: the phone shows no `Track`. Position is whole seconds; `Seek x 500000` does nothing. **Never** send a negative `SetPosition`. It wraps to a huge seek.
 - [ ] **VLC**: is `xesam:tracknumber` a string (`"3"` or `"3/12"`) and does the phone show `Track 3`? A file with no album tag sends `xesam:album ""`: no album on the phone. mpris:length on a live stream (−1?); `Rate d 1.5` works; `Raise` works despite `CanRaise=false`.
 - [ ] **mpv**: `CanSeek` is true even on a live stream; `Volume d 1.5` is silently ignored.
-- [ ] **Netflix / Disney+ / Prime Video** (login-gated, never inspected): capture `playerctl -p firefox metadata`, Position vs on-screen time, Seek ±10 s, SetPosition. On Prime Video, try SetPosition while paused and watch for a frozen frame.
+- [ ] **Netflix / Disney+ / Prime Video** (login-gated, never inspected): capture `playerctl -p firefox metadata`, Position vs on-screen time, Seek ±10 s, SetPosition. On Prime Video, try SetPosition while paused and watch for a frozen frame. Disney+ in Firefox (2026-12-16): ±10 s did nothing; does it publish `mpris:length` (if not, #244 hides the buttons)?
 
 ## Uncertain / not verified
 
 - Raise behaviour on GNOME Wayland and KDE Wayland, for every player.
-- Spotify: `Seek`, `Seeked`, and `Rate` write on current 1.2.9x builds.
-- Netflix, Disney+ and Prime Video entirely.
-- Native players: everything comes from reading their source; nothing was run (VLC, mpv and Rhythmbox aren't installed on the research machine).
+- Spotify: `Seek` (raw offset) and `Seeked` on current 1.2.9x builds. (`Rate` is moot: Spotify reports a fixed 1/1 range.)
+- Netflix and Prime Video entirely; Disney+ beyond "MPRIS seeks do nothing in Firefox" (does it publish a length?).
+- Whether the Firefox post-seek length loss is YouTube-specific or any page that resets its Media Session position state on a seek.
+- mpv and Rhythmbox: everything comes from reading their source; nothing was run. (VLC was hand-tested 2026-12-16: seek, ±10 s, volume and speed work.)
 
 ## Sources
 
