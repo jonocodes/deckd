@@ -253,6 +253,30 @@ def _whole_us(value: object) -> int | None:
     return None
 
 
+def _track_identity(metadata: dict[str, Any]) -> tuple[str, str, str] | None:
+    trackid = metadata.get("mpris:trackid")
+    title = metadata.get("xesam:title")
+    url = metadata.get("xesam:url")
+    if (
+        not isinstance(trackid, str)
+        or not _is_object_path(trackid)
+        or trackid == _NO_TRACK
+        or not isinstance(title, str)
+        or not title
+        or not isinstance(url, str)
+        or not url
+    ):
+        return None
+    return trackid, title, url
+
+
+@dataclass(frozen=True)
+class _TrackLength:
+    identity: tuple[str, str, str]
+    microseconds: int
+    carried: bool = False
+
+
 class _SeekTarget:
     """What a fresh ``GetAll`` says about where a player can be aimed: its
     ``Position``, its ``mpris:length`` (only when positive) and a trackid
@@ -937,6 +961,7 @@ class DbusMprisBackend(MprisBackend):
         # routes future signals to the right row.
         self._owners: dict[str, str] = {}
         self._states: dict[str, MediaState] = {}
+        self._track_lengths: dict[str, _TrackLength] = {}
         # Row suffix -> the player's root-interface ``Identity`` string
         # (or ``None`` when it has none / the read failed). Identity is
         # stable for a bus name, so it's fetched once on first read and
@@ -1069,6 +1094,7 @@ class DbusMprisBackend(MprisBackend):
         self._owned_names = []
         self._owners = {}
         self._states = {}
+        self._track_lengths.clear()
         self._identities = {}
         self._root_props = {}
         self._pids = {}
@@ -1081,6 +1107,7 @@ class DbusMprisBackend(MprisBackend):
         (or handed its name to a new owner)."""
         self._owners.pop(row_id, None)
         self._states.pop(row_id, None)
+        self._track_lengths.pop(row_id, None)
         self._identities.pop(row_id, None)
         self._root_props.pop(row_id, None)
         self._pids.pop(row_id, None)
@@ -1365,6 +1392,36 @@ class DbusMprisBackend(MprisBackend):
         # ``available`` bit, so emit regardless of direction.
         self._emit_chrome_media()
 
+    def _remember_track_length(
+        self, row_id: str, properties: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Normalize a complete metadata sample without mutating the caller."""
+        if "Metadata" not in properties:
+            return properties
+        metadata = properties["Metadata"]
+        identity = _track_identity(metadata) if isinstance(metadata, dict) else None
+        previous = self._track_lengths.pop(row_id, None)
+        if identity is None:
+            return properties
+        length = _whole_us(metadata.get("mpris:length"))
+        if length is not None and 0 < length <= _MAX_LENGTH_US:
+            self._track_lengths[row_id] = _TrackLength(identity, length)
+        elif (
+            "mpris:length" not in metadata
+            and previous is not None
+            and previous.identity == identity
+        ):
+            self._track_lengths[row_id] = replace(previous, carried=True)
+            return {
+                **properties,
+                "Metadata": {**metadata, "mpris:length": previous.microseconds},
+            }
+        return properties
+
+    def _ignore_zero_position(self, row_id: str, position: float | None) -> bool:
+        track = self._track_lengths.get(row_id)
+        return position == 0 and track is not None and track.carried
+
     def _handle_properties_changed(self, message: Any) -> None:
         # ``PropertiesChanged`` body is ``(interface, changed,
         # invalidated)``. Only the Player interface matters — the
@@ -1395,6 +1452,10 @@ class DbusMprisBackend(MprisBackend):
         # so a Position-only or Metadata-only update (which
         # never touches ``playing``) must not emit (issue #47).
         previous_playing = previous.playing is True
+        changed = self._remember_track_length(row_id, changed)
+        position = _position_seconds(changed.get("Position"))
+        if self._ignore_zero_position(row_id, position):
+            changed = {k: v for k, v in changed.items() if k != "Position"}
         # ``_apply_properties_changed`` updates ``art_token`` and
         # ``art_url`` together from the signal's ``Metadata`` (or
         # preserves the previous values if Metadata is absent) —
@@ -1477,6 +1538,8 @@ class DbusMprisBackend(MprisBackend):
             return cached
         from dbus_fast.message import Message
 
+        owner = self._owners.get(row_id)
+        before_read = self._track_lengths.get(row_id)
         reply = await self._bus.call(
             Message(
                 destination=f"{MPRIS_BUS_PREFIX}.{row_id}",
@@ -1489,13 +1552,29 @@ class DbusMprisBackend(MprisBackend):
         )
         if reply is None or reply.body is None:
             return None
+        if row_id not in self._owned_names or self._owners.get(row_id) != owner:
+            return None
+        if self._track_lengths.get(row_id) is not before_read:
+            # A newer metadata signal arrived while the full read was in flight.
+            return self._states.get(row_id)
         inner = _unwrap(_first_body_value(reply))
+        properties = inner if isinstance(inner, dict) else {}
+        if "Metadata" not in properties:
+            self._track_lengths.pop(row_id, None)
+        properties = self._remember_track_length(row_id, properties)
         now = self._clock()
         state, art_url = _properties_to_state(
-            inner if isinstance(inner, dict) else {},
+            properties,
             now=now,
             hide_volume=_hides_volume(row_id),
         )
+        current = self._states.get(row_id)
+        if current is not None and self._ignore_zero_position(row_id, state.position):
+            state = replace(
+                state,
+                position=current.position,
+                position_sampled_at=current.position_sampled_at,
+            )
         state = dataclasses.replace(
             state,
             app_name=app_name,
@@ -1545,6 +1624,7 @@ class DbusMprisBackend(MprisBackend):
         nothing is written and ``None`` is returned, like any unknown row.
         """
         owner = self._owners.get(row_id)
+        previous_track = self._track_lengths.get(row_id)
         self._position_dirty.discard(row_id)
         position = await self._read_position(row_id)
         current = self._states.get(row_id)
@@ -1556,6 +1636,20 @@ class DbusMprisBackend(MprisBackend):
             return None
         now = self._clock()
         self._position_checked_at[row_id] = now
+        current_track = self._track_lengths.get(row_id)
+        if (
+            previous_track is not None
+            and previous_track.carried
+            and (
+                current_track is None
+                or current_track.identity != previous_track.identity
+            )
+        ):
+            # A read started for the old, temporarily incomplete track.
+            self._position_dirty.add(row_id)
+            return current
+        if self._ignore_zero_position(row_id, position):
+            return current
         if position is None and current.position_sampled_at != state.position_sampled_at:
             # The read failed, but a signal (``Seeked``) sampled the
             # playhead while it was in flight — that sample is good.
@@ -1822,6 +1916,28 @@ class DbusMprisBackend(MprisBackend):
         inner = _unwrap(_first_body_value(reply))
         return inner if isinstance(inner, dict) else None
 
+    async def _read_seek_properties(self, row_id: str) -> dict[str, Any] | None:
+        props = await self._read_player_properties(row_id)
+        if props is None:
+            return None
+        metadata = props.get("Metadata")
+        track = self._track_lengths.get(row_id)
+        if (
+            not isinstance(metadata, dict)
+            or "mpris:length" in metadata
+            or track is None
+            or not track.carried
+            or _track_identity(metadata) != track.identity
+        ):
+            return props
+        props = {**props, "Metadata": {**metadata, "mpris:length": track.microseconds}}
+        state = self._states.get(row_id)
+        if state is not None and _whole_us(props.get("Position")) == 0:
+            position = position_at(state, self._clock())
+            if position is not None:
+                props["Position"] = round(position * 1_000_000)
+        return props
+
     async def _plan_rate(self, row_id: str, requested: float) -> float | None:
         """The clamped ``Rate`` to write for ``requested``, or ``None``
         when the player has no usable range (issue #230).
@@ -1890,7 +2006,7 @@ class DbusMprisBackend(MprisBackend):
         if command == "seek":
             if value is None:
                 return
-            props = await self._read_player_properties(row_id)
+            props = await self._read_seek_properties(row_id)
             if props is None:
                 # A failed probe (busy player, timeout) is transient.
                 raise MprisCommandError(row_id, "couldn't read the player's position")
@@ -1908,7 +2024,7 @@ class DbusMprisBackend(MprisBackend):
             args = {"signature": signature, "body": body}
         elif seek_offset is not None:
             method, signature, body = _plan_relative_seek(
-                await self._read_player_properties(row_id), seek_offset
+                await self._read_seek_properties(row_id), seek_offset
             )
             args = {"signature": signature, "body": body}
         elif command == "rate":
