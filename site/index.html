@@ -8,10 +8,10 @@
   if (/[?&](demo|playground|deck)\b/.test(location.search)) location.replace("demo/client/" + location.search + location.hash);
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>deckd — your phone becomes the buttons for whatever's on screen</title>
-<meta name="description" content="deckd turns any phone, tablet or browser into a touch deck that follows the focused app on your computer — including websites like Gmail, YouTube and Google Meet. Open source, for Linux and macOS.">
+<title>deckd: turn your phone into buttons for whatever's on screen</title>
+<meta name="description" content="deckd turns a phone, tablet or any browser into a touch deck for your computer. The buttons change with the app you're in, and with the website, so Gmail, YouTube and Google Meet each get their own. Open source, for Linux and macOS.">
 <meta property="og:title" content="deckd">
-<meta property="og:description" content="A touch deck that follows the focused app — and website — on your computer.">
+<meta property="og:description" content="A touch deck whose buttons change with the app, or website, you're using.">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#101317">
 <link rel="icon" type="image/svg+xml" href="deckd-mark.svg">
@@ -134,6 +134,8 @@
   .dk-install a:not(.dl) { color: var(--orange); }
   @media (max-width: 860px) { .feature { grid-template-columns: 1fr; gap: 20px; margin-top: 72px; } .more { margin-top: 72px; } }
   .feature.stack .copy p a { color: var(--orange); }
+  .label .os { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); letter-spacing: .06em; }
+  .feature .copy p a { color: var(--orange); }
   .sites { margin-top: 18px; font: 13px var(--mono); color: var(--muted); }
   .sites b { color: var(--text); font-weight: 500; }
   .block { margin-top: 120px; }
@@ -161,6 +163,7 @@
     <span>deckd</span>
     <nav>
       <a href="#webapps" class="wide">Web apps</a>
+      <a href="#media" class="wide">Media</a>
       <a href="demo/">Demo</a>
       <a href="#install">Install</a>
       <a href="#faq" class="wide">FAQ</a>
@@ -171,7 +174,7 @@
   <section class="hero">
     <div class="label">Context-aware controller</div>
     <h1>Your <span class="sr">phone, tablet or laptop</span><span class="swap" aria-hidden="true"><span>phone</span><span>tablet</span><span>laptop</span></span> becomes the buttons for whatever's on screen.</h1>
-    <p>deckd watches which app — or website — is focused on your computer and hands the right buttons to any browser on your network.</p>
+    <p>Switch apps on your computer and the buttons on your phone switch with it, even between websites in the same browser. It runs in the phone's browser, so there's nothing to install there.</p>
   </section>
 
   <section class="stage" data-dk="cycle">
@@ -186,7 +189,7 @@
       </ol>
     </div>
     <div class="dk-cycle-phone"></div>
-    <div class="note">The phone is the real deckd client, showing demo decks. Only the window list is pretend.</div>
+    <div class="note">That's the real deckd client running on demo data. Only the window list is fake.</div>
   </section>
 
   <div class="cta">
@@ -198,18 +201,20 @@
   <section class="feature stack" id="webapps">
     <div class="copy">
       <div class="label">Web apps</div>
-      <h2>Websites get their own decks.</h2>
-      <p>Other remotes see "Firefox" and stop there. deckd reads the window title, so Gmail, YouTube and Meet each get their own buttons — driving the site's own keyboard shortcuts. No browser extension.</p>
+      <h2>Websites get their own decks too.</h2>
+      <p>Most remotes only know you're in Firefox. deckd also reads the window title, so it can tell Gmail from YouTube from Meet and give each its own buttons. The buttons press the site's own keyboard shortcuts, so there's no browser extension to install.</p>
     </div>
     <div data-dk="webapps"></div>
-    <p class="sites">Also shipped: <b>Netflix</b>, <b>Prime Video</b>, <b>Disney+</b> and <b>Apple TV</b>. Any site with keyboard shortcuts can have one.</p>
+    <p class="sites">It also comes with decks for <b>Netflix</b>, <b>Prime Video</b>, <b>Disney+</b> and <b>Apple TV</b>. Any site with keyboard shortcuts can have one.</p>
   </section>
 
-  <section class="feature">
+  <section class="feature" id="media">
     <div class="copy">
-      <div class="label">Media</div>
-      <h2>Every player, one list.</h2>
-      <p>A music app, a podcast in a browser tab, a video in mpv — whatever is playing shows up here with play, pause and skip. It's one tap away from any deck.</p>
+      <div class="label">Media <span class="os">Linux only, for now</span></div>
+      <h2>Deep media control.</h2>
+      <p>Everything playing on your computer shows up in one list: Spotify, a podcast in a Firefox tab, a lecture in VLC. The list is one tap away from any deck.</p>
+      <p>Tap a player to open it full screen. From there you can scrub through the track, jump 10 seconds either way, set that app's volume and, if the player allows it, change the speed. Tap the app's name and its window comes to the front.</p>
+      <p>It uses <b>MPRIS</b>, the interface Linux media players already share, so there's no per-app setup. macOS support is tracked in <a href="https://github.com/jonocodes/deckd/issues/56">#56</a>.</p>
     </div>
     <div data-dk="nowplaying"></div>
   </section>
@@ -217,9 +222,9 @@
   <section class="feature stack">
     <div class="copy">
       <div class="label">Trackpad and keyboard</div>
-      <h2>The phone is the mouse. And the keyboard.</h2>
-      <div><p>For whatever a deck doesn't cover: drag to move, tap to click. Type on your phone and the words land in whatever's focused on the computer as you go.</p>
-      <p><b>Or just talk.</b> Tap the mic on your phone's keyboard and dictate a search, a message or a URL from the couch. Your phone does the voice typing; deckd types it out on your desktop.</p></div>
+      <h2>It's a trackpad and keyboard too.</h2>
+      <div><p>For anything a deck doesn't cover, drag on the phone to move the pointer and tap to click. Text you type on the phone appears in the focused window as you type it.</p>
+      <p><b>Voice typing works as well.</b> Tap the mic on your phone's keyboard and say what you want typed. The phone turns it into text and deckd types it on the computer, which is handy for a search or a quick message from the couch.</p></div>
     </div>
     <div data-dk="trackpad"></div>
   </section>
@@ -227,8 +232,8 @@
   <section class="feature stack">
     <div class="copy">
       <div class="label">Scroll strip</div>
-      <h2>A jog wheel on every deck.</h2>
-      <p>The strip on the right scrolls the focused window. Flick it and it coasts.</p>
+      <h2>A scroll strip on every deck.</h2>
+      <p>The strip down the right side scrolls whatever window has focus. Flick it and it keeps going for a moment, the way a phone does.</p>
     </div>
     <div data-dk="scroll"></div>
   </section>
@@ -236,8 +241,8 @@
   <section class="feature">
     <div class="copy">
       <div class="label">Decks for anything</div>
-      <h2>Launchers, commands, readouts.</h2>
-      <p>Open an app, run a command, open a site, lock the screen — next to live CPU, memory, swap and disk. Build decks in the editor in the app; every screen updates as you save.</p>
+      <h2>Build your own decks.</h2>
+      <p>A button can open an app or a website, run a command or lock the screen, and a deck can show live CPU, memory, swap and disk use. You build decks in an editor inside the app, and every connected screen updates when you save.</p>
     </div>
     <div data-dk="phone" data-q="demo=home"></div>
   </section>
@@ -250,14 +255,14 @@
 
   <section class="block">
     <div class="label">Privacy</div>
-    <h2>Yours, on your network.</h2>
+    <h2>It stays on your network.</h2>
     <div data-dk="security"></div>
   </section>
 
   <section class="block">
     <div class="label">Compared</div>
     <h2>Why not a Stream Deck?</h2>
-    <p class="sub">Because you already own a better touchscreen. The original idea was a Stream Deck that could do more — open-ended controls, on any device, across platforms.</p>
+    <p class="sub">You probably already own a phone or tablet with a better screen. deckd started as an attempt at a Stream Deck that could do more: any kind of control, on whatever device you have, on more than one OS.</p>
     <div data-dk="compare"></div>
   </section>
 
@@ -269,13 +274,13 @@
 
   <section class="block">
     <div class="label">Features</div>
-    <h2>What it does today.</h2>
+    <h2>What it does today</h2>
     <div data-dk="roadmap"></div>
   </section>
 
   <section class="block" id="faq">
     <div class="label">FAQ</div>
-    <h2>Questions.</h2>
+    <h2>Questions</h2>
     <div data-dk="faq"></div>
   </section>
 

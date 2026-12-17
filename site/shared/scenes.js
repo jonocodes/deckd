@@ -206,7 +206,20 @@ function webapps(root) {
 }
 
 // ---------------------------------------------------------------- now playing
-function nowplaying(root) { root.append(phone("demo=media", { size: PORTRAIT }).el); }
+// The list of players, a finger tapping one, and that player full-screen.
+// The full-screen phone is its own demo (one player opens straight into it),
+// so the two sit side by side rather than one phone navigating.
+const NP_TAP = [190, 322]; // the VLC row in the list, in client pixels
+function nowplaying(root) {
+  const list = phone("demo=media", { size: PORTRAIT });
+  const full = phone("demo=media-player", { size: PORTRAIT });
+  const scene = h('<div class="dk-np"></div>');
+  const fig = (p, cap) => { const f = h(`<figure><figcaption>${cap}</figcaption></figure>`); f.prepend(p.el); return f; };
+  scene.append(fig(list, "<b>Every player</b> play, pause, skip"), h(ARROW("tap")), fig(full, "<b>Full screen</b> scrub, ±10 s, volume, speed"));
+  root.append(scene);
+  const f = finger(list.overlay);
+  loop(root, 4, (t) => f.set(NP_TAP[0], NP_TAP[1], on(t, .6, 1.6), on(t, 1.0, 1.15)), 1.3);
+}
 
 // ---------------------------------------------------------------- picker
 // The demo page: click a "window" ([data-q] buttons inside the mount) to

@@ -131,8 +131,12 @@
   .dk-row .tall { max-width: 220px; }
 }
 
-/* a portrait phone on its own (now playing) */
-[data-dk="nowplaying"] .dk-phone { max-width: 270px; margin-inline: auto; }
+/* now playing: the list, an arrow, the full-screen player */
+.dk-np { display: grid; grid-template-columns: 1fr auto 1fr; gap: clamp(10px, 2vw, 24px); align-items: center; }
+.dk-np figure { margin: 0; min-width: 0; max-width: 260px; justify-self: center; width: 100%; }
+.dk-np figcaption { margin-top: 10px; font: 13px/1.45 var(--dk-mono, monospace); color: var(--dk-muted, #888); }
+.dk-np figcaption b { display: block; color: var(--dk-ink, inherit); font-weight: 600; }
+@media (max-width: 560px) { .dk-np { grid-template-columns: 1fr 1fr; } .dk-np .dk-arrow { display: none; } }
 
 /* install */
 .dk-install [role="tablist"] { display: flex; gap: 4px; border-bottom: 1px solid var(--dk-line, #ccc); margin-bottom: 18px; flex-wrap: wrap; }
