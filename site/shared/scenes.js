@@ -189,10 +189,9 @@ function focus(root) {
 }
 
 // ---------------------------------------------------------------- web apps
-// Each deck in the orientation it looks best in.
+// Two decks, one each way round: Gmail held upright, Meet on its side.
 const WEBAPPS = [
-  ["demo=gmail", "Gmail", "compose, reply, archive, next", LANDSCAPE],
-  ["demo=youtube", "YouTube", "play, skip 10s, captions", PORTRAIT],
+  ["demo=gmail", "Gmail", "compose, reply, archive, next", PORTRAIT],
   ["demo=meet", "Google Meet", "mic, camera, raise hand", LANDSCAPE],
 ];
 function webapps(root) {

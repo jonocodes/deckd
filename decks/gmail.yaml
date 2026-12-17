@@ -5,6 +5,7 @@
 # The buttons are Gmail's own keyboard shortcuts. Gmail ships with them OFF:
 # turn on Settings → See all settings → General → "Keyboard shortcuts on".
 # Delete is "#", sent here as shift+3 (US layout — adjust for others).
+# The two coloured buttons lead, so they share the top row either way up.
 match:
   - "title:*- Gmail*"
 display_name: Gmail
@@ -22,6 +23,15 @@ widgets:
     color: "#a5281b"
     action:
       key: "c"
+  - id: archive
+    kind: button
+    label: Archive
+    icon:
+      source: lucide
+      name: archive
+    color: "#1e3a8a"
+    action:
+      key: "e"
   - id: reply
     kind: button
     label: Reply
@@ -46,15 +56,6 @@ widgets:
       name: forward
     action:
       key: "f"
-  - id: archive
-    kind: button
-    label: Archive
-    icon:
-      source: lucide
-      name: archive
-    color: "#1e3a8a"
-    action:
-      key: "e"
   - id: delete
     kind: button
     label: Delete
