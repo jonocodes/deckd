@@ -125,6 +125,87 @@ def _length_seconds(metadata: dict[str, Any]) -> float | None:
     return float(value) / 1_000_000
 
 
+@dataclass(frozen=True)
+class _TrackLength:
+    """A row's last known track length, kept across a ``Metadata`` update
+    that drops it for the *same* track (issue #243).
+
+    Why: Firefox + YouTube, reproduced on the live session bus
+    (2026-12-16). After any seek (``SetPosition``, ``Seek`` or the page's
+    own progress bar) Firefox
+
+    1. emits ``Seeked(x)`` with the **correct** µs position
+       (e.g. ``2639000115``);
+    2. ~30 ms later emits ``PropertiesChanged`` ``Metadata`` for the same
+       track (same ``mpris:trackid``, ``xesam:title``, ``xesam:url``) with
+       ``mpris:length`` **removed**;
+    3. from then on answers ``Get(Position)`` with **0**, while
+       ``PlaybackStatus`` stays ``Playing`` and ``Rate`` 1;
+    4. after a pause / play, YouTube resends its Media Session position
+       state and the length and ``Position`` come back.
+
+    (Most likely YouTube clears its position state on a seek and Firefox
+    mirrors that.) Taken at face value, steps 2-3 hide the progress line
+    and the scrubber (no length reads as a live stream), snap the
+    playhead to 0 on the next re-read, and make ±10 s fall back to
+    ``Seek(offset)``, which YouTube mangles (#224).
+
+    So, generically (no ``firefox`` special case — any player that drops
+    a length mid-track is treated the same): for the same track, a
+    ``Metadata`` update without a usable length keeps the last positive
+    one, and the length is **carried**. While it is carried the player's
+    position state is lost: a ``Position`` of 0 is *unknown*, not 0, and
+    the backend keeps the last good anchor (the ``Seeked`` value or the
+    last non-zero read) and goes on extrapolating it. A real length ends
+    the carry; a non-zero ``Position`` is always a real sample. A
+    different track (any of trackid / title / url changes) starts over,
+    and a track that never had a length (a real live stream) has nothing
+    to carry, so it still shows LIVE.
+
+    Identity is trackid **and** title **and** url because Firefox's
+    trackid is the constant ``/org/mpris/MediaPlayer2/firefox`` for every
+    track. With none of the three (or only ``NoTrack``) there's no telling
+    it's the same track, so a dropped length is believed.
+    """
+
+    identity: tuple[object, object, object]
+    # The last usable ``mpris:length`` for this track, in µs; ``None``
+    # when it never had one.
+    length_us: int | None
+    # True while ``length_us`` is carried over a ``Metadata`` that
+    # dropped it.
+    carried: bool = False
+
+    @staticmethod
+    def observe(
+        previous: "_TrackLength | None", metadata: dict[str, Any]
+    ) -> "_TrackLength":
+        """The row's length memory after seeing ``metadata``."""
+        identity = (
+            metadata.get("mpris:trackid"),
+            metadata.get("xesam:title"),
+            metadata.get("xesam:url"),
+        )
+        seconds = _length_seconds(metadata)
+        length_us = round(seconds * 1_000_000) if seconds is not None else None
+        if length_us is not None:
+            return _TrackLength(identity, length_us)
+        trackid, title, url = identity
+        identifiable = bool(title or url or (trackid and trackid != _NO_TRACK))
+        if (
+            previous is not None
+            and identifiable
+            and previous.identity == identity
+            and previous.length_us is not None
+        ):
+            return _TrackLength(identity, previous.length_us, carried=True)
+        return _TrackLength(identity, None)
+
+    @property
+    def duration(self) -> float | None:
+        return self.length_us / 1_000_000 if self.length_us is not None else None
+
+
 def _rate_value(value: object) -> float | None:
     """A usable ``Rate``, or ``None``. A non-positive rate is invalid per
     the spec (Firefox reports 0 while paused); ``PlaybackStatus`` is the
@@ -922,6 +1003,11 @@ class DbusMprisBackend(MprisBackend):
         # ``Volume``, ``CanSeek``, ``Rate``...), so the next ``read_state``
         # does the full read instead of answering from it.
         self._needs_full_read: set[str] = set()
+        # Row -> its track's last known length, carried across a
+        # ``Metadata`` that drops it for the same track (#243, see
+        # :class:`_TrackLength`). While carried, a ``Position`` of 0 is
+        # unknown and the cached anchor keeps extrapolating.
+        self._track_lengths: dict[str, _TrackLength] = {}
         # Owned MPRIS row suffixes in bus-discovery order — i.e. the
         # order :meth:`refresh_names` last saw on the session bus's
         # ``ListNames`` reply (matching GNOME Shell, issue #58). The
@@ -1075,6 +1161,7 @@ class DbusMprisBackend(MprisBackend):
         self._position_dirty = set()
         self._position_checked_at = {}
         self._needs_full_read = set()
+        self._track_lengths = {}
 
     def _forget_row(self, row_id: str) -> None:
         """Drop every per-row cache entry for a player that left the bus
@@ -1087,6 +1174,7 @@ class DbusMprisBackend(MprisBackend):
         self._position_dirty.discard(row_id)
         self._position_checked_at.pop(row_id, None)
         self._needs_full_read.discard(row_id)
+        self._track_lengths.pop(row_id, None)
 
     def _override_list_names_from_bus(self) -> None:
         """Bind ``list_names`` to the bus-backed ``ListNames`` caller.
@@ -1278,6 +1366,60 @@ class DbusMprisBackend(MprisBackend):
                 return row_id
         return None
 
+    def _observe_track(self, row_id: str, metadata: object) -> _TrackLength:
+        """Feed a ``Metadata`` dict (from a ``GetAll``, a signal or a seek
+        probe) through the row's length memory (#243) and return it."""
+        previous = self._track_lengths.get(row_id)
+        memory = _TrackLength.observe(
+            previous, metadata if isinstance(metadata, dict) else {}
+        )
+        if memory.carried and not (previous is not None and previous.carried):
+            log.debug(
+                "MPRIS %s dropped mpris:length for the same track; carrying %ss",
+                row_id,
+                memory.duration,
+            )
+        self._track_lengths[row_id] = memory
+        return memory
+
+    def _carrying_length(self, row_id: str) -> bool:
+        """True while the row's length is carried (#243), i.e. its
+        ``Position`` of 0 means "unknown"."""
+        memory = self._track_lengths.get(row_id)
+        return memory is not None and memory.carried
+
+    def _with_carried_length(
+        self, row_id: str, props: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """A seek probe's ``GetAll`` with the carried length put back (#243).
+
+        While the row's length is carried, the probe reads no
+        ``mpris:length`` and ``Position`` 0, so the ±10 s skips would fall
+        back to ``Seek(offset)`` (YouTube steps 5 s × speed, #224) and the
+        scrubber would refuse. Instead the probe gets the carried length,
+        and a ``Position`` of 0 is replaced by the cached anchor
+        extrapolated to now (dropped when there's no anchor, so a skip
+        falls back rather than aiming from 0). A non-zero ``Position`` is a
+        real sample and is kept. The probe's ``Metadata`` also feeds the
+        memory, so a track change it reveals ends the carry.
+        """
+        if props is None:
+            return None
+        metadata = props.get("Metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        memory = self._observe_track(row_id, metadata)
+        if not memory.carried:
+            return props
+        aimed = {**props, "Metadata": {**metadata, "mpris:length": memory.length_us}}
+        if _whole_us(props.get("Position")) == 0:
+            cached = self._states.get(row_id)
+            position = position_at(cached, self._clock()) if cached is not None else None
+            if position is None:
+                aimed.pop("Position", None)
+            else:
+                aimed["Position"] = round(position * 1_000_000)
+        return aimed
+
     def _handle_seeked(self, message: Any) -> None:
         """``Seeked(x position)``: resync the row's playhead (issue #226).
 
@@ -1400,9 +1542,28 @@ class DbusMprisBackend(MprisBackend):
         # preserves the previous values if Metadata is absent) —
         # so the proxy's URL always tracks the state cache, no
         # second cache to keep in sync (issue #57).
-        self._states[row_id] = _apply_properties_changed(
-            previous, changed, now=self._clock(), hide_volume=_hides_volume(row_id)
+        now = self._clock()
+        merged = _apply_properties_changed(
+            previous, changed, now=now, hide_volume=_hides_volume(row_id)
         )
+        if "Metadata" in changed:
+            memory = self._observe_track(row_id, changed["Metadata"])
+            if memory.carried:
+                # Same track, length dropped: keep it (#243).
+                merged = dataclasses.replace(merged, duration=memory.duration)
+        if (
+            _position_seconds(changed.get("Position")) == 0
+            and self._carrying_length(row_id)
+        ):
+            # An (off-spec) signalled ``Position`` of 0 while the length
+            # is carried is unknown, not 0: keep the previous anchor.
+            anchor = position_at(previous, now)
+            merged = dataclasses.replace(
+                merged,
+                position=anchor,
+                position_sampled_at=now if anchor is not None else None,
+            )
+        self._states[row_id] = merged
         next_playing = self._states[row_id].playing is True
         # Issue #47 chrome-media debounce: emit on every flip of
         # the boolean ``playing`` flag the icon's tint depends
@@ -1501,6 +1662,20 @@ class DbusMprisBackend(MprisBackend):
             app_name=app_name,
             desktop_entry=desktop_entry or state.desktop_entry,
         )
+        props = inner if isinstance(inner, dict) else {}
+        memory = self._observe_track(row_id, props.get("Metadata"))
+        if memory.carried:
+            # Same track, length dropped (#243): keep the length, and read
+            # a ``Position`` of 0 as unknown — carry the cached anchor on.
+            state = dataclasses.replace(state, duration=memory.duration)
+            if state.position == 0:
+                previous = self._states.get(row_id)
+                anchor = position_at(previous, now) if previous is not None else None
+                state = dataclasses.replace(
+                    state,
+                    position=anchor,
+                    position_sampled_at=now if anchor is not None else None,
+                )
         # ``art_url`` is already on the state from
         # ``_properties_to_state``; cache the state itself so the
         # proxy can read the URL from the same source the client
@@ -1556,6 +1731,12 @@ class DbusMprisBackend(MprisBackend):
             return None
         now = self._clock()
         self._position_checked_at[row_id] = now
+        if position == 0 and self._carrying_length(row_id):
+            # The player lost its position state along with the length
+            # (#243, Firefox after a seek): 0 is unknown, so the cached
+            # anchor (the ``Seeked`` value or the last non-zero read)
+            # keeps extrapolating.
+            return current
         if position is None and current.position_sampled_at != state.position_sampled_at:
             # The read failed, but a signal (``Seeked``) sampled the
             # playhead while it was in flight — that sample is good.
@@ -1890,7 +2071,9 @@ class DbusMprisBackend(MprisBackend):
         if command == "seek":
             if value is None:
                 return
-            props = await self._read_player_properties(row_id)
+            props = self._with_carried_length(
+                row_id, await self._read_player_properties(row_id)
+            )
             if props is None:
                 # A failed probe (busy player, timeout) is transient.
                 raise MprisCommandError(row_id, "couldn't read the player's position")
@@ -1908,7 +2091,10 @@ class DbusMprisBackend(MprisBackend):
             args = {"signature": signature, "body": body}
         elif seek_offset is not None:
             method, signature, body = _plan_relative_seek(
-                await self._read_player_properties(row_id), seek_offset
+                self._with_carried_length(
+                    row_id, await self._read_player_properties(row_id)
+                ),
+                seek_offset,
             )
             args = {"signature": signature, "body": body}
         elif command == "rate":

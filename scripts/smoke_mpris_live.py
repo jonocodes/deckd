@@ -36,6 +36,11 @@ BROWSER_SUFFIX = "firefox.instance_deckdsmoke"
 # signals before the first ``read_state`` — the order a real player that
 # starts playing straight away produces. Its row must still carry Volume.
 LATE_SUFFIX = "deckdsmokelate"
+# A fourth synthetic player in "drop length after seek" mode (#243): it
+# replays what Firefox + YouTube do after any seek — ``Seeked`` with the
+# right µs, then ~30 ms later ``Metadata`` for the same track without
+# ``mpris:length``, then ``Position`` reads 0 until a pause / play.
+DROP_SUFFIX = "deckdsmokedrop"
 TRACK_TITLE = "Live Smoke Track"
 TRACK_ARTIST = "The Live Bus"
 TRACK_ALBUM = "Smoke Signals"
@@ -68,7 +73,12 @@ def _build_player_interfaces():
     makes it reply OK and keep its old value, like Chrome.
     ``trackid_type`` publishes the trackid as ``o`` or ``s``. ``position_known``
     toggles whether Position / length / trackid are published, which
-    decides between deckd's SetPosition and Seek paths. dbus_fast serves the
+    decides between deckd's SetPosition and Seek paths. ``drop_length_after_seek``
+    makes every ``Seek`` / ``SetPosition`` replay Firefox's post-seek
+    sequence (#243): ``Seeked`` with the target, then ~30 ms later a
+    ``Metadata`` change for the same track without ``mpris:length``, after
+    which ``Position`` reads 0; :meth:`restore_position_state` is the
+    pause / play that brings both back. dbus_fast serves the
     ``org.freedesktop.DBus.Properties.GetAll`` the backend calls for
     free once these are exported."""
     from dbus_fast import PropertyAccess, Variant
@@ -125,6 +135,48 @@ def _build_player_interfaces():
             self.volume = START_VOLUME
             self.volume_writes: list[float] = []
             self.honour_volume = True
+            # #243: replay Firefox + YouTube's post-seek length loss.
+            self.drop_length_after_seek = False
+            self.length_dropped = False
+            self.title = TRACK_TITLE
+            # Where the (drop-mode) player really is after its last seek.
+            self.true_position_us = START_POSITION_US
+
+        def _metadata(self) -> dict:
+            meta = {
+                "xesam:title": Variant("s", self.title),
+                "xesam:artist": Variant("as", [TRACK_ARTIST]),
+                "xesam:album": Variant("s", TRACK_ALBUM),
+                "xesam:tracknumber": Variant("s", TRACK_NUMBER_VLC),
+            }
+            if self.position_known:
+                if self.trackid_override is not None:
+                    meta["mpris:trackid"] = Variant("s", self.trackid_override)
+                else:
+                    meta["mpris:trackid"] = Variant(self.trackid_type, TRACK_ID)
+                if not self.length_dropped:
+                    meta["mpris:length"] = Variant("x", TRACK_LENGTH_US)
+            return meta
+
+        def _replay_seek(self, target_us: int) -> None:
+            """Firefox after a seek (#243): ``Seeked`` with the correct
+            position, then ~30 ms later the same track's ``Metadata``
+            without ``mpris:length``; ``Position`` reads 0 from then on."""
+            self.true_position_us = target_us
+            self.seeked_to_us = target_us
+            self.Seeked()
+
+            def drop() -> None:
+                self.length_dropped = True
+                self.emit_properties_changed({"Metadata": self._metadata()})
+
+            asyncio.get_running_loop().call_later(0.03, drop)
+
+        def restore_position_state(self) -> None:
+            """The pause / play that makes YouTube resend its position
+            state: the length and a real ``Position`` come back."""
+            self.length_dropped = False
+            self.emit_properties_changed({"Metadata": self._metadata()})
 
         @method()
         def Play(self) -> "":  # type: ignore[name-defined]
@@ -147,15 +199,23 @@ def _build_player_interfaces():
         @method()
         def Seek(self, offset: "x") -> "":  # type: ignore[name-defined]
             self.seeks.append(offset)
+            if self.drop_length_after_seek:
+                self._replay_seek(max(0, self.true_position_us + offset))
 
         @method()
         def SetPosition(self, track_id: "o", position: "x") -> "":  # type: ignore[name-defined]
             self.set_positions.append((track_id, position))
+            if self.drop_length_after_seek:
+                self._replay_seek(position)
 
         @dbus_property(access=PropertyAccess.READ)
         def Position(self) -> "x":  # type: ignore[name-defined]
             if self.position_override is not None:
                 return self.position_override
+            if self.length_dropped:
+                return 0
+            if self.drop_length_after_seek:
+                return self.true_position_us
             return START_POSITION_US if self.position_known else 0
 
         @dbus_property()
@@ -187,19 +247,7 @@ def _build_player_interfaces():
 
         @dbus_property(access=PropertyAccess.READ)
         def Metadata(self) -> "a{sv}":  # type: ignore[name-defined]
-            meta = {
-                "xesam:title": Variant("s", TRACK_TITLE),
-                "xesam:artist": Variant("as", [TRACK_ARTIST]),
-                "xesam:album": Variant("s", TRACK_ALBUM),
-                "xesam:tracknumber": Variant("s", TRACK_NUMBER_VLC),
-            }
-            if self.position_known:
-                if self.trackid_override is not None:
-                    meta["mpris:trackid"] = Variant("s", self.trackid_override)
-                else:
-                    meta["mpris:trackid"] = Variant(self.trackid_type, TRACK_ID)
-                meta["mpris:length"] = Variant("x", TRACK_LENGTH_US)
-            return meta
+            return self._metadata()
 
         @dbus_property(access=PropertyAccess.READ)
         def CanGoNext(self) -> "b":  # type: ignore[name-defined]
@@ -226,6 +274,133 @@ def _build_player_interfaces():
             return False
 
     return Root(), Player()
+
+
+async def _wait_for_state(backend, row: str, done, tries: int = 50):
+    """Poll ``read_state`` (as the media pump does) until ``done(state)``."""
+    state = None
+    for _ in range(tries):
+        await asyncio.sleep(0.02)
+        state = await backend.read_state(row)
+        if state is not None and done(state):
+            break
+    return state
+
+
+async def _check_drop_length_after_seek(backend, failures: list[str]) -> None:
+    """#243 over the real bus: a player that drops ``mpris:length`` and
+    reads ``Position`` 0 after a seek (Firefox + YouTube) keeps its length
+    and its playhead follows ``Seeked``; ±10 s still aims ``SetPosition``;
+    the length coming back resumes normal reads; a new track clears it."""
+    import time
+
+    from dbus_fast import BusType
+    from dbus_fast.aio import MessageBus
+
+    from deckd.media import position_at
+
+    def where(state) -> float | None:
+        return position_at(state, time.monotonic()) if state is not None else None
+
+    bus = await MessageBus(bus_type=BusType.SESSION).connect()
+    try:
+        root, player = _build_player_interfaces()
+        player.drop_length_after_seek = True
+        bus.export("/org/mpris/MediaPlayer2", root)
+        bus.export("/org/mpris/MediaPlayer2", player)
+        await bus.request_name(f"org.mpris.MediaPlayer2.{DROP_SUFFIX}")
+        for _ in range(40):
+            if DROP_SUFFIX in backend.row_ids():
+                break
+            await asyncio.sleep(0.05)
+        first = await backend.read_state(DROP_SUFFIX)
+        if first is None or first.duration != TRACK_LENGTH_US / 1e6:
+            failures.append(f"drop-length player: expected a length first, got {first}")
+            return
+
+        # The scrubber's seek -> Seeked(120 s) -> Metadata without length
+        # -> Position 0. The Metadata change queues a Position re-read.
+        await backend.send_command(DROP_SUFFIX, "seek", 120.0)
+        dropped = await _wait_for_state(
+            backend,
+            DROP_SUFFIX,
+            lambda _s: player.length_dropped and backend._carrying_length(DROP_SUFFIX),
+        )
+        # And once more, as the 5 s poll (or a play/pause re-read) would.
+        backend._position_dirty.add(DROP_SUFFIX)
+        dropped = await backend.read_state(DROP_SUFFIX)
+        pos = where(dropped)
+        print(
+            f"drop-length after seek: length dropped={player.length_dropped}, "
+            f"duration {getattr(dropped, 'duration', None)}, position {pos}"
+        )
+        if dropped is None or dropped.duration != TRACK_LENGTH_US / 1e6:
+            failures.append(
+                f"drop-length: expected the length kept after the seek, got "
+                f"{getattr(dropped, 'duration', None)}"
+            )
+        if pos is None or not 120.0 <= pos < 121.0:
+            failures.append(
+                f"drop-length: expected the playhead to follow Seeked(120 s), got {pos}"
+            )
+
+        # ±10 s from the carried length and the extrapolated position.
+        sets_before, seeks_before = len(player.set_positions), len(player.seeks)
+        await backend.send_command(DROP_SUFFIX, "seek-forward")
+        new_sets = player.set_positions[sets_before:]
+        print(f"drop-length: seek-forward sent SetPosition {new_sets}, Seek {player.seeks[seeks_before:]}")
+        if (
+            len(new_sets) != 1
+            or new_sets[0][0] != TRACK_ID
+            or not 130_000_000 <= new_sets[0][1] < 131_000_000
+            or player.seeks[seeks_before:]
+        ):
+            failures.append(
+                f"drop-length: expected one SetPosition to ~130 s and no Seek, got "
+                f"{new_sets} / Seek {player.seeks[seeks_before:]}"
+            )
+
+        # Pause / play: the length and a real Position come back. Let the
+        # skip's own replay (its drop lands 30 ms after the Seeked) finish
+        # first, or it would drop the length again after the restore.
+        await asyncio.sleep(0.15)
+        player.restore_position_state()
+        restored = await _wait_for_state(
+            backend,
+            DROP_SUFFIX,
+            lambda s: not backend._carrying_length(DROP_SUFFIX)
+            and s.position == player.true_position_us / 1e6,
+        )
+        print(
+            f"drop-length: after the length came back -> duration "
+            f"{getattr(restored, 'duration', None)}, position {getattr(restored, 'position', None)}"
+        )
+        if (
+            restored is None
+            or backend._carrying_length(DROP_SUFFIX)
+            or restored.duration != TRACK_LENGTH_US / 1e6
+            or restored.position != player.true_position_us / 1e6
+        ):
+            failures.append(f"drop-length: expected a normal read once the length returned, got {restored}")
+
+        # Drop it again, then change track: the old length must not stick.
+        await backend.send_command(DROP_SUFFIX, "seek", 60.0)
+        await _wait_for_state(
+            backend, DROP_SUFFIX, lambda _s: backend._carrying_length(DROP_SUFFIX)
+        )
+        player.title = "Next Smoke Track"
+        player.emit_properties_changed({"Metadata": player._metadata()})
+        next_track = await _wait_for_state(
+            backend, DROP_SUFFIX, lambda s: s.title == "Next Smoke Track"
+        )
+        print(f"drop-length: after a track change -> duration {getattr(next_track, 'duration', None)}")
+        if next_track is None or next_track.duration is not None:
+            failures.append(
+                f"drop-length: expected a new track without a length to show none, got "
+                f"{getattr(next_track, 'duration', None)}"
+            )
+    finally:
+        bus.disconnect()
 
 
 async def _run() -> int:
@@ -612,6 +787,7 @@ async def _run() -> int:
                     )
             finally:
                 late_bus.disconnect()
+            await _check_drop_length_after_seek(backend, failures)
             # The player quits: releasing the name must drop the row via a
             # live NameOwnerChanged, which is what the server's removal
             # frame (``available: false``) keys off (#227).
@@ -634,7 +810,7 @@ async def _run() -> int:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause, speed writes, volume and raise hints, and dropped it on quit")
+    print("PASS: live DbusMprisBackend picked up the player with correct metadata, control flags, playhead, seeks, scrubs, play-pause, speed writes, volume and raise hints, kept a length dropped after a seek (#243), and dropped it on quit")
     return 0
 
 
