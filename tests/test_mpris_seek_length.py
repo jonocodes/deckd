@@ -325,9 +325,13 @@ def test_track_length_rule() -> None:
     first = _TrackLength.observe(None, TRACK)
     assert (first.length_us, first.carried) == (3_600_000_000, False)
 
-    dropped = _TrackLength.observe(first, TRACK_WITHOUT_LENGTH)
+    # A drop with no ``Seeked`` just before it is believed.
+    believed = _TrackLength.observe(first, TRACK_WITHOUT_LENGTH)
+    assert (believed.length_us, believed.carried) == (None, False)
+
+    dropped = _TrackLength.observe(first, TRACK_WITHOUT_LENGTH, after_seek=True)
     assert (dropped.length_us, dropped.carried) == (3_600_000_000, True)
-    # Still dropped on the next update: still carried.
+    # Still dropped on the next update: still carried, seek or not.
     again = _TrackLength.observe(dropped, TRACK_WITHOUT_LENGTH)
     assert (again.length_us, again.carried) == (3_600_000_000, True)
 
@@ -354,5 +358,160 @@ def test_an_unidentifiable_track_never_carries(metadata: dict[str, Any]) -> None
     """With no trackid, title or url there's no telling it's the same
     track, so a dropped length is believed."""
     first = _TrackLength.observe(None, {**metadata, "mpris:length": 90_000_000})
-    dropped = _TrackLength.observe(first, metadata)
+    dropped = _TrackLength.observe(first, metadata, after_seek=True)
     assert (dropped.length_us, dropped.carried) == (None, False)
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups (PR #246)
+# ---------------------------------------------------------------------------
+
+
+async def _carrying(clock: FakeClock) -> tuple[DbusMprisBackend, FakeDbusBus]:
+    """A row whose length is carried, its anchor on the ``Seeked`` value."""
+    backend, bus = await _backend(PLAYING, clock)
+    await _replay_firefox_seek(backend, bus, clock)
+    await backend.read_state(ROW)
+    assert backend._carrying_length(ROW)
+    return backend, bus
+
+
+@requires_dbus
+@pytest.mark.parametrize(
+    "seeked_before_s",
+    [pytest.param(None, id="no Seeked"), pytest.param(30.0, id="Seeked long before")],
+)
+async def test_a_drop_without_a_seek_just_before_it_is_believed(
+    seeked_before_s: float | None,
+) -> None:
+    """A preroll ad giving way to a live stream on the same page: same
+    trackid, title and url, the length goes, and no ``Seeked`` comes just
+    before it. That's a real live stream, not the Firefox post-seek loss."""
+    clock = FakeClock()
+    # A 60 s ad, so the end-of-track backstop can't be what saves it.
+    ad = {**PLAYING, "Position": 10_000_000, "Metadata": {**TRACK, "mpris:length": 60_000_000}}
+    backend, bus = await _backend(ad, clock)
+    if seeked_before_s is not None:
+        bus.emit_seeked(BUS, [10_000_000])
+        clock.advance(seeked_before_s)
+
+    clock.advance(1.0)
+    live = {**PLAYING, "Position": 0, "Metadata": TRACK_WITHOUT_LENGTH}
+    bus.set_player_properties(BUS, live)
+    bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Metadata": TRACK_WITHOUT_LENGTH})
+    state = await backend.read_state(ROW)
+    assert state is not None
+    assert state.duration is None
+    assert not backend._carrying_length(ROW)
+
+    clock.advance(120.0)
+    state = await backend.read_state(ROW)
+    assert state is not None and state.duration is None
+
+    # ±10 s doesn't aim a SetPosition at the ad's length.
+    await backend.send_command(ROW, "seek-forward")
+    [call] = _seek_calls(bus)
+    assert call["member"] == "Seek"
+
+
+@requires_dbus
+async def test_a_carry_ends_when_the_playhead_reaches_the_carried_length() -> None:
+    """Backstop: a track can't play past its end, so a carry that outlives
+    the carried length was wrong and the drop is believed."""
+    clock = FakeClock()
+    backend, bus = await _carrying(clock)
+
+    clock.advance(3600.0 - SEEKED_S - 0.5)
+    state = await backend.read_state(ROW)
+    assert state is not None and state.duration == 3600.0
+    assert backend._carrying_length(ROW)
+
+    clock.advance(1.0)
+    state = await backend.read_state(ROW)
+    assert state is not None
+    assert state.duration is None
+    assert not backend._carrying_length(ROW)
+    # The re-read it queued is taken at face value now.
+    assert state.position == 0.0
+    assert state.position_sampled_at == clock.now
+
+
+@requires_dbus
+async def test_a_failed_position_read_while_carried_keeps_the_anchor() -> None:
+    clock = FakeClock()
+    backend, bus = await _carrying(clock)
+    seeked_at = clock.now - 0.03
+
+    # Get(Position) fails (a busy Firefox timing out, an error reply).
+    clock.advance(POSITION_RESYNC_SECONDS)
+    bus.set_player_properties(
+        BUS, {k: v for k, v in PLAYING.items() if k not in {"Position", "Metadata"}}
+        | {"Metadata": TRACK_WITHOUT_LENGTH}
+    )
+    gets = len(_position_gets(bus))
+    state = await backend.read_state(ROW)
+    assert len(_position_gets(bus)) == gets + 1
+    assert state is not None
+    assert position_at(state, clock.now) == pytest.approx(SEEKED_S + (clock.now - seeked_at))
+
+    # The next resync reads 0: still the Seeked anchor, not lost.
+    clock.advance(POSITION_RESYNC_SECONDS)
+    bus.set_player_properties(BUS, {**PLAYING, "Position": 0, "Metadata": TRACK_WITHOUT_LENGTH})
+    state = await backend.read_state(ROW)
+    assert len(_position_gets(bus)) == gets + 2
+    assert state is not None
+    assert state.duration == 3600.0
+    assert position_at(state, clock.now) == pytest.approx(SEEKED_S + (clock.now - seeked_at))
+
+
+@requires_dbus
+async def test_a_signalled_position_of_zero_while_carried_keeps_the_anchor() -> None:
+    clock = FakeClock()
+    backend, bus = await _carrying(clock)
+    seeked_at = clock.now - 0.03
+
+    clock.advance(2.0)
+    bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Position": 0})
+    state = backend._states[ROW]
+    assert state.duration == 3600.0
+    assert position_at(state, clock.now) == pytest.approx(SEEKED_S + (clock.now - seeked_at))
+
+
+@requires_dbus
+async def test_a_full_read_of_zero_while_carried_keeps_the_anchor_and_length() -> None:
+    clock = FakeClock()
+    backend, bus = await _carrying(clock)
+    seeked_at = clock.now - 0.03
+
+    clock.advance(2.0)
+    backend._needs_full_read.add(ROW)
+    getalls = sum(1 for c in bus.calls if c["member"] == "GetAll")
+    state = await backend.read_state(ROW)
+    assert sum(1 for c in bus.calls if c["member"] == "GetAll") == getalls + 1
+    assert state is not None
+    assert state.duration == 3600.0
+    assert backend._carrying_length(ROW)
+    assert position_at(state, clock.now) == pytest.approx(SEEKED_S + (clock.now - seeked_at))
+
+
+@requires_dbus
+async def test_a_seeked_to_zero_while_carried_is_believed() -> None:
+    """A seek to the start really reports ``Seeked(0)``; only
+    ``Get(Position)`` 0 is unknown while carried."""
+    clock = FakeClock()
+    backend, bus = await _carrying(clock)
+
+    clock.advance(1.0)
+    bus.emit_seeked(BUS, [0])
+    seeked_at = clock.now
+    clock.advance(2.0)
+    state = await backend.read_state(ROW)
+    assert state is not None
+    assert position_at(state, clock.now) == pytest.approx(clock.now - seeked_at)
+
+    # The resync reads 0 and doesn't undo it.
+    clock.advance(POSITION_RESYNC_SECONDS)
+    state = await backend.read_state(ROW)
+    assert state is not None
+    assert state.duration == 3600.0
+    assert position_at(state, clock.now) == pytest.approx(clock.now - seeked_at)
