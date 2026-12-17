@@ -18,6 +18,7 @@ import type { MediaReading } from "./media-store";
 import {
   extrapolatePosition,
   formatTime,
+  hasTrackLength,
   progressFraction,
   usePlaybackPosition,
 } from "./playback-position";
@@ -70,6 +71,21 @@ describe("progressFraction", () => {
     expect(progressFraction(10, undefined)).toBeNull();
     expect(progressFraction(10, 0)).toBeNull();
     expect(progressFraction(null, 200)).toBeNull();
+  });
+});
+
+describe("hasTrackLength", () => {
+  // One predicate for "is there a track length": the progress line, the
+  // scrubber's LIVE tag (#228) and the expanded player's ±10 s (#244).
+  it.each([
+    [null, false],
+    [undefined, false],
+    [0, false],
+    [-1, false],
+    [0.001, true],
+    [245, true],
+  ])("duration %s -> %s", (duration, expected) => {
+    expect(hasTrackLength(duration)).toBe(expected);
   });
 });
 

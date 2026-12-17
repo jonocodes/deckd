@@ -1,6 +1,7 @@
 import { Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import { commandEnabled } from "./nowplaying-gating";
+import { hasTrackLength } from "./playback-position";
 
 /** The value-less verbs a now-playing control can send.
  * ``seek-back`` / ``seek-forward`` jump ∓``SEEK_STEP_SECONDS`` (the daemon
@@ -24,7 +25,8 @@ type Props = {
   reading: MediaReading;
   onCommand: (id: string, command: NowPlayingCommand) => void;
   /** Add the ±10 s skips between previous / play-pause / next. Only the
-   * expanded player sets this; list rows stay at three buttons (#227). */
+   * expanded player sets this; list rows stay at three buttons (#227). The
+   * skips still only show when the reading has a track length (#244). */
   withSeek?: boolean;
   className?: string;
 };
@@ -35,8 +37,17 @@ type Props = {
  * ``commandEnabled`` says so (``nowplaying-gating.ts``): ``CanControl`` /
  * ``CanGoPrevious`` / ``CanGoNext`` / ``CanSeek`` = false, or play-pause when
  * the player can't play / pause right now (#232). An unreported flag keeps
- * the button live. */
+ * the button live.
+ *
+ * The ±10 s skips are **hidden**, not disabled, when the reading has no
+ * usable track length (``hasTrackLength``, the same test as the scrubber's
+ * LIVE tag — #244): a live stream, or a page that publishes no length (Disney+
+ * in Firefox). Without a length the daemon can't aim a ``SetPosition``, and
+ * its ``Seek(offset)`` fallback does nothing on a live stream or jumps to the
+ * live edge. So a live player's transport is just prev / play-pause / next.
+ * ``CanSeek`` false still only disables them. */
 export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, className }: Props) {
+  const seek = withSeek && hasTrackLength(reading.duration);
   return (
     <div className={className ? `nowplaying-transport ${className}` : "nowplaying-transport"}>
       <button
@@ -48,7 +59,7 @@ export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, 
       >
         <SkipBack fill="currentColor" />
       </button>
-      {withSeek ? (
+      {seek ? (
         <button
           type="button"
           className="nowplaying-skip nowplaying-seek"
@@ -73,7 +84,7 @@ export function NowPlayingTransport({ id, reading, onCommand, withSeek = false, 
       >
         {reading.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
       </button>
-      {withSeek ? (
+      {seek ? (
         <button
           type="button"
           className="nowplaying-skip nowplaying-seek"

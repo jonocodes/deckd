@@ -8,6 +8,19 @@ export type PlaybackReading = Pick<MediaReading, "position" | "duration" | "rate
   received_at?: number;
 };
 
+/** Whether a reading has a usable track length: a positive ``duration``.
+ *
+ * The one test for "this is a live stream" (or a player that doesn't say how
+ * long the track is): MPRIS ``mpris:length`` missing (mpv, Firefox on a live
+ * video), ``<= 0`` (VLC's −1, Rhythmbox's 0 for radio) or a live sentinel the
+ * daemon already maps to null. Without it there is no progress line, the
+ * scrubber shows LIVE (#228) and the expanded player hides ±10 s (#244), which
+ * couldn't aim a ``SetPosition`` anyway. ``CanSeek`` can't stand in for it:
+ * Firefox and mpv report ``true`` for live streams. */
+export function hasTrackLength(duration: number | null | undefined): duration is number {
+  return duration != null && duration > 0;
+}
+
 /** Where the playhead is ``elapsedSeconds`` after a frame arrived (issue #226).
  *
  * The daemon sends ``position`` as of the moment it sent the frame; between
@@ -24,7 +37,7 @@ export function extrapolatePosition(reading: PlaybackReading, elapsedSeconds: nu
     const rate = reading.rate != null && reading.rate > 0 ? reading.rate : 1;
     at += Math.max(0, elapsedSeconds) * rate;
   }
-  if (duration != null && duration > 0) at = Math.min(at, duration);
+  if (hasTrackLength(duration)) at = Math.min(at, duration);
   return at;
 }
 
@@ -35,7 +48,7 @@ export function progressFraction(
   position: number | null | undefined,
   duration: number | null | undefined,
 ): number | null {
-  if (position == null || duration == null || !(duration > 0)) return null;
+  if (position == null || !hasTrackLength(duration)) return null;
   return Math.min(1, Math.max(0, position / duration));
 }
 

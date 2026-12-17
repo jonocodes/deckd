@@ -1370,6 +1370,21 @@ header are three slots:
   live stream gets no line. While playing, the phone moves it forward
   on its own between updates (`position + elapsed × rate`, capped at
   the track length) and snaps to each new update from the daemon.
+  Some players forget the length for a moment: Firefox on YouTube, after
+  any seek, sends the same track's metadata again without the length and
+  reports position 0 until the next pause / play. When the length goes
+  missing right after a seek (within a second of the player's `Seeked`
+  signal), the daemon keeps the track's last length while the track (its
+  MPRIS trackid, title and URL) stays the same, and ignores a position of
+  0 meanwhile: the line keeps moving on from the last good position (the
+  `Seeked` signal), so it doesn't vanish or jump to the start. A new
+  track, the player sending a length again, or the line reaching the end
+  of the kept length ends this. A live stream never had a length, so it
+  still gets no line, and a length that goes missing with no seek (an ad
+  before a live stream on the same page) is believed. The daemon only
+  remembers a length it saw: if it starts (or restarts) while a Firefox
+  tab is already past a seek, that row looks live (no line, LIVE, no
+  ±10 s) until you pause and play it once in the browser.
 
 The view is always this list, even with a single player, so a paused
 player can be started straight from it.
@@ -1390,9 +1405,19 @@ for that row (the bottom chrome stays). It shows a `‹ Players` back
 button and the app name, big cover art (same proxy as the row), the
 title and artist, an `Album · Track 3` line, a position scrubber, and a
 larger transport: previous / back 10 s / play-pause / forward 10 s /
-next. The two 10 s skips become non-reactive when the player reports
-`CanSeek == false` (e.g. a live stream); a player that doesn't report
-`CanSeek` keeps them live. The transport follows the same `CanControl` /
+next. The two 10 s skips are **hidden** when the player reports no track
+length (a live stream, or a page that doesn't say, like Disney+ in
+Firefox), the same test as the scrubber's **● LIVE** tag below: without a
+length the daemon can't aim the skip, and a live stream ignores it or
+jumps to the live edge. A live player's transport is then just previous /
+play-pause / next. With a length, the skips become non-reactive when the
+player reports `CanSeek == false`; a player that doesn't report `CanSeek`
+keeps them live. A skip is an absolute MPRIS `SetPosition` (current
+position ± 10 s, kept inside the track), because YouTube's handler for a
+relative `Seek` moves 5 s whatever it's asked; it falls back to `Seek`
+only when the daemon doesn't know the position or length. If a page
+doesn't react to the skips at all (Disney+ in Firefox handles no MPRIS
+seeks), use its deck's keyboard shortcuts. The transport follows the same `CanControl` /
 `CanPlay` / `CanPause` rules as the row, and a view-only player gets a
 banner under the header.
 

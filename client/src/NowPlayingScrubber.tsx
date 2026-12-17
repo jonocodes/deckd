@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { MediaReading } from "./media-store";
 import { isViewOnly } from "./nowplaying-gating";
-import { extrapolatePosition, formatTime, usePlaybackPosition } from "./playback-position";
+import { extrapolatePosition, formatTime, hasTrackLength, usePlaybackPosition } from "./playback-position";
 
 /** How long a released thumb holds where it was dropped while waiting for
  * a frame that confirms the seek. The daemon re-reads ``Position`` on its
@@ -42,9 +42,10 @@ function confirmsHold(reading: MediaReading, held: Held): boolean {
  * screen-reader support for free). Gating follows observable data, not
  * ``Can*`` flags (docs/research/mpris-capabilities.md):
  *
- * - **No ``duration``** (``mpris:length`` missing or ``<= 0``): a live
- *   stream. Show a LIVE marker and no slider — Firefox and mpv report
- *   ``CanSeek = true`` even then, so the flag can't decide.
+ * - **No ``duration``** (``mpris:length`` missing or ``<= 0`` —
+ *   ``hasTrackLength``): a live stream. Show a LIVE marker and no slider —
+ *   Firefox and mpv report ``CanSeek = true`` even then, so the flag can't
+ *   decide. The transport hides ±10 s on the same test (#244).
  * - **``can_seek === false``**, or a view-only player (``CanControl =
  *   false``, #232 — ``isViewOnly``): the slider still shows the position
  *   but is disabled.
@@ -58,7 +59,7 @@ function confirmsHold(reading: MediaReading, held: Held): boolean {
  * thumb advances with the shared extrapolation from #226. */
 export function NowPlayingScrubber({ reading, onSeek }: Props) {
   const duration = reading.duration;
-  const seekable = duration != null && duration > 0;
+  const seekable = hasTrackLength(duration);
   const inputRef = useRef<HTMLInputElement>(null);
   // Value under the finger, or null when not dragging: while set, it is
   // what the thumb shows, whatever frames arrive.
@@ -117,7 +118,7 @@ export function NowPlayingScrubber({ reading, onSeek }: Props) {
     held ? { ...reading, position: held.position, received_at: held.at } : reading,
   );
 
-  if (duration == null || !(duration > 0)) {
+  if (!hasTrackLength(duration)) {
     return (
       <div className="nowplaying-scrub nowplaying-scrub-live">
         <span className="nowplaying-live">

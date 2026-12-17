@@ -181,4 +181,35 @@ test.describe("touch targets (issue #61) at 375x667", () => {
       expect(box.y + box.height, `expanded control ${i} bottom`).toBeLessThanOrEqual(chrome.y + EPS);
     });
   });
+
+  test("a live stream's expanded transport is three 44x44 buttons, no ±10 s (#244)", async ({ page }) => {
+    // The e2e seed is a single VLC row that other specs count, so the live
+    // fixture comes from the backend-free ``?demo=mpris`` rows instead: a
+    // YouTube live stream in Chrome, with no ``duration``.
+    await page.goto("/index.html?demo=mpris", { waitUntil: "networkidle" });
+    await page
+      .getByRole("region", { name: "now playing" })
+      .getByRole("button", { name: /^Open Google Chrome/ })
+      .click();
+    const player = page.getByRole("region", { name: "Google Chrome player" });
+    await expect(player).toBeVisible();
+    // No length: LIVE instead of the scrubber, and the skips are hidden
+    // rather than disabled.
+    await expect(player.locator(".nowplaying-live")).toBeVisible();
+    await expect(player.getByRole("button", { name: /10 seconds/ })).toHaveCount(0);
+    const transport = player.locator(".nowplaying-transport button");
+    await expect(transport).toHaveCount(3);
+    expect(await transport.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual([
+      "Previous",
+      "Pause",
+      "Next",
+    ]);
+    const measured = await boxes(transport);
+    measured.forEach((box, i) => expectMinTarget(box, `live transport button ${i}`));
+    expectNoOverlap(measured, "live transport");
+    measured.forEach((box, i) => {
+      expect(box.x, `live transport button ${i} left`).toBeGreaterThanOrEqual(-EPS);
+      expect(box.x + box.width, `live transport button ${i} right`).toBeLessThanOrEqual(375 + EPS);
+    });
+  });
 });

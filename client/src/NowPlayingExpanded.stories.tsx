@@ -73,8 +73,9 @@ export const SeekDisabled: Story = () => (
   </div>
 );
 
-/** A live stream: no length, so a LIVE marker instead of the scrubber.
- * ``CanSeek`` false disables the ±10 s skips, and no previous / next.
+/** A live stream: no length, so a LIVE marker instead of the scrubber and
+ * no ±10 s skips (#244): the transport is prev / play-pause / next, with
+ * previous / next disabled.
  * Nothing can raise the player (no window, no ``CanRaise``), so the app
  * name stays plain text. Rhythmbox muted: the volume slider shows 0. */
 export const LiveStream: Story = () => (
@@ -101,6 +102,36 @@ export const LiveStream: Story = () => (
         can_go_next: false,
         can_go_previous: false,
         can_raise: false,
+      }}
+      onCommand={noop}
+      onBack={noop}
+    />
+  </div>
+);
+
+/** A YouTube live stream in Firefox (#244). Firefox reports ``CanSeek``
+ * true even here, but there is no ``mpris:length``, so the view shows LIVE
+ * and hides the ±10 s skips — ``CanSeek`` can't tell a live stream apart.
+ * A browser row: no volume slider (#229), no speed chips (#230). */
+export const YouTubeLive: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded
+      id="mpris.firefox.instance_1_23"
+      reading={{
+        ...VLC,
+        id: "mpris.firefox.instance_1_23",
+        title: "lofi hip hop radio 📚 beats to relax/study to",
+        artist: "Lofi Girl",
+        album: null,
+        track_number: null,
+        app_name: "Firefox",
+        desktop_entry: "firefox",
+        position: null,
+        duration: null,
+        minimum_rate: null,
+        maximum_rate: null,
+        volume: null,
+        can_seek: true,
       }}
       onCommand={noop}
       onBack={noop}

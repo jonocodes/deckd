@@ -310,9 +310,10 @@ describe("NowPlayingCell — expanded player", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  // Both have a track length, so the expanded player shows ±10 s (#244).
   const TWO: Record<string, MediaReading> = {
-    "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player" }),
-    "mpris.spotify": row("mpris.spotify", false, { app_name: "Spotify" }),
+    "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player", duration: 200 }),
+    "mpris.spotify": row("mpris.spotify", false, { app_name: "Spotify", duration: 128 }),
   };
 
   function openRow(name: RegExp) {
@@ -415,12 +416,12 @@ describe("NowPlayingCell — expanded player", () => {
   it("disables the ±10 s buttons only when the player reports can_seek false", () => {
     const onCommand = vi.fn();
     const states = {
-      "mpris.live": row("mpris.live", true, { app_name: "Radio", can_seek: false }),
+      "mpris.locked": row("mpris.locked", true, { app_name: "Locked", can_seek: false, duration: 300 }),
       // ``can_seek`` absent (unknown): stay live rather than guessing.
-      "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player" }),
+      "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player", duration: 200 }),
     };
     render(<NowPlayingCell widget={WIDGET} states={states} onCommand={onCommand} />);
-    openRow(/^Open Radio/);
+    openRow(/^Open Locked/);
     const back = () => screen.getByRole("button", { name: "Back 10 seconds" });
     const forward = () => screen.getByRole("button", { name: "Forward 10 seconds" });
     expect(back().hasAttribute("disabled")).toBe(true);
@@ -431,6 +432,90 @@ describe("NowPlayingCell — expanded player", () => {
     openRow(/^Open VLC media player/);
     expect(back().hasAttribute("disabled")).toBe(false);
     expect(forward().hasAttribute("disabled")).toBe(false);
+  });
+
+  // Issue #244: without a usable track length (a live stream, or a page that
+  // publishes none) ±10 s is hidden, not disabled — the same test as the
+  // scrubber's LIVE tag. The transport is then prev / play-pause / next.
+  it.each([
+    ["null", null],
+    ["absent", undefined],
+    ["0", 0],
+    ["negative", -1],
+  ])("hides both ±10 s buttons when duration is %s", (_label, duration) => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.radio": row("mpris.radio", true, { app_name: "Radio", can_seek: true, duration }) }}
+        onCommand={vi.fn()}
+      />,
+    );
+    openRow(/^Open Radio/);
+    const player = screen.getByRole("region", { name: "Radio player" });
+    expect(within(player).queryByRole("button", { name: /10 seconds/ })).toBeNull();
+    const transport = player.querySelector(".nowplaying-transport") as HTMLElement;
+    expect(within(transport).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Previous",
+      "Pause",
+      "Next",
+    ]);
+    // The scrubber shows LIVE on the same condition.
+    expect(within(player).getByText(/LIVE/)).toBeTruthy();
+  });
+
+  it("shows both ±10 s buttons with a positive duration, and follows the length coming and going", () => {
+    const live = row("mpris.radio", true, { app_name: "Radio", duration: null });
+    const view = render(<NowPlayingCell widget={WIDGET} states={{ "mpris.radio": live }} onCommand={vi.fn()} />);
+    openRow(/^Open Radio/);
+    expect(screen.queryByRole("button", { name: /10 seconds/ })).toBeNull();
+    view.rerender(
+      <NowPlayingCell widget={WIDGET} states={{ "mpris.radio": { ...live, duration: 0.5 } }} onCommand={vi.fn()} />,
+    );
+    expect(screen.getByRole("button", { name: "Back 10 seconds" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Forward 10 seconds" }).hasAttribute("disabled")).toBe(false);
+    view.rerender(
+      <NowPlayingCell widget={WIDGET} states={{ "mpris.radio": { ...live, duration: -1 } }} onCommand={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: /10 seconds/ })).toBeNull();
+  });
+
+  it("can_seek false still disables (not hides) ±10 s when there is a length", () => {
+    const onCommand = vi.fn();
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC", can_seek: false, duration: 90 }) }}
+        onCommand={onCommand}
+      />,
+    );
+    openRow(/^Open VLC/);
+    for (const name of ["Back 10 seconds", "Forward 10 seconds"]) {
+      const b = screen.getByRole("button", { name });
+      expect(b.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(b);
+    }
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it("rows keep their three buttons whether or not the player has a length", () => {
+    render(
+      <NowPlayingCell
+        widget={WIDGET}
+        states={{
+          "mpris.radio": row("mpris.radio", true, { app_name: "Radio", duration: null }),
+          "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC", duration: 200 }),
+        }}
+        onCommand={vi.fn()}
+      />,
+    );
+    for (const item of screen.getAllByRole("listitem")) {
+      const transport = item.querySelector(".nowplaying-transport") as HTMLElement;
+      expect(within(transport).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Previous",
+        "Pause",
+        "Next",
+      ]);
+    }
   });
 
   it("disables expanded previous / next from the row's capabilities", () => {
@@ -579,6 +664,7 @@ describe("NowPlayingCell — control flags", () => {
 
   const KIOSK = row("mpris.kiosk", true, {
     app_name: "Kiosk player",
+    duration: 600,
     can_control: false,
     can_seek: true,
     can_play: true,
