@@ -114,14 +114,22 @@ by hand**.
 7. **Firefox forgets the length after a seek (#243)**: carry it over.
    Built in #243: for the same track (`mpris:trackid` **and** `xesam:title`
    **and** `xesam:url`, because Firefox's trackid is one constant for every
-   track) a `Metadata` without a usable length keeps the last one. While
+   track) a `Metadata` without a usable length that arrives within 1 s of a
+   `Seeked` (Firefox's sends it ~30 ms after) keeps the last one; a drop
+   with no `Seeked` before it (a preroll ad giving way to a live stream on
+   the same page) is believed. While
    it's carried, a `Position` of 0 is unknown: the daemon keeps the last
    good anchor (the `Seeked` µs, or the last non-zero read) and goes on
    extrapolating, and ±10 s / the scrubber plan `SetPosition` from the
-   carried length and that position. A real length, a non-zero `Position`
-   (for the position) or a different track ends it; a track that never had
-   a length (a real live stream) has nothing to carry. The rule is generic,
-   not a Firefox special case (`_TrackLength` in `daemon/deckd/mpris.py`).
+   carried length and that position. A failed `Position` read is treated
+   like a 0. A real length, a non-zero `Position` (for the position), a
+   different track, or the playhead reaching the carried length (a track
+   can't play past its end) ends it; a track that never had a length (a
+   real live stream) has nothing to carry. The rule is generic, not a
+   Firefox special case (`_TrackLength` in `daemon/deckd/mpris.py`). The
+   memory is in RAM only, so a length deckd never saw can't be carried:
+   after a daemon restart (or bus reconnect) mid-video, a tab already past
+   a seek looks live (no line, LIVE, no ±10 s) until one pause / play.
 8. **Hide ±10 s without a length (#244)**: the expanded player hides the
    skips when there's no usable length, the same test as the scrubber's
    LIVE tag (`hasTrackLength` in `client/src/playback-position.ts`). Without

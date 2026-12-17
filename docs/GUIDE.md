@@ -1372,13 +1372,19 @@ header are three slots:
   the track length) and snaps to each new update from the daemon.
   Some players forget the length for a moment: Firefox on YouTube, after
   any seek, sends the same track's metadata again without the length and
-  reports position 0 until the next pause / play. The daemon keeps the
-  track's last length while the track (its MPRIS trackid, title and URL)
-  stays the same, and ignores a position of 0 meanwhile: the line keeps
-  moving on from the last good position (the player's `Seeked` signal),
-  so it doesn't vanish or jump to the start. A new track, or the player
-  sending a length again, ends this. A live stream never had a length, so
-  it still gets no line.
+  reports position 0 until the next pause / play. When the length goes
+  missing right after a seek (within a second of the player's `Seeked`
+  signal), the daemon keeps the track's last length while the track (its
+  MPRIS trackid, title and URL) stays the same, and ignores a position of
+  0 meanwhile: the line keeps moving on from the last good position (the
+  `Seeked` signal), so it doesn't vanish or jump to the start. A new
+  track, the player sending a length again, or the line reaching the end
+  of the kept length ends this. A live stream never had a length, so it
+  still gets no line, and a length that goes missing with no seek (an ad
+  before a live stream on the same page) is believed. The daemon only
+  remembers a length it saw: if it starts (or restarts) while a Firefox
+  tab is already past a seek, that row looks live (no line, LIVE, no
+  ±10 s) until you pause and play it once in the browser.
 
 The view is always this list, even with a single player, so a paused
 player can be started straight from it.
