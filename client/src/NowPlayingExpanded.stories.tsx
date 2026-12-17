@@ -46,6 +46,15 @@ export const Playing: Story = () => (
   </div>
 );
 
+/** The only player: the now-playing view opens straight onto it, with no
+ * ``‹ Players`` (there is no list to go back to). The app name stays pinned
+ * right, where it sits beside ``‹ Players`` when there are several. */
+export const LonePlayer: Story = () => (
+  <div style={frame}>
+    <NowPlayingExpanded id="mpris.vlc" reading={VLC} onCommand={noop} />
+  </div>
+);
+
 /** A track with a length whose player reports ``CanSeek`` false: the
  * scrubber still shows the position but is disabled, as are the ±10 s
  * skips. */

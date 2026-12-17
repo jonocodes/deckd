@@ -24,7 +24,7 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(mediaBtn).toHaveClass(/chrome-btn-playing/);
   });
 
-  test("opening the now-playing view shows the seeded player and playing transport", async ({ page }) => {
+  test("the lone seeded player opens full-screen, with no ‹ Players; back leaves the view", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
 
     await page.getByRole("button", { name: "now playing" }).click();
@@ -32,62 +32,63 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     const region = page.getByRole("region", { name: "now playing" });
     await expect(region).toBeVisible();
 
-    // The seeded row's metadata renders in the cell.
-    await expect(region.locator(".nowplaying-title")).toHaveText(SEED_TITLE);
-    await expect(region.locator(".nowplaying-subtitle")).toHaveText(SEED_ARTIST);
-    await expect(region.locator(".nowplaying-app")).toHaveText("VLC media player");
-
-    // A playing row shows a Pause control (the button's accessible name
-    // flips to "Pause" while playing); prev/next are enabled because the
-    // seed sets can_go_previous / can_go_next.
-    await expect(region.getByRole("button", { name: "Pause" })).toBeVisible();
-    await expect(region.getByRole("button", { name: "Previous" })).toBeEnabled();
-    await expect(region.getByRole("button", { name: "Next" })).toBeEnabled();
-    // The ±10 s skips live in the expanded player, not the row (#227).
-    await expect(region.getByRole("button", { name: /10 seconds/ })).toHaveCount(0);
-  });
-
-  test("tapping the row opens the expanded player; ‹ Players and browser back return to the list", async ({ page }) => {
-    await page.goto("/index.html", { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "now playing" }).click();
-    const region = page.getByRole("region", { name: "now playing" });
-
-    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
-    const player = page.getByRole("region", { name: "VLC media player player" });
+    // One player: the view is that player's expanded view, not a list.
+    const player = region.getByRole("region", { name: "VLC media player player" });
     await expect(player).toBeVisible();
+    await expect(region.locator(".nowplaying-row")).toHaveCount(0);
+    await expect(player.getByRole("button", { name: "Back to players" })).toHaveCount(0);
     await expect(player.locator(".nowplaying-xtitle")).toHaveText(SEED_TITLE);
     await expect(player.locator(".nowplaying-xsubtitle")).toHaveText(SEED_ARTIST);
     // Album and track number (#231), from the seed's album / track_number.
     await expect(player.locator(".nowplaying-xalbum")).toHaveText("Hermetic Hits · Track 3");
+
+    // A playing player shows a Pause control (the button's accessible name
+    // flips to "Pause" while playing); prev/next are enabled because the
+    // seed sets can_go_previous / can_go_next.
+    await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
+    await expect(player.getByRole("button", { name: "Previous" })).toBeEnabled();
+    await expect(player.getByRole("button", { name: "Next" })).toBeEnabled();
     // ±10 s skips (MPRIS SetPosition / Seek); the seed reports CanSeek = true.
     await expect(player.getByRole("button", { name: "Back 10 seconds" })).toBeEnabled();
     await expect(player.getByRole("button", { name: "Forward 10 seconds" })).toBeEnabled();
-    await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
+
+    // No player history entry: one back gesture leaves the now-playing view.
+    await page.goBack();
+    await expect(region).toHaveCount(0);
+  });
+
+  test("with several players, a tapped row opens its player; ‹ Players and browser back return to the list", async ({ page }) => {
+    // The e2e seed is a single VLC row, which now opens full-screen, so the
+    // list comes from the backend-free ``?demo=mpris`` rows instead.
+    await page.goto("/index.html?demo=mpris", { waitUntil: "networkidle" });
+    const region = page.getByRole("region", { name: "now playing" });
+    const rows = region.locator(".nowplaying-row");
+    await expect(rows).toHaveCount(6);
+    // The ±10 s skips live in the expanded player, not the rows (#227).
+    await expect(region.getByRole("button", { name: /10 seconds/ })).toHaveCount(0);
+
+    await region.getByRole("button", { name: /^Open Spotify/ }).click();
+    const player = page.getByRole("region", { name: "Spotify player" });
+    await expect(player).toBeVisible();
+    await expect(rows).toHaveCount(0);
 
     await player.getByRole("button", { name: "Back to players" }).click();
     await expect(player).toHaveCount(0);
-    await expect(region.locator(".nowplaying-row")).toHaveCount(1);
-    await expect(page).toHaveURL(/\/now-playing$/);
+    await expect(rows).toHaveCount(6);
 
-    // The browser / Android back gesture closes the player first, then
-    // leaves the now-playing view.
-    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
+    // The browser / Android back gesture closes the player.
+    await region.getByRole("button", { name: /^Open Spotify/ }).click();
     await expect(player).toBeVisible();
     await page.goBack();
     await expect(player).toHaveCount(0);
-    await expect(region.locator(".nowplaying-row")).toHaveCount(1);
-    await page.goBack();
-    await expect(region).toHaveCount(0);
+    await expect(rows).toHaveCount(6);
   });
 
   test("speed chips: in-range chips, a tap sets the rate and the highlight follows the daemon", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "now playing" }).click();
-    const region = page.getByRole("region", { name: "now playing" });
-    // Never on the list rows (#225): speed is expanded-only.
-    await expect(region.getByRole("group", { name: "Playback speed" })).toHaveCount(0);
-
-    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
+    // The lone seeded player opens full-screen. (Speed is expanded-only,
+    // never on a list row — covered by the unit tests.)
     const player = page.getByRole("region", { name: "VLC media player player" });
     // The seed reports VLC's real range (0.032–32), so every chip fits.
     const speed = player.getByRole("group", { name: "Playback speed" });
@@ -118,7 +119,6 @@ test.describe("now playing (seeded fake MPRIS)", () => {
 
     await page.goto("/index.html", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "now playing" }).click();
-    await page.getByRole("button", { name: /^Open VLC media player/ }).click();
     const player = page.getByRole("region", { name: "VLC media player player" });
     const scrubber = player.getByRole("slider", { name: "Playback position" });
     await expect(scrubber).toBeEnabled();
@@ -151,25 +151,38 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     expect(Number(await scrubber.inputValue())).toBeGreaterThan(120);
   });
 
-  test("the playing row's progress line starts at the seeded position and advances", async ({ page }) => {
+  test("the seeded player's position starts where the daemon said and advances", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "now playing" }).click();
 
     // The seed reports 30 s into a 200 s track at 1x (#226). The daemon
     // sends that once — a fake backend never changes — so any movement
     // is the client extrapolating from the frame's receive time.
-    const bar = page
-      .getByRole("region", { name: "now playing" })
-      .getByRole("progressbar", { name: "Track position" });
-    await expect(bar).toHaveAttribute("aria-valuemax", "200");
-    const start = Number(await bar.getAttribute("aria-valuenow"));
+    const scrubber = page
+      .getByRole("region", { name: "VLC media player player" })
+      .getByRole("slider", { name: "Playback position" });
+    await expect(scrubber).toHaveAttribute("max", "200");
+    const start = Number(await scrubber.inputValue());
     expect(start).toBeGreaterThanOrEqual(30);
     expect(start).toBeLessThan(40);
+    await expect
+      .poll(async () => Number(await scrubber.inputValue()), { timeout: 5000 })
+      .toBeGreaterThanOrEqual(start + 2);
+  });
+
+  test("a playing row's progress line advances, pinned thin to the row's bottom edge", async ({ page }) => {
+    // Rows need several players: the backend-free ``?demo=mpris`` fixture.
+    // Its VLC row is playing, 83 s into a 320 s track.
+    await page.goto("/index.html?demo=mpris", { waitUntil: "networkidle" });
+    const row = page.locator('.nowplaying-row[data-row-id="mpris.vlc"]');
+    const bar = row.getByRole("progressbar", { name: "Track position" });
+    await expect(bar).toHaveAttribute("aria-valuemax", "320");
+    const start = Number(await bar.getAttribute("aria-valuenow"));
+    expect(start).toBeGreaterThanOrEqual(83);
     await expect
       .poll(async () => Number(await bar.getAttribute("aria-valuenow")), { timeout: 5000 })
       .toBeGreaterThanOrEqual(start + 2);
     // A thin passive strip pinned to the row's bottom edge, inside the row.
-    const row = page.locator(".nowplaying-row").first();
     const [barBox, rowBox] = [await bar.boundingBox(), await row.boundingBox()];
     expect(barBox && rowBox).toBeTruthy();
     expect(barBox!.height).toBeLessThanOrEqual(4);
@@ -188,10 +201,6 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
     const before = await raises();
     await page.getByRole("button", { name: "now playing" }).click();
-    await page
-      .getByRole("region", { name: "now playing" })
-      .getByRole("button", { name: /^Open VLC media player/ })
-      .click();
     const raise = page.getByRole("button", { name: "Show VLC media player on the desktop" });
     await expect(raise).toHaveText("VLC media player");
     await raise.click();
@@ -201,10 +210,8 @@ test.describe("now playing (seeded fake MPRIS)", () => {
   test("the expanded player's volume slider sets the player's own volume and shows the read-back", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "now playing" }).click();
-    const region = page.getByRole("region", { name: "now playing" });
-    // Expanded-only (#229): the row has no slider.
-    await expect(region.getByRole("slider", { name: "Volume" })).toHaveCount(0);
-    await region.getByRole("button", { name: /^Open VLC media player/ }).click();
+    // The lone seeded player opens full-screen. (Volume is expanded-only,
+    // never on a list row — covered by the unit tests.)
     const player = page.getByRole("region", { name: "VLC media player player" });
     const volume = player.getByRole("slider", { name: "Volume" });
     // The seed reports volume 70.

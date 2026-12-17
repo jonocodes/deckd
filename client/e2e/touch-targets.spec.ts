@@ -112,8 +112,9 @@ test.describe("touch targets (issue #61) at 375x667", () => {
   });
 
   test("now-playing rows: three 44x44 transport buttons beside a 44px open target", async ({ page }) => {
-    await page.goto("/index.html", { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "now playing" }).click();
+    // The e2e seed's lone player opens full-screen, so rows come from the
+    // backend-free ``?demo=mpris`` fixture (several players).
+    await page.goto("/index.html?demo=mpris", { waitUntil: "networkidle" });
     const row = page.locator(".nowplaying-row").first();
     const transport = row.locator(".nowplaying-transport button");
     await expect(transport.first()).toBeVisible();
@@ -140,16 +141,15 @@ test.describe("touch targets (issue #61) at 375x667", () => {
 
   test("expanded player controls are at least 44x44, apart, and on screen", async ({ page }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
+    // The lone seeded player opens full-screen: no ‹ Players.
     await page.getByRole("button", { name: "now playing" }).click();
-    await page.locator(".nowplaying-open").first().click();
     const player = page.locator(".nowplaying-expanded");
     await expect(player).toBeVisible();
     const buttons = await boxes(player.locator("button"));
-    // ‹ Players, the app name's bring-to-front button (#233; the seed
-    // reports CanRaise), previous, back 10 s, play-pause, forward 10 s,
-    // next, and the five speed chips (#230; the seed reports VLC's
-    // 0.032–32 range).
-    expect(buttons).toHaveLength(12);
+    // The app name's bring-to-front button (#233; the seed reports
+    // CanRaise), previous, back 10 s, play-pause, forward 10 s, next, and
+    // the five speed chips (#230; the seed reports VLC's 0.032–32 range).
+    expect(buttons).toHaveLength(11);
     // Plus two sliders, in DOM order: the position scrubber (#228; a 44px
     // tall hit area, the seed reports a length) and the volume slider
     // (#229; the seed reports a volume).
@@ -183,7 +183,7 @@ test.describe("touch targets (issue #61) at 375x667", () => {
   });
 
   test("a live stream's expanded transport is three 44x44 buttons, no ±10 s (#244)", async ({ page }) => {
-    // The e2e seed is a single VLC row that other specs count, so the live
+    // The e2e seed is a single VLC row (it opens full-screen), so the live
     // fixture comes from the backend-free ``?demo=mpris`` rows instead: a
     // YouTube live stream in Chrome, with no ``duration``.
     await page.goto("/index.html?demo=mpris", { waitUntil: "networkidle" });

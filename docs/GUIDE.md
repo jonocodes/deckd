@@ -1251,7 +1251,8 @@ system exposes over the session D-Bus (VLC, mpv, Spotify, Firefox
 audio, …) and gives each row a prev / play-pause / next transport.
 Tapping a row opens a full-screen player for it, with back 10 s /
 forward 10 s skips and, for players that support it (VLC, mpv),
-playback-speed chips.
+playback-speed chips. With only one player, the view opens straight
+onto its full-screen player.
 It's a *chrome view* — a full-bleed panel that replaces the deck
 area — reached from the bottom chrome. It's deliberately separate
 from the VLC `media` widget (see [VLC media widgets](#vlc-media-widgets)):
@@ -1386,8 +1387,9 @@ header are three slots:
   tab is already past a seek, that row looks live (no line, LIVE, no
   ±10 s) until you pause and play it once in the browser.
 
-The view is always this list, even with a single player, so a paused
-player can be started straight from it.
+The list shows when there are two or more players. With only one, the
+view opens straight onto its [expanded player](#expanded-player), which
+has its own play-pause, so a paused player can still be started from it.
 
 A player that reports `CanControl == false` is **view-only**: its row
 shows a small "view only" tag after the app name and every transport
@@ -1401,8 +1403,10 @@ so in practice this rarely changes what you see.
 #### Expanded player
 
 Tapping a row's app name, art or title opens a **full-screen player**
-for that row (the bottom chrome stays). It shows a `‹ Players` back
-button and the app name, big cover art (same proxy as the row), the
+for that row (the bottom chrome stays). When there is only one player,
+the now-playing view opens straight onto it. It shows a `‹ Players` back
+button (left out when there is only one player: there's no list to go
+back to) and the app name, big cover art (same proxy as the row), the
 title and artist, an `Album · Track 3` line, a position scrubber, and a
 larger transport: previous / back 10 s / play-pause / forward 10 s /
 next. The two 10 s skips are **hidden** when the player reports no track
@@ -1460,16 +1464,23 @@ volume changes made in the player itself. On a view-only player
 
 - The player follows its row by id, so track changes and play/pause
   update it live. If the player quits while open, the view drops back
-  to the list within about a second. The daemon notices the player
+  to the list within about a second, or to the other player's
+  full-screen view if only one is left. The daemon notices the player
   leave the bus and sends one `media_state` for its row with
   `available: false`, and the client drops that row.
 - `‹ Players` returns to the list. So does the **browser back button
   or Android's back gesture**: opening the player adds a history entry
   (same URL), so back closes the player first and a second back leaves
-  the now-playing view.
+  the now-playing view. A lone player adds no entry, so one back leaves
+  the view.
+- Players coming and going don't pull the player out from under you.
+  If a second player appears while the only one is on screen, it stays
+  on screen and gains `‹ Players` (and a history entry), as if you had
+  tapped it. If the player you opened is left as the only one, it
+  loses `‹ Players` and its history entry.
 - Leaving the now-playing view (chrome icon, `Escape`, another chrome
-  view) and coming back shows the list, whether you return with the
-  chrome icon or the back gesture.
+  view) and coming back shows the list (or the lone player), whether
+  you return with the chrome icon or the back gesture.
 
 **Speed.** Under the transport, a row of chips — `0.75×` `1×` `1.25×`
 `1.5×` `2×` — sets the playback speed. The chip for the current speed

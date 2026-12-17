@@ -200,7 +200,11 @@ describe("expanded player — scrubber slot", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
-        states={{ "mpris.vlc": reading({ app_name: "VLC media player" }) }}
+        states={{
+          "mpris.vlc": reading({ app_name: "VLC media player" }),
+          // A second player, so the cell starts on its list.
+          "mpris.other": reading({ id: "mpris.other", app_name: "Other" }),
+        }}
         onCommand={vi.fn()}
         onValueCommand={onValueCommand}
       />,
@@ -216,7 +220,11 @@ describe("expanded player — scrubber slot", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
-        states={{ "mpris.vlc": reading({ app_name: "VLC media player" }) }}
+        states={{
+          "mpris.vlc": reading({ app_name: "VLC media player" }),
+          // A second player, so the cell starts on its list.
+          "mpris.other": reading({ id: "mpris.other", app_name: "Other" }),
+        }}
         onCommand={vi.fn()}
         onValueCommand={vi.fn()}
       />,

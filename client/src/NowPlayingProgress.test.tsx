@@ -28,8 +28,11 @@ function row(id: string, extras: Partial<MediaReading> = {}): MediaReading {
   };
 }
 
+/** Renders the list. A lone player opens full-screen instead, so a second
+ * row is always added alongside. */
 function renderRows(states: Record<string, MediaReading>) {
-  return render(<NowPlayingCell widget={WIDGET} states={states} onCommand={() => {}} />);
+  const withOther = { ...states, "mpris.other": row("mpris.other", { duration: null }) };
+  return render(<NowPlayingCell widget={WIDGET} states={withOther} onCommand={() => {}} />);
 }
 
 function rowEl(id: string): HTMLElement {

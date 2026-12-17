@@ -48,26 +48,48 @@ function historyPlayer(): string | null {
   return typeof id === "string" ? id : null;
 }
 
-/** Which row's expanded player is open (issue #227), backed by a same-URL
- * history entry so the browser / Android back gesture closes the player
- * before it leaves the now-playing view — the same "back goes up one level"
- * the chrome views get from their own URL paths.
+/** Which player fills the now-playing view, if any (issues #227).
  *
- * - ``open`` pushes ``{nowPlayingPlayer: id}`` without changing the URL.
+ * - **One player**: it is shown full-screen straight away, with no
+ *   ``‹ Players`` (there is no list worth going back to).
+ * - **Several**: the list, until a row is tapped. The tapped row's player is
+ *   backed by a same-URL history entry so the browser / Android back gesture
+ *   closes it before it leaves the now-playing view — the same "back goes up
+ *   one level" the chrome views get from their own URL paths.
+ *
+ * The history entry:
+ * - ``open`` sets the id; an effect pushes ``{nowPlayingPlayer: id}`` without
+ *   changing the URL.
  * - ``close`` (``‹ Players``) pops that entry, so the back gesture never
  *   lands on a dead "player" entry afterwards.
  * - ``popstate`` while the view is up re-reads the entry: back closes the
  *   player, forward reopens it if that player still exists.
- * - A player that vanishes while open closes the view (the daemon's
- *   ``available: false`` frame drops its row from the media store).
+ * - A player that vanishes while open closes it (the daemon's
+ *   ``available: false`` frame drops its row from the media store); if one
+ *   player is left, that one is shown full-screen.
  *
- * Re-entering the view always shows the list, as the issue asks: the chrome
+ * Players coming and going under a full-screen player keep it on screen:
+ * - The lone player gaining company is adopted as an opened player (its
+ *   entry is pushed and ``‹ Players`` appears) rather than swapped for the
+ *   list under the user's finger.
+ * - An opened player left on its own drops its entry and its ``‹ Players``.
+ *
+ * Re-entering the view shows the list (or the lone player): the chrome
  * button pushes a fresh entry with no player, and landing on an old player
  * entry (back from settings, a reload) clears it on mount. Clearing it also
  * keeps a stale entry from sitting under a newly opened player, where the
  * next back would reopen the wrong one. */
-function useExpandedPlayer(ids: readonly string[]) {
+function useShownPlayer(ids: readonly string[]) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const solo = ids.length === 1 ? ids[0] : null;
+
+  // Adoption, done while rendering (not in an effect) so the list never
+  // paints for a frame between the lone player and the adopted one.
+  const [prevSolo, setPrevSolo] = useState(solo);
+  if (solo !== prevSolo) {
+    setPrevSolo(solo);
+    if (openId === null && prevSolo !== null && ids.includes(prevSolo)) setOpenId(prevSolo);
+  }
 
   useEffect(() => {
     if (historyPlayer() !== null) window.history.replaceState(null, "");
@@ -76,27 +98,34 @@ function useExpandedPlayer(ids: readonly string[]) {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const open = useCallback((id: string) => {
-    setOpenId(id);
-    window.history.pushState({ [HISTORY_KEY]: id }, "");
-  }, []);
+  // One place pushes the entry, for a tap and an adoption alike. ``popstate``
+  // sets ``openId`` from the entry it landed on, so it never pushes again.
+  useEffect(() => {
+    if (openId !== null && historyPlayer() !== openId) {
+      window.history.pushState({ [HISTORY_KEY]: openId }, "");
+    }
+  }, [openId]);
+
+  const open = useCallback((id: string) => setOpenId(id), []);
 
   const close = useCallback(() => {
     setOpenId(null);
     if (historyPlayer() !== null) window.history.back();
   }, []);
 
-  // A vanished player closes the view: ``present`` hides it on this render,
-  // and popping its history entry (always the top one while ``openId`` is
-  // set — it was pushed by ``open`` or re-read by ``popstate``) clears
-  // ``openId`` via the popstate listener, so the same id reappearing later
-  // doesn't spring the player back open.
+  // A vanished player, or one left on its own, gives up its entry: popping
+  // it (always the top one while ``openId`` is set — pushed above or re-read
+  // by ``popstate``) clears ``openId`` via the popstate listener, so the same
+  // id reappearing later doesn't spring the player back open, and a lone
+  // player's back gesture leaves the view instead of doing nothing.
   const present = openId !== null && ids.includes(openId);
   useEffect(() => {
-    if (openId !== null && !present && historyPlayer() === openId) window.history.back();
-  }, [openId, present]);
+    if (openId === null || historyPlayer() !== openId) return;
+    if (!present || openId === solo) window.history.back();
+  }, [openId, present, solo]);
 
-  return { openId: present ? openId : null, open, close };
+  const shownId = present ? openId : solo;
+  return { shownId, canGoBack: shownId !== null && ids.length > 1, open, close };
 }
 
 export function NowPlayingCell({ widget, states, onCommand, onValueCommand }: Props) {
@@ -118,15 +147,15 @@ export function NowPlayingCell({ widget, states, onCommand, onValueCommand }: Pr
     return result;
   }, [states]);
   const ids = useMemo(() => rows.map((r) => r.id), [rows]);
-  const { openId, open, close } = useExpandedPlayer(ids);
+  const { shownId, canGoBack, open, close } = useShownPlayer(ids);
 
   // Coming back from the expanded player: return focus to the row that
   // opened it, so keyboard / switch users keep their place in the list.
   const listRef = useRef<HTMLUListElement>(null);
   const returnFocusTo = useRef<string | null>(null);
   useEffect(() => {
-    if (openId !== null) {
-      returnFocusTo.current = openId;
+    if (shownId !== null) {
+      returnFocusTo.current = shownId;
       return;
     }
     const id = returnFocusTo.current;
@@ -136,17 +165,20 @@ export function NowPlayingCell({ widget, states, onCommand, onValueCommand }: Pr
       (el) => el.dataset.rowId === id,
     );
     li?.querySelector<HTMLElement>(".nowplaying-open")?.focus({ preventScroll: true });
-  }, [openId]);
+  }, [shownId]);
 
-  const openRow = openId !== null ? rows.find((r) => r.id === openId) : undefined;
-  if (openRow) {
+  const shownRow = shownId !== null ? rows.find((r) => r.id === shownId) : undefined;
+  if (shownRow) {
     return (
       <NowPlayingExpanded
-        id={openRow.id}
-        reading={openRow.reading}
+        // A different player is a fresh view (focus, scrubber drag); the
+        // same one gaining or losing ``‹ Players`` is not.
+        key={shownRow.id}
+        id={shownRow.id}
+        reading={shownRow.reading}
         onCommand={onCommand}
         onValueCommand={onValueCommand}
-        onBack={close}
+        onBack={canGoBack ? close : undefined}
       />
     );
   }
