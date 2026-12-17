@@ -209,7 +209,7 @@ function webapps(root) {
 // The list of players, a finger tapping one, and that player full-screen.
 // The full-screen phone is its own demo (one player opens straight into it),
 // so the two sit side by side rather than one phone navigating.
-const NP_TAP = [190, 322]; // the mpv row in the list, in client pixels
+const NP_TAP = [190, 322]; // the VLC row in the list, in client pixels
 function nowplaying(root) {
   const list = phone("demo=media", { size: PORTRAIT });
   const full = phone("demo=media-player", { size: PORTRAIT });

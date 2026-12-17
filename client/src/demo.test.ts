@@ -18,8 +18,8 @@ describe("now-playing demos (homepage media section)", () => {
     expect(getDemoDeck()).not.toBeNull();
     const states = getDemoMediaStates();
     expect(states).toHaveLength(1);
-    expect(states[0]).toMatchObject({ id: "mpris.mpv", playing: true });
-    // The list fixture is untouched: mpv sits paused there.
-    expect(SHOWCASE_MEDIA_STATES.find((s) => s.id === "mpris.mpv")?.playing).toBe(false);
+    expect(states[0]).toMatchObject({ id: "mpris.vlc", playing: true });
+    // The list fixture is untouched: VLC sits paused there.
+    expect(SHOWCASE_MEDIA_STATES.find((s) => s.id === "mpris.vlc")?.playing).toBe(false);
   });
 });
