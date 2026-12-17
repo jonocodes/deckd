@@ -1428,6 +1428,12 @@ class DbusMprisBackend(MprisBackend):
         accurate where Firefox and Rhythmbox truncate ``Position`` to whole
         seconds, so a usable one is taken as a fresh sample on the spot;
         anything else queues a ``Position`` re-read instead.
+
+        It is trusted even while a dropped length is being carried (#243,
+        :class:`_TrackLength`), 0 included: in Firefox's post-seek sequence
+        ``Seeked`` is the one signal with the right position (it's
+        ``Get(Position)`` that reads 0), and a seek to the start really
+        does report ``Seeked(0)``.
         """
         row_id = self._row_for_sender(getattr(message, "sender", None))
         if row_id is None:
