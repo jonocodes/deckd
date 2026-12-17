@@ -14,11 +14,12 @@ import { NowPlayingVolume } from "./NowPlayingVolume";
 
 /** Full-screen player for one MPRIS row (issue #227, epic #225).
  *
- * Opened by tapping a row's art / text in ``NowPlayingCell``; it replaces the
- * list inside the now-playing chrome view (the bottom chrome stays). The
+ * Opened by tapping a row's art / text in ``NowPlayingCell``, or shown
+ * straight away when there is only one player; it replaces the list inside
+ * the now-playing chrome view (the bottom chrome stays). The
  * vertical order mirrors ``docs/mockups/nowplaying-expanded.html``:
  *
- *   header      ‹ Players · app name (a bring-to-front button, #233)
+ *   header      [‹ Players] · app name (a bring-to-front button, #233)
  *   [banner]    view-only notice
  *   art         big cover (same ``ArtSlot`` / art proxy as the row)
  *   meta        title / artist / album · track
@@ -44,8 +45,9 @@ type Props = {
    * slider's ``volume`` (0..100, #229). Omitted (stories, older tests) =
    * a no-op. */
   onValueCommand?: (id: string, command: NowPlayingValueCommand, value: number) => void;
-  /** ``‹ Players``: back to the list. */
-  onBack: () => void;
+  /** ``‹ Players``: back to the list. Omitted when this is the only player
+   * (there is no list to go back to), which hides the button. */
+  onBack?: () => void;
 };
 
 export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onBack }: Props) {
@@ -53,7 +55,8 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
   // Opening the player is a view change: put focus on its primary control
   // (play-pause), as App does for the chrome views, so a keyboard / switch
   // user isn't left on the now-unmounted row. Play-pause can be disabled
-  // (view-only player, #232), so fall back to ‹ Players, which never is.
+  // (view-only player, #232), so fall back to ‹ Players, which never is. A
+  // lone view-only player has neither: focus stays where App put it.
   useEffect(() => {
     const section = sectionRef.current;
     const target =
@@ -69,10 +72,12 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
       data-row-id={id}
     >
       <div className="nowplaying-xbar">
-        <button type="button" className="nowplaying-back" aria-label="Back to players" onClick={onBack}>
-          <ChevronLeft aria-hidden />
-          <span>Players</span>
-        </button>
+        {onBack ? (
+          <button type="button" className="nowplaying-back" aria-label="Back to players" onClick={onBack}>
+            <ChevronLeft aria-hidden />
+            <span>Players</span>
+          </button>
+        ) : null}
         <ExpandedAppName id={id} reading={reading} onCommand={onCommand} />
       </div>
       {isViewOnly(reading) ? (

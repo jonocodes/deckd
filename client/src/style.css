@@ -2201,6 +2201,9 @@ img[data-icon-source="desktop"] {
 
 .nowplaying-xapp {
   min-width: 0;
+  /* Pinned right, with or without ‹ Players beside it (a lone player has
+     none), so the name doesn't jump when a second player appears. */
+  margin-left: auto;
   padding: 0 8px;
   font-size: 12px;
   font-weight: 600;
@@ -2217,6 +2220,7 @@ img[data-icon-source="desktop"] {
   align-items: center;
   gap: 6px;
   flex: 0 1 auto;
+  margin-left: auto;
   min-width: 44px;
   /* Touch target floor (issue #61). */
   min-height: 44px;

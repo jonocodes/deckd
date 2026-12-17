@@ -61,6 +61,10 @@ function row(
   };
 }
 
+/** A second player: with only one, the cell shows it full-screen instead
+ * of the list, so list-row tests add this one alongside. */
+const OTHER: Record<string, MediaReading> = { "mpris.other": row("mpris.other", false) };
+
 describe("NowPlayingCell", () => {
   afterEach(cleanup);
 
@@ -108,6 +112,7 @@ describe("NowPlayingCell", () => {
         widget={WIDGET}
         states={{
           "mpris.vlc": row("mpris.vlc", true, { art_token: null }),
+          ...OTHER,
         }}
         onCommand={vi.fn()}
       />,
@@ -127,6 +132,7 @@ describe("NowPlayingCell", () => {
           "mpris.vlc": row("mpris.vlc", true, {
             art_token: "abc123token",
           }),
+          ...OTHER,
         }}
         onCommand={vi.fn()}
       />,
@@ -152,6 +158,7 @@ describe("NowPlayingCell", () => {
             art_token: "abc",
             desktop_entry: "vlc",
           }),
+          ...OTHER,
         }}
         onCommand={vi.fn()}
       />,
@@ -175,6 +182,7 @@ describe("NowPlayingCell", () => {
             art_token: null,
             desktop_entry: "vlc",
           }),
+          ...OTHER,
         }}
         onCommand={vi.fn()}
       />,
@@ -286,7 +294,7 @@ describe("NowPlayingCell", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
-        states={{ "mpris.vlc": row("mpris.vlc", false) }}
+        states={{ "mpris.vlc": row("mpris.vlc", false), ...OTHER }}
         onCommand={vi.fn()}
       />,
     );
@@ -364,14 +372,24 @@ describe("NowPlayingCell — expanded player", () => {
   });
 
   it("closes back to the list when the open player disappears", () => {
-    const view = render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    const three = { ...TWO, ...OTHER };
+    const view = render(<NowPlayingCell widget={WIDGET} states={three} onCommand={vi.fn()} />);
     openRow(/^Open Spotify/);
     expect(screen.getByRole("region", { name: "Spotify player" })).toBeTruthy();
-    const rest = { "mpris.vlc": TWO["mpris.vlc"] };
+    const { "mpris.spotify": _gone, ...rest } = three;
     view.rerender(<NowPlayingCell widget={WIDGET} states={rest} onCommand={vi.fn()} />);
     expect(screen.queryByRole("region")).toBeNull();
     const rows = screen.getAllByRole("listitem");
-    expect(rows.map((r) => r.getAttribute("data-row-id"))).toEqual(["mpris.vlc"]);
+    expect(rows.map((r) => r.getAttribute("data-row-id"))).toEqual(["mpris.vlc", "mpris.other"]);
+  });
+
+  it("shows the last player left full-screen when the open one disappears", () => {
+    const view = render(<NowPlayingCell widget={WIDGET} states={TWO} onCommand={vi.fn()} />);
+    openRow(/^Open Spotify/);
+    const rest = { "mpris.vlc": TWO["mpris.vlc"] };
+    view.rerender(<NowPlayingCell widget={WIDGET} states={rest} onCommand={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to players" })).toBeNull();
   });
 
   it("tracks the row by id: live updates to that row re-render the open player", () => {
@@ -450,7 +468,6 @@ describe("NowPlayingCell — expanded player", () => {
         onCommand={vi.fn()}
       />,
     );
-    openRow(/^Open Radio/);
     const player = screen.getByRole("region", { name: "Radio player" });
     expect(within(player).queryByRole("button", { name: /10 seconds/ })).toBeNull();
     const transport = player.querySelector(".nowplaying-transport") as HTMLElement;
@@ -466,7 +483,6 @@ describe("NowPlayingCell — expanded player", () => {
   it("shows both ±10 s buttons with a positive duration, and follows the length coming and going", () => {
     const live = row("mpris.radio", true, { app_name: "Radio", duration: null });
     const view = render(<NowPlayingCell widget={WIDGET} states={{ "mpris.radio": live }} onCommand={vi.fn()} />);
-    openRow(/^Open Radio/);
     expect(screen.queryByRole("button", { name: /10 seconds/ })).toBeNull();
     view.rerender(
       <NowPlayingCell widget={WIDGET} states={{ "mpris.radio": { ...live, duration: 0.5 } }} onCommand={vi.fn()} />,
@@ -488,7 +504,6 @@ describe("NowPlayingCell — expanded player", () => {
         onCommand={onCommand}
       />,
     );
-    openRow(/^Open VLC/);
     for (const name of ["Back 10 seconds", "Forward 10 seconds"]) {
       const b = screen.getByRole("button", { name });
       expect(b.hasAttribute("disabled")).toBe(true);
@@ -526,7 +541,6 @@ describe("NowPlayingCell — expanded player", () => {
         onCommand={vi.fn()}
       />,
     );
-    openRow(/^Open VLC/);
     expect(screen.getByRole("button", { name: "Previous" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
   });
@@ -539,7 +553,6 @@ describe("NowPlayingCell — expanded player", () => {
         onCommand={vi.fn()}
       />,
     );
-    openRow(/^Open VLC/);
     const img = document.querySelector(".nowplaying-xart img");
     expect(img?.getAttribute("src")).toBe("/mpris/vlc/art?token=tok1");
   });
@@ -559,7 +572,6 @@ describe("NowPlayingCell — expanded player", () => {
         onCommand={vi.fn()}
       />,
     );
-    openRow(/^Open VLC/);
     const player = screen.getByRole("region", { name: "VLC player" });
     expect(player.querySelector(".nowplaying-xalbum")?.textContent).toBe(expected);
   });
@@ -572,7 +584,6 @@ describe("NowPlayingCell — expanded player", () => {
         onCommand={vi.fn()}
       />,
     );
-    openRow(/^Open VLC/);
     expect(screen.getByRole("region", { name: "VLC player" }).querySelector(".nowplaying-xalbum")).toBeNull();
   });
 
@@ -580,7 +591,7 @@ describe("NowPlayingCell — expanded player", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
-        states={{ "mpris.x": row("mpris.x", false, { app_name: null }) }}
+        states={{ "mpris.x": row("mpris.x", false, { app_name: null }), ...OTHER }}
         onCommand={vi.fn()}
       />,
     );
@@ -704,7 +715,7 @@ describe("NowPlayingCell — control flags", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
-        states={{ "mpris.kiosk": { ...KIOSK, app_name: null } }}
+        states={{ "mpris.kiosk": { ...KIOSK, app_name: null }, ...OTHER }}
         onCommand={vi.fn()}
       />,
     );
@@ -713,7 +724,7 @@ describe("NowPlayingCell — control flags", () => {
   });
 
   it("CanControl false: the expanded player shows a banner and disables its transport", () => {
-    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": KIOSK }} onCommand={vi.fn()} />);
+    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": KIOSK, ...OTHER }} onCommand={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /^Open Kiosk player/ }));
     const player = screen.getByRole("region", { name: "Kiosk player player" });
     expect(within(player).getByRole("note").textContent).toMatch(/view-only/i);
@@ -724,7 +735,7 @@ describe("NowPlayingCell — control flags", () => {
   });
 
   it("CanControl false: opening still moves focus into the player (‹ Players)", async () => {
-    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": KIOSK }} onCommand={vi.fn()} />);
+    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": KIOSK, ...OTHER }} onCommand={vi.fn()} />);
     const open = screen.getByRole("button", { name: /^Open Kiosk player/ });
     open.focus();
     fireEvent.click(open);
@@ -744,7 +755,7 @@ describe("NowPlayingCell — control flags", () => {
       />,
     );
     expect(screen.queryByText("view only")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Open VLC/ }));
+    expect(screen.getByRole("region", { name: "VLC player" })).toBeTruthy();
     expect(screen.queryByRole("note")).toBeNull();
   });
 
@@ -770,7 +781,6 @@ describe("NowPlayingCell — control flags", () => {
   it("re-enables play-pause when a state change makes the action allowed", () => {
     const states = { "mpris.a": row("mpris.a", true, { app_name: "A", can_pause: false }) };
     const view = render(<NowPlayingCell widget={WIDGET} states={states} onCommand={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Open A/ }));
     expect(screen.getByRole("button", { name: "Pause" }).hasAttribute("disabled")).toBe(true);
     view.rerender(
       <NowPlayingCell
@@ -793,7 +803,7 @@ describe("NowPlayingCell — bring to front (issue #233)", () => {
     render(
       <NowPlayingCell widget={WIDGET} states={{ [reading.id]: reading }} onCommand={onCommand} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Open / }));
+    // A lone player is shown full-screen without a tap.
     return screen.getByRole("region");
   }
 
@@ -842,10 +852,83 @@ describe("NowPlayingCell — bring to front (issue #233)", () => {
     render(
       <NowPlayingCell
         widget={WIDGET}
-        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player", can_raise: true }) }}
+        states={{ "mpris.vlc": row("mpris.vlc", true, { app_name: "VLC media player", can_raise: true }), ...OTHER }}
         onCommand={vi.fn()}
       />,
     );
     expect(screen.queryByRole("button", { name: /on the desktop$/ })).toBeNull();
+  });
+});
+
+/** One player: the view is that player, full-screen, with no list to go
+ * back to. Players coming and going around it keep it on screen. */
+describe("NowPlayingCell — a lone player", () => {
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/");
+  });
+
+  const VLC = row("mpris.vlc", true, { app_name: "VLC media player", duration: 200 });
+  const SPOTIFY = row("mpris.spotify", false, { app_name: "Spotify", duration: 128 });
+
+  it("shows the only player full-screen, with no ‹ Players and no history entry", () => {
+    window.history.replaceState(null, "", "/now-playing");
+    const before = window.history.length;
+    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.vlc": VLC }} onCommand={vi.fn()} />);
+    const player = screen.getByRole("region", { name: "VLC media player player" });
+    expect(within(player).getByText("Title mpris.vlc")).toBeTruthy();
+    expect(within(player).getByRole("button", { name: "Back 10 seconds" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to players" })).toBeNull();
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    expect(window.history.length).toBe(before);
+    expect(window.history.state).toBeNull();
+  });
+
+  it("shows the first player to turn up full-screen", () => {
+    const view = render(<NowPlayingCell widget={WIDGET} states={{}} onCommand={vi.fn()} />);
+    expect(screen.getByText("Nothing playing")).toBeTruthy();
+    view.rerender(<NowPlayingCell widget={WIDGET} states={{ "mpris.vlc": VLC }} onCommand={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+  });
+
+  it("keeps the lone player on screen when a second turns up, now with ‹ Players", async () => {
+    window.history.replaceState(null, "", "/now-playing");
+    const view = render(<NowPlayingCell widget={WIDGET} states={{ "mpris.vlc": VLC }} onCommand={vi.fn()} />);
+    const before = screen.getByRole("region", { name: "VLC media player player" });
+    view.rerender(
+      <NowPlayingCell widget={WIDGET} states={{ "mpris.vlc": VLC, "mpris.spotify": SPOTIFY }} onCommand={vi.fn()} />,
+    );
+    // The same element: not swapped for the list, not remounted.
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBe(before);
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    // It is now an opened player: back (button or gesture) goes to the list.
+    expect(window.history.state).toEqual({ nowPlayingPlayer: "mpris.vlc" });
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("drops ‹ Players and its history entry when the open player is left on its own", async () => {
+    window.history.replaceState(null, "", "/now-playing");
+    const both = { "mpris.vlc": VLC, "mpris.spotify": SPOTIFY };
+    const view = render(<NowPlayingCell widget={WIDGET} states={both} onCommand={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Open VLC media player/ }));
+    expect(window.history.state).toEqual({ nowPlayingPlayer: "mpris.vlc" });
+    view.rerender(<NowPlayingCell widget={WIDGET} states={{ "mpris.vlc": VLC }} onCommand={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to players" })).toBeNull();
+    // Popped, so the next back gesture leaves the view rather than doing nothing.
+    await waitFor(() => expect(window.history.state).toBeNull());
+    expect(screen.getByRole("region", { name: "VLC media player player" })).toBeTruthy();
+  });
+
+  it("CanControl false: a lone view-only player shows its banner with every control disabled", () => {
+    const kiosk = row("mpris.kiosk", true, { app_name: "Kiosk", duration: 600, can_control: false });
+    render(<NowPlayingCell widget={WIDGET} states={{ "mpris.kiosk": kiosk }} onCommand={vi.fn()} />);
+    const player = screen.getByRole("region", { name: "Kiosk player" });
+    expect(within(player).getByRole("note")).toBeTruthy();
+    for (const b of within(player).getAllByRole("button")) expect(b.hasAttribute("disabled")).toBe(true);
   });
 });
