@@ -189,9 +189,10 @@ export const MEDIA_DEMO_STATES: MediaState[] = [
 // ``nowplaying`` widget, matching the shipping ``decks/mpris.yaml``
 // footprint, so ``/?demo=mpris`` opens the chrome view with seeded
 // MPRIS rows already in the media store — the same surface a real
-// daemon would render after the first ``media_state`` push. Three
-// rows (playing, paused, stopped) and one with no capabilities so
-// the art-slot fallback and capability gating exercise in one view.
+// daemon would render after the first ``media_state`` push. Rows
+// playing, paused and stopped, a live stream (no length, #244), one with
+// no capabilities and a view-only one, so the art-slot fallback and
+// capability gating exercise in one view.
 // Row order is the media-store insertion order — issue #58 dropped
 // the per-widget ``ordering`` knob and the client no longer re-sorts
 // by playback state.
@@ -294,7 +295,32 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_pause: true,
     can_raise: true,
   },
-  // Firefox above carries no ``volume``: the daemon hides it for browser
+  // A YouTube live stream in Chrome (#244): Chromium publishes a huge
+  // sentinel ``mpris:length`` for live media, which the daemon maps to no
+  // ``duration``. So no progress line, the expanded player shows LIVE and
+  // hides ±10 s (just prev / play-pause / next), and, as a browser, no volume.
+  {
+    type: "media_state",
+    id: "mpris.chromium.instance4242",
+    available: true,
+    stale: false,
+    playing: true,
+    title: "lofi hip hop radio — beats to relax/study to",
+    artist: "Lofi Girl",
+    app_name: "Google Chrome",
+    desktop_entry: "google-chrome",
+    rate: 1,
+    minimum_rate: 1,
+    maximum_rate: 1,
+    can_go_next: false,
+    can_go_previous: false,
+    can_seek: false,
+    can_control: true,
+    can_play: true,
+    can_pause: true,
+    can_raise: true,
+  },
+  // The Firefox row carries no ``volume``: the daemon hides it for browser
   // players (#229). Unknown desktop entry exercises the disc-icon fallback
   // in the art slot, and with no ``duration`` (a live stream) it draws no
   // progress line.
