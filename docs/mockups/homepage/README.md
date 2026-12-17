@@ -14,7 +14,7 @@ in each; only the style differs.
 (`site/shared/`), in case that changes.
 
 `site/shared/scenes.{js,css}` holds the parts all three use: auto-cycling hero,
-web-app row, now-playing phone, trackpad and scroll-strip animations,
+web-app row, now-playing list and full-screen player, trackpad and scroll-strip animations,
 install tabs. `site/shared/content.js` holds the long-form sections (platforms,
 privacy, comparison, roadmap, FAQ), written from the README, GUIDE and
 PLATFORM-PARITY — keep it in step when those change. Every phone is the real client in an iframe, rendered at a
