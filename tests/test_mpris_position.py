@@ -614,3 +614,78 @@ async def test_players_diagnostic_reports_position_fields() -> None:
     assert player["position"] == 12.0
     assert player["duration"] == 60.0
     assert player["rate"] == 1.0
+
+
+@requires_dbus
+async def test_seek_preserves_progress_when_same_track_temporarily_omits_length():
+    clock = FakeClock()
+    identity = {
+        "mpris:trackid": "/track/one",
+        "xesam:title": "Sample",
+        "xesam:url": "https://example.invalid/sample",
+    }
+    full = {**PLAYING, "Metadata": {**identity, "mpris:length": 200_000_000}}
+    backend, bus = await _backend_with_row(full, clock)
+
+    clock.advance(1)
+    bus.emit_seeked(BUS, [80_000_000])
+    incomplete = {**PLAYING, "Metadata": identity, "Position": 0}
+    bus.set_player_properties(BUS, incomplete)
+    bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Metadata": identity})
+
+    state = await backend.read_state("vlc")
+    assert state is not None
+    assert state.duration == 200
+    assert state.position == 80
+    clock.advance(POSITION_RESYNC_SECONDS)
+    state = await backend.read_state("vlc")
+    assert state is not None and state.position == 80
+    assert position_at(state, clock.now) == 85
+
+    await backend.send_command("vlc", "seek-forward")
+    assert bus.calls[-1]["member"] == "SetPosition"
+    assert bus.calls[-1]["body"] == ["/track/one", 95_000_000]
+
+    other = {**identity, "xesam:url": "https://example.invalid/different"}
+    bus.set_player_properties(BUS, {**incomplete, "Metadata": other})
+    bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Metadata": other})
+    state = await backend.read_state("vlc")
+    assert state is not None and state.duration is None and state.position == 0
+
+
+@requires_dbus
+async def test_track_without_initial_length_is_not_given_a_duration():
+    clock = FakeClock()
+    metadata = {
+        "mpris:trackid": "/track/live",
+        "xesam:title": "Live sample",
+        "xesam:url": "https://example.invalid/live",
+    }
+    props = {**PLAYING, "Metadata": metadata, "Position": 0}
+    backend, bus = await _backend_with_row(props, clock)
+    bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Metadata": metadata})
+    state = await backend.read_state("vlc")
+    assert state is not None and state.duration is None and state.position == 0
+
+
+@requires_dbus
+async def test_reported_length_restores_normal_zero_position_reads():
+    clock = FakeClock()
+    metadata = {
+        "mpris:trackid": "/track/one",
+        "xesam:title": "Sample",
+        "xesam:url": "https://example.invalid/sample",
+    }
+    full_metadata = {**metadata, "mpris:length": 200_000_000}
+    props = {**PLAYING, "Metadata": full_metadata}
+    backend, bus = await _backend_with_row(props, clock)
+    bus.emit_seeked(BUS, [80_000_000])
+    bus.set_player_properties(BUS, {**props, "Metadata": metadata, "Position": 0})
+    bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Metadata": metadata})
+    carried = await backend.read_state("vlc")
+    assert carried is not None and carried.position == 80
+
+    bus.set_player_properties(BUS, {**props, "Position": 0})
+    bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Metadata": full_metadata})
+    state = await backend.read_state("vlc")
+    assert state is not None and state.duration == 200 and state.position == 0
