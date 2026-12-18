@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from . import __version__
 from . import protocol as p
+from .a11y import AppStateWatcher, FaceState, ToggleSource, deck_has_controls
 from .actions import ActionContext, MacroOutcome, execute as run_action
 from .input import PermissionDenied, ScrollController, parse_key_combo, text_to_combos
 from .decks import (
@@ -414,6 +415,9 @@ class Session:
         # (see ``_ws_loop``'s ``finally``) so a disconnect mid-confirm
         # drops the pending action without executing it.
         self.pending_confirms: dict[str, PendingConfirm] = {}
+        # The deck this session last rendered (``None`` after an error push).
+        # App-state snapshots (ADR-0015) go only to sessions showing that deck.
+        self.deck: Deck | None = None
 
     @property
     def app_id(self) -> str:
@@ -581,6 +585,10 @@ class Session:
                 error=view_error,
             )
         await self.send(msg)
+        self.deck = deck if error is None else None
+        if self.deck is not None and deck_has_controls(deck):
+            await self.send(self.server.widget_state_message(deck.id))
+        self.server.sync_app_state_watch()
 
 
 class Server:
@@ -603,8 +611,13 @@ class Server:
         mpris_backend: MprisBackend | None = None,
         mpris_art_resolver: "Callable[[str | None], Awaitable[tuple[str, bytes] | None]] | None" = None,
         desktop_icons: DesktopIconIndex | None = None,
+        app_state_source_factory: "Callable[[], ToggleSource] | None" = None,
     ) -> None:
         self.decks_dir = decks_dir
+        # App-state mirroring (ADR-0015): buttons whose ``control`` /
+        # ``variants`` follow the app's own toggles. ``None`` (tests, macOS,
+        # no dbus-fast) leaves the watcher idle and every button static.
+        self.app_state = AppStateWatcher(app_state_source_factory, self._on_app_faces)
         self.overlay_dir = overlay_dir
         # ``None``/empty disables auth entirely (every connection is treated
         # as authorized). When set, every client must present it.
@@ -1695,6 +1708,55 @@ class Server:
         for session in dead:
             self._sessions.discard(session)
         return sent > 0
+
+    # -- app state (ADR-0015) --------------------------------------------------
+
+    def sync_app_state_watch(self) -> None:
+        """Point the app-state watcher at every deck on screen.
+
+        That is each session's last-rendered deck plus the focus-driven
+        deck (presses resolve against it). Cheap and idempotent, so it is
+        called after every deck push and session close.
+        """
+        decks: list[Deck] = [self._current_deck]
+        decks.extend(s.deck for s in self._sessions if s.deck is not None)
+        self.app_state.watch(decks)
+
+    def widget_state_message(self, deck_id: str) -> p.WidgetStateMessage:
+        faces = self.app_state.faces(deck_id)
+        return p.WidgetStateMessage(
+            type="widget_state",
+            deck=deck_id,
+            widgets=[
+                p.WidgetFace(id=widget_id, face=state.face, active=state.active)
+                for widget_id, state in faces.items()
+            ],
+        )
+
+    async def _on_app_faces(self, deck_id: str, faces: "dict[str, FaceState]") -> None:
+        msg = self.widget_state_message(deck_id)
+        for session in list(self._sessions):
+            if session.deck is None or session.deck.id != deck_id:
+                continue
+            try:
+                await session.send(msg)
+            except (ConnectionResetError, RuntimeError, ConnectionError):
+                self._sessions.discard(session)
+
+    def _face_widget(self, widget: Widget) -> Widget:
+        """``widget`` with the action of the face the app shows right now.
+
+        A press on a button whose variant is on screen runs that variant's
+        action: tapping the paint slot while GIMP shows Pencil selects the
+        Pencil, not the Paintbrush the deck lists first.
+        """
+        if not widget.variants:
+            return widget
+        state = self.app_state.faces(self._current_deck.id).get(widget.id)
+        if state is None or state.face == 0:
+            return widget
+        variant = widget.variants[state.face - 1]
+        return widget.model_copy(update={"action": variant.action})
 
     def _media_widgets(self) -> list[Widget]:
         return [w for w in self._current_deck.widgets if w.kind == "media"]
@@ -2855,6 +2917,7 @@ class Server:
                 await self._dispatch(session, data)
         finally:
             self._sessions.discard(session)
+            self.sync_app_state_watch()
             # Issue #69 / #107: cancel every pending confirmation's
             # timeout task so a mid-confirm disconnect never lets a
             # dangerous action slip through after the timeout window
@@ -3213,6 +3276,7 @@ class Server:
         # ``ConfirmRequestMessage``, timeout) lives on
         # ``_handle_confirm_response`` and the timeout task; nothing
         # about the press is recorded here.
+        widget = self._face_widget(widget)
         if widget.confirm:
             await self._begin_confirm(session, widget, ctx)
             return
@@ -3551,10 +3615,12 @@ class Server:
         self.start_decks_watcher()
         self.start_sensor_pump()
         self.start_media_pump()
+        self.app_state.start()
         while True:
             await asyncio.sleep(3600)
 
     async def stop(self) -> None:
+        await self.app_state.stop()
         for task in (self._focus_task, self._windows_task, self._session_state_task, self._health_task, self._decks_task, self._sensor_task, self._media_task):
             if task is not None:
                 task.cancel()

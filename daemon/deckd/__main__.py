@@ -312,6 +312,15 @@ def build_server(args: argparse.Namespace) -> Server:
 
         dbus_bus_factory = _make_dbus_bus
 
+    # App-state mirroring (ADR-0015) reads the AT-SPI accessibility bus, which
+    # only exists on Linux desktops. It connects lazily, only while a deck
+    # with ``control:`` buttons is on screen.
+    app_state_source_factory = None
+    if dbus_bus_factory is not None and sys.platform.startswith("linux"):
+        from .a11y import AtspiToggleSource
+
+        app_state_source_factory = AtspiToggleSource
+
     # Test-only seam (analogous to the ``PYTHONPATH=scripts/no-evdev``
     # input shim): when ``DECKD_FAKE_MPRIS`` names a JSON file, skip the
     # real session-bus backend and inject a pre-seeded
@@ -355,6 +364,7 @@ def build_server(args: argparse.Namespace) -> Server:
         allow_while_locked=args.allow_while_locked,
         sensor_manager=default_sensor_manager(),
         media_manager=MediaManager(),
+        app_state_source_factory=app_state_source_factory,
     )
 
     if args.client_dist is not None:

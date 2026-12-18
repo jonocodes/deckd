@@ -42,6 +42,14 @@ _Avoid_: cursor mode, mouse mode, virtual keyboard, on-screen keyboard, IME forw
 **Button**:
 A widget that fires a single action on tap.
 
+**Control** (of a button):
+The app toggle a button mirrors, named by a glob over the labels the app publishes on the accessibility bus (`control: "Pencil Tool*"`). The button is **lit** while that toggle is checked (ADR-0015).
+_Avoid_: binding, sync target
+
+**Face**:
+What a button shows and does: label, icon, colour and action. A button with **variants** has several faces for one app slot; the daemon picks the one the app has on screen and sends it in a `widget_state` frame.
+_Avoid_: mode, skin, alternate
+
 **JogStrip**:
 A widget for high-resolution relative scroll input. The user drags a finger; the daemon emits `REL_WHEEL_HI_RES` deltas via uinput. Release with velocity triggers momentum (daemon-side decay).
 _Avoid_: scroll strip, slider

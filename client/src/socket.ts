@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClientMessage, ServerActionError, ServerChromeMedia, ServerConfirmRequest, ServerDeck, ServerHealth, ServerMediaError, ServerMessage, ServerRunningWindows, ServerState, ServerWidgetUpdate, MediaState } from "./protocol";
+import type { ClientMessage, ServerActionError, ServerChromeMedia, ServerConfirmRequest, ServerDeck, ServerHealth, ServerMediaError, ServerMessage, ServerRunningWindows, ServerState, ServerWidgetUpdate, ServerWidgetState, MediaState } from "./protocol";
 import { wireDeckToServer, wireWindowsToServer } from "./protocol";
 
 type Status = "connecting" | "open" | "closed" | "unauthorized";
@@ -62,9 +62,9 @@ export function useDeckdSocket(
   onMediaError?: (m: ServerMediaError) => void,
   onHealth?: (m: ServerHealth) => void,
   onActionError?: (m: ServerActionError) => void,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; onWidgetState?: (m: ServerWidgetState) => void } = {},
 ) {
-  const { enabled = true } = options;
+  const { enabled = true, onWidgetState } = options;
   // In demo mode the socket is disabled and reported as ``open`` so the
   // chrome connection indicator reads "live" against a fixture deck.
   const [status, setStatus] = useState<Status>(enabled ? "connecting" : "open");
@@ -158,6 +158,8 @@ export function useDeckdSocket(
           const msg = JSON.parse(ev.data) as ServerMessage;
           if (msg.type === "deck") onDeck(wireDeckToServer(msg));
           else if (msg.type === "widget_update") onWidgetUpdate(msg);
+          // ADR-0015: app-mirrored button faces for one deck.
+          else if (msg.type === "widget_state" && onWidgetState) onWidgetState(msg);
           else if (msg.type === "media_state") onMediaState(msg);
           // Issue #47: the daemon may push ``chrome_media`` to every
           // connected client (the indicator is global chrome) even
@@ -271,7 +273,7 @@ export function useDeckdSocket(
       if (timer) window.clearTimeout(timer);
       wsRef.current?.close();
     };
-  }, [onDeck, onWidgetUpdate, onMediaState, onChromeMedia, onConfirmRequest, onRunningWindows, onSessionState, onMediaError, onHealth, onActionError, enabled, gen]);
+  }, [onDeck, onWidgetUpdate, onWidgetState, onMediaState, onChromeMedia, onConfirmRequest, onRunningWindows, onSessionState, onMediaError, onHealth, onActionError, enabled, gen]);
 
   const send = (msg: ClientMessage) => {
     const ws = wsRef.current;

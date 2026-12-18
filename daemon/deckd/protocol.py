@@ -340,6 +340,39 @@ class WidgetUpdateMessage(BaseModel):
     stale: bool = False
 
 
+class WidgetFace(BaseModel):
+    """One button's app-mirrored state inside a :class:`WidgetStateMessage`.
+
+    ``face`` is 0 for the widget's own label/icon/action and ``n`` for its
+    ``variants[n-1]``; ``active`` lights the button (the app's matching
+    toggle is checked).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    face: int = Field(ge=0)
+    active: bool
+
+
+class WidgetStateMessage(BaseModel):
+    """Daemon -> client push: app-mirrored button faces (ADR-0015).
+
+    A full snapshot for one deck: every button whose ``control`` /
+    ``variants`` matched something in the app. A control button missing
+    from ``widgets`` shows its own face, unlit. ``deck`` is the deck id the
+    snapshot belongs to, so a client that has already moved to another
+    deck drops a late frame. Sent right after each ``deck`` push and on
+    every change the daemon reads from the app's accessibility tree.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["widget_state"]
+    deck: str
+    widgets: list[WidgetFace]
+
+
 class EventMessage(BaseModel):
     """Daemon -> client push: a diagnostic event (issue #73).
 
@@ -477,7 +510,7 @@ class HealthMessage(BaseModel):
 
 
 ServerMessage = Annotated[
-    Union[DeckMessage, StateMessage, BrightnessMessage, WidgetUpdateMessage, MediaStateMessage, MediaErrorMessage, ActionErrorMessage, ChromeMediaMessage, EventMessage, MacroResultMessage, ConfirmRequestMessage, RunningWindowsMessage, HealthMessage, ErrorMessage],
+    Union[DeckMessage, StateMessage, BrightnessMessage, WidgetUpdateMessage, WidgetStateMessage, MediaStateMessage, MediaErrorMessage, ActionErrorMessage, ChromeMediaMessage, EventMessage, MacroResultMessage, ConfirmRequestMessage, RunningWindowsMessage, HealthMessage, ErrorMessage],
     Field(discriminator="type"),
 ]
 
