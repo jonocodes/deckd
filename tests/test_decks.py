@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from deckd.decks import Deck, DeckLoadError, Widget, load_decks, resolve_deck
+from deckd.decks import Deck, DeckLoadError, Widget, load_deck, load_decks, resolve_deck
 from deckd.platform import AppInfo
 
 
@@ -979,6 +979,50 @@ def test_shipping_streaming_deck_keys(display_name: str, keys: set[str]) -> None
     deck = next(d for d in store.decks if d.display_name == display_name)
     sent = {w.action.key for w in deck.widgets if w.action and w.action.key}
     assert sent == keys
+
+
+REPO_MACOS_OVERLAY_DIR = Path(__file__).parent.parent / "decks.macos"
+
+
+# How GIMP identifies itself to each focus backend: GIMP 3's wm_class, the
+# Flatpak app id (desktop file name), macOS process names (GIMP 3 and 2.10),
+# and GIMP 2.10's wm_class.
+@pytest.mark.parametrize(
+    ("app_id", "wm_class"),
+    [
+        ("gimp", "gimp"),
+        ("org.gimp.GIMP", "gimp"),
+        ("GIMP", None),
+        ("GIMP-2.10", None),
+        (None, "gimp-2.10"),
+    ],
+)
+@pytest.mark.parametrize("overlay", [None, REPO_MACOS_OVERLAY_DIR])
+def test_shipping_gimp_deck_claims_every_gimp_identity(
+    app_id: str | None, wm_class: str | None, overlay: Path | None
+) -> None:
+    store = load_decks(REPO_DECKS_DIR, overlay)
+    app = AppInfo(app_id=app_id, wm_class=wm_class, title="[Untitled]-1.0 (RGB color 8-bit) – GIMP")
+    assert resolve_deck(store, app).display_name == "GIMP"
+
+
+def test_macos_gimp_deck_is_the_linux_deck_with_cmd_for_ctrl() -> None:
+    # GIMP binds <Primary> to Ctrl on Linux and Cmd on macOS; everything
+    # else (tool letters, [ ], tab) is the same. The Mac overlay has to
+    # carry a full copy, so pin the two together.
+    linux = load_deck(REPO_DECKS_DIR / "gimp.yaml")
+    mac = load_deck(REPO_MACOS_OVERLAY_DIR / "gimp.yaml")
+    expected = [
+        w.model_copy(
+            update={"action": w.action.model_copy(update={"key": w.action.key.replace("ctrl+", "super+")})}
+        )
+        if w.action and w.action.key
+        else w
+        for w in linux.widgets
+    ]
+    assert mac.widgets == expected
+    assert mac.match == linux.match
+    assert not any(w.action and w.action.key and "ctrl" in w.action.key for w in mac.widgets)
 
 
 def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:
