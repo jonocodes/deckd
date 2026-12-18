@@ -1,4 +1,4 @@
-import type { MediaState, ServerDeck } from "./protocol";
+import type { MediaState, ServerDeck, ServerWidgetState } from "./protocol";
 
 /** Backend-free demo fixtures. Activated with a ``?demo=<name>`` URL param
  * (e.g. ``/?demo=firefox``): the app renders the fixture deck and skips the
@@ -490,6 +490,91 @@ const MEET: ServerDeck = {
   ],
 };
 
+// A desktop app whose buttons follow its toolbox (ADR-0015): mirrors
+// decks/gimp.yaml, widget for widget, so it reflows (and clips) like the
+// shipping deck.
+const lucide = (name: string) => ({ source: "lucide", name }) as const;
+const GIMP: ServerDeck = {
+  type: "deck",
+  app: "gimp",
+  display_name: "GIMP",
+  theme: "#5c5543",
+  icon: { source: "simple-icons", name: "gimp" },
+  jogstrip_enabled: true,
+  widgets: [
+    { id: "undo", kind: "button", icon: lucide("undo-2"), color: "#1e3a8a", action: { key: "primary+z" } },
+    { id: "redo", kind: "button", icon: lucide("redo-2"), color: "#1e3a8a", action: { key: "primary+y" } },
+    { id: "move", kind: "button", label: "Move", icon: lucide("move"), action: { key: "m" }, control: "Move Tool*",
+      variants: [{ control: "Alignment Tool*", label: "Align", icon: lucide("align-horizontal-distribute-center"), action: { key: "q" } }] },
+    { id: "rect-select", kind: "button", label: "Rect select", icon: lucide("square-dashed"), action: { key: "r" }, control: "Rectangle Select Tool*",
+      variants: [{ control: "Ellipse Select Tool*", label: "Ellipse", icon: lucide("circle-dashed"), action: { key: "e" } }] },
+    { id: "crop", kind: "button", label: "Crop", icon: lucide("crop"), action: { key: "shift+c" }, control: "Crop Tool*" },
+    { id: "paintbrush", kind: "button", label: "Paintbrush", icon: lucide("paintbrush"), action: { key: "p" }, control: "Paintbrush Tool*",
+      variants: [
+        { control: "Pencil Tool*", label: "Pencil", icon: lucide("pencil"), action: { key: "n" } },
+        { control: "Airbrush Tool*", label: "Airbrush", icon: lucide("spray-can"), action: { key: "a" } },
+        { control: "Ink Tool*", label: "Ink", icon: lucide("pen-tool"), action: { key: "k" } },
+        { control: "MyPaint Brush Tool*", label: "MyPaint", icon: lucide("brush"), action: { key: "y" } },
+      ] },
+    { id: "eraser", kind: "button", label: "Eraser", icon: lucide("eraser"), action: { key: "shift+e" }, control: "Eraser Tool*" },
+    { id: "brush-bigger", kind: "button", label: "Brush +", icon: lucide("circle-plus"), action: { key: "]" } },
+    { id: "brush-smaller", kind: "button", label: "Brush −", icon: lucide("circle-minus"), action: { key: "[" } },
+    { id: "bucket-fill", kind: "button", label: "Fill", icon: lucide("paint-bucket"), action: { key: "shift+b" }, control: "Bucket Fill Tool*",
+      variants: [{ control: "Gradient Tool*", label: "Gradient", icon: lucide("blend"), action: { key: "g" } }] },
+    { id: "zoom-in", kind: "button", label: "Zoom in", icon: lucide("zoom-in"), action: { key: "shift+equal" } },
+    { id: "zoom-out", kind: "button", label: "Zoom out", icon: lucide("zoom-out"), action: { key: "minus" } },
+    { id: "swap-colors", kind: "button", label: "Swap FG/BG", icon: lucide("arrow-left-right"), action: { key: "x" } },
+    { id: "default-colors", kind: "button", label: "Default colors", icon: lucide("contrast"), action: { key: "d" } },
+    { id: "free-select", kind: "button", label: "Free select", icon: lucide("lasso"), action: { key: "f" }, control: "Free Select Tool*",
+      variants: [{ control: "Scissors Select Tool*", label: "Scissors", icon: lucide("scissors"), action: { key: "i" } }] },
+    { id: "fuzzy-select", kind: "button", label: "Fuzzy select", icon: lucide("wand-sparkles"), action: { key: "u" }, control: "Fuzzy Select Tool*",
+      variants: [{ control: "Select by Color Tool*", label: "By color", icon: lucide("swatch-book"), action: { key: "shift+o" } }] },
+    { id: "transform", kind: "button", label: "Transform", icon: lucide("scaling"), action: { key: "shift+t" }, control: "Unified Transform Tool*",
+      variants: [
+        { control: "Rotate Tool*", label: "Rotate", icon: lucide("rotate-cw"), action: { key: "shift+r" } },
+        { control: "Scale Tool*", label: "Scale", icon: lucide("maximize-2"), action: { key: "shift+s" } },
+        { control: "Shear Tool*", label: "Shear", icon: lucide("italic"), action: { key: "shift+h" } },
+        { control: "Flip Tool*", label: "Flip", icon: lucide("flip-horizontal-2"), action: { key: "shift+f" } },
+        { control: "Perspective Tool*", label: "Perspective", icon: lucide("box"), action: { key: "shift+p" } },
+        { control: "3D Transform Tool*", label: "3D transform", icon: lucide("rotate-3d"), action: { key: "shift+w" } },
+        { control: "Handle Transform Tool*", label: "Handle", icon: lucide("move-diagonal"), action: { key: "shift+l" } },
+      ] },
+    { id: "warp", kind: "button", label: "Warp", icon: lucide("spline"), action: { key: "w" }, control: "Warp Transform*",
+      variants: [{ control: "Cage Transform*", label: "Cage", icon: lucide("vector-square"), action: { key: "shift+g" } }] },
+    { id: "clone", kind: "button", label: "Clone", icon: lucide("stamp"), action: { key: "c" }, control: "Clone Tool*",
+      variants: [{ control: "Healing Tool*", label: "Heal", icon: lucide("bandage"), action: { key: "h" } }] },
+    { id: "smudge", kind: "button", label: "Smudge", icon: lucide("hand"), action: { key: "s" }, control: "Smudge Tool*",
+      variants: [
+        { control: "Blur / Sharpen Tool*", label: "Blur/sharpen", icon: lucide("droplet"), action: { key: "shift+u" } },
+        { control: "Dodge / Burn Tool*", label: "Dodge/burn", icon: lucide("sun-moon"), action: { key: "shift+d" } },
+      ] },
+    { id: "paths", kind: "button", label: "Paths", icon: lucide("pen-tool"), action: { key: "b" }, control: "Paths Tool*" },
+    { id: "text", kind: "button", label: "Text", icon: lucide("type"), action: { key: "t" }, control: "Text Tool*" },
+    { id: "color-picker", kind: "button", label: "Picker", icon: lucide("pipette"), action: { key: "o" }, control: "Color Picker Tool*",
+      variants: [{ control: "Measure Tool*", label: "Measure", icon: lucide("ruler"), action: { key: "shift+m" } }] },
+    { id: "zoom-fit", kind: "button", label: "Fit", icon: lucide("maximize"), action: { key: "primary+shift+j" } },
+    { id: "zoom-100", kind: "button", label: "100%", icon: lucide("scan-search"), action: { key: "1" } },
+    { id: "hide-docks", kind: "button", label: "Hide docks", icon: lucide("panel-left-close"), action: { key: "tab" } },
+    { id: "select-none", kind: "button", label: "Select none", icon: lucide("square-x"), action: { key: "primary+shift+a" } },
+    { id: "new-layer", kind: "button", label: "New layer", icon: lucide("layers-plus"), action: { key: "primary+shift+n" } },
+    { id: "export", kind: "button", label: "Export", icon: lucide("file-output"), action: { key: "primary+shift+e" } },
+  ],
+};
+
+/** App-mirrored faces (ADR-0015) to seed per demo, since there's no daemon to
+ * read the app. ``?demo=gimp`` has the Paintbrush in use, so its button is
+ * lit the way it is next to a real GIMP. */
+const DEMO_WIDGET_STATES: Record<string, ServerWidgetState> = {
+  gimp: { type: "widget_state", deck: "gimp", widgets: [{ id: "paintbrush", face: 0, active: true }] },
+};
+
+/** The ``widget_state`` frame to seed for the current ``?demo=`` page, if any. */
+export function getDemoWidgetState(): ServerWidgetState | null {
+  if (typeof window === "undefined") return null;
+  const name = new URLSearchParams(window.location.search).get("demo");
+  return (name && DEMO_WIDGET_STATES[name]) || null;
+}
+
 /** Now-playing rows for the ``?demo=media`` showcase: several ordinary
  * players at once, so it reads as "any player" rather than one brand. The
  * Chromium row is a live stream: no ``duration``, so no progress line.
@@ -541,6 +626,7 @@ const DEMOS: Record<string, ServerDeck> = {
   home: HOME,
   gmail: GMAIL,
   meet: MEET,
+  gimp: GIMP,
   apps: APPS,
 };
 

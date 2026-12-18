@@ -33,7 +33,7 @@ import {
 import type { CSSProperties } from "react";
 import { useWakeLock } from "./wake-lock";
 import { useFullscreen } from "./fullscreen";
-import { getDemoDeck, getDemoView, getDemoMediaStates, MEDIA_DEMO_STATES, METER_DEMO_SEEDS, EDITOR_DEMO_DECKS } from "./demo";
+import { getDemoDeck, getDemoView, getDemoMediaStates, getDemoWidgetState, MEDIA_DEMO_STATES, METER_DEMO_SEEDS, EDITOR_DEMO_DECKS } from "./demo";
 import { usePlaygroundDaemon } from "./playground/usePlaygroundDaemon";
 import { Icon } from "./Icon";
 import type { JogHandle } from "./JogStrip";
@@ -274,7 +274,10 @@ export function App() {
     for (const [source, seed] of Object.entries(METER_DEMO_SEEDS)) {
       onWidgetUpdate({ type: "widget_update", id: source, source, value: seed.value, unit: seed.unit });
     }
-  }, [isDemo, onMediaState, onWidgetUpdate]);
+    // And an app's mirrored state (ADR-0015), e.g. the GIMP tool in use.
+    const widgetState = getDemoWidgetState();
+    if (widgetState) onWidgetState(widgetState);
+  }, [isDemo, onMediaState, onWidgetUpdate, onWidgetState]);
   // Confirmation handshake state (issues #69 / #107). The daemon
   // sends ``confirm_request`` instead of running a ``confirm: true``
   // action; this state holds the pending prompt and drives a modal
