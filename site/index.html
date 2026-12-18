@@ -136,6 +136,9 @@
   .feature.stack .copy p a { color: var(--orange); }
   .label .os { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); letter-spacing: .06em; }
   .feature .copy p a { color: var(--orange); }
+  /* "by hand": the paragraph beside the deck file, on the same columns as the copy above */
+  #make .hand { align-items: start; margin-top: 30px; }
+  @media (max-width: 860px) { #make .hand { margin-top: 12px; row-gap: 16px; } }
   .sites { margin-top: 18px; font: 13px var(--mono); color: var(--muted); }
   .sites b { color: var(--text); font-weight: 500; }
   .block { margin-top: 120px; }
@@ -241,10 +244,23 @@
   <section class="feature">
     <div class="copy">
       <div class="label">Decks for anything</div>
-      <h2>Build your own decks.</h2>
-      <p>A button can open an app or a website, run a command or lock the screen, and a deck can show live CPU, memory, swap and disk use. You build decks in an editor inside the app, and every connected screen updates when you save.</p>
+      <h2>Launchers, commands, readouts.</h2>
+      <p>A button can open an app or a website, run a command or lock the screen, and a deck can show live CPU, memory, swap and disk use.</p>
     </div>
     <div data-dk="phone" data-q="demo=home"></div>
+  </section>
+
+  <section class="feature stack" id="make">
+    <div class="copy">
+      <div class="label">Make your own</div>
+      <h2>Your apps, your buttons.</h2>
+      <p>Open deckd in a browser on your computer and edit decks with a mouse. Pick a widget, choose an icon and a colour, drag it into place and save. Your phone updates as you go. Focus a website first and it offers to start a deck for that site.</p>
+    </div>
+    <div data-dk="editor"></div>
+    <div class="copy hand">
+      <p><b>Or write it by hand.</b> A deck is one short YAML file: which apps or sites it shows for, then its buttons. The editor keeps your comments when it saves, so you can switch between the two. <a href="https://github.com/jonocodes/deckd/blob/main/docs/GUIDE.md#deck-editor">How decks work</a></p>
+      <div data-dk="deckfile"></div>
+    </div>
   </section>
 
   <section class="block">

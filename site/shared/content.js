@@ -98,7 +98,7 @@ const FAQ = [
   ["Does it work away from my Wi-Fi?",
     `Over a private network like Tailscale, yes: point deckd at that interface. With Tailscale's HTTPS certificates, Android will also install it to the home screen. The <a href="${GH}/blob/main/docs/GUIDE.md#pwa-install-over-https-tailscale">guide</a> explains how.`],
   ["How do I make my own decks?",
-    "With the editor in the app: pick widgets, set icons and colours, drag to reorder, save. Every screen updates as you go. Decks are also plain text files, if you'd rather edit those."],
+    `With the editor in the app: pick widgets, set icons and colours, drag to reorder, save. Every screen updates as you go. Decks are also plain YAML files, if you'd rather edit those. <a href="#make">Make your own</a> shows one.`],
   ["Does media control work on macOS?",
     `Not yet. On Linux deckd uses MPRIS, which nearly every player supports. macOS has no public way for one app to see what another is playing, so it needs a workaround that's still being tested (<a href="${GH}/issues/56">#56</a>).`],
   ["What can a button do?",
