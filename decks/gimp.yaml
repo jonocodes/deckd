@@ -11,7 +11,6 @@
 # Single-letter tool keys are the same on every platform. GIMP binds its
 # <Primary> shortcuts to Ctrl on Linux and Cmd on macOS, and deckd's
 # primary+ does the same (#251), so this one file serves both.
-# Keep the two in step when you edit either.
 match:
   - gimp
   - gimp-2.10
@@ -20,9 +19,19 @@ theme: "#5c5543"
 icon:
   source: simple-icons
   name: gimp
-# Widgets reflow in list order (ADR-0010): history and brush controls first,
-# then the tools, then view / selection / file.
+# Widgets reflow in list order (ADR-0010), and a small screen shows only
+# the first ones that fit, so the most used come first.
 widgets:
+  # Tool buttons (move, rect-select, crop, paintbrush, … color-picker) each
+  # stand for one slot in GIMP's toolbox. On Linux each follows its slot
+  # (ADR-0015): it lights up while that tool is active, and when you switch a
+  # slot to another tool in GIMP (hold the toolbox button, or press the
+  # tool's key) the button switches to that face. ``control`` globs match the
+  # toolbox's own labels ("Pencil Tool: …"), read over the accessibility bus;
+  # ``scripts/probe_app_state.py`` lists them. Foreground Select and
+  # Perspective Clone have no default shortcut, so they aren't variants: with
+  # one of them on a slot, that button shows its default face, unlit. On
+  # macOS the buttons are static.
   - id: undo
     kind: button
     icon: {source: lucide, name: undo-2}
@@ -33,16 +42,76 @@ widgets:
     icon: {source: lucide, name: redo-2}
     color: "#1e3a8a"
     action: {key: "primary+y"}
-  - id: brush-smaller
+  - id: move
     kind: button
-    label: Brush −
-    icon: {source: lucide, name: circle-minus}
-    action: {key: "["}
+    label: Move
+    icon: {source: lucide, name: move}
+    action: {key: "m"}
+    control: "Move Tool*"
+    variants:
+      - {control: "Alignment Tool*", label: Align, icon: {source: lucide, name: align-horizontal-distribute-center}, action: {key: "q"}}
+  - id: rect-select
+    kind: button
+    label: Rect select
+    icon: {source: lucide, name: square-dashed}
+    action: {key: "r"}
+    control: "Rectangle Select Tool*"
+    variants:
+      - {control: "Ellipse Select Tool*", label: Ellipse, icon: {source: lucide, name: circle-dashed}, action: {key: "e"}}
+  - id: crop
+    kind: button
+    label: Crop
+    icon: {source: lucide, name: crop}
+    action: {key: "shift+c"}
+    control: "Crop Tool*"
+  - id: paintbrush
+    kind: button
+    label: Paintbrush
+    icon: {source: lucide, name: paintbrush}
+    action: {key: "p"}
+    control: "Paintbrush Tool*"
+    variants:
+      - {control: "Pencil Tool*", label: Pencil, icon: {source: lucide, name: pencil}, action: {key: "n"}}
+      - {control: "Airbrush Tool*", label: Airbrush, icon: {source: lucide, name: spray-can}, action: {key: "a"}}
+      - {control: "Ink Tool*", label: Ink, icon: {source: lucide, name: pen-tool}, action: {key: "k"}}
+      - {control: "MyPaint Brush Tool*", label: MyPaint, icon: {source: lucide, name: brush}, action: {key: "y"}}
+  - id: eraser
+    kind: button
+    label: Eraser
+    icon: {source: lucide, name: eraser}
+    action: {key: "shift+e"}
+    control: "Eraser Tool*"
   - id: brush-bigger
     kind: button
     label: Brush +
     icon: {source: lucide, name: circle-plus}
     action: {key: "]"}
+  - id: brush-smaller
+    kind: button
+    label: Brush −
+    icon: {source: lucide, name: circle-minus}
+    action: {key: "["}
+  - id: bucket-fill
+    kind: button
+    label: Fill
+    icon: {source: lucide, name: paint-bucket}
+    action: {key: "shift+b"}
+    control: "Bucket Fill Tool*"
+    variants:
+      - {control: "Gradient Tool*", label: Gradient, icon: {source: lucide, name: blend}, action: {key: "g"}}
+  # GIMP binds zoom in to "+" (shift+= on a US layout) and zoom out to "-".
+  - id: zoom-in
+    kind: button
+    label: Zoom in
+    icon: {source: lucide, name: zoom-in}
+    action: {key: "shift+equal"}
+  - id: zoom-out
+    kind: button
+    label: Zoom out
+    icon: {source: lucide, name: zoom-out}
+    action: {key: "minus"}
+
+  # Colours and the rest of the toolbox
   - id: swap-colors
     kind: button
     label: Swap FG/BG
@@ -53,78 +122,81 @@ widgets:
     label: Default colors
     icon: {source: lucide, name: contrast}
     action: {key: "d"}
-
-  # Tools
-  - id: move
-    kind: button
-    label: Move
-    icon: {source: lucide, name: move}
-    action: {key: "m"}
-  - id: rect-select
-    kind: button
-    label: Rect select
-    icon: {source: lucide, name: square-dashed}
-    action: {key: "r"}
   - id: free-select
     kind: button
     label: Free select
     icon: {source: lucide, name: lasso}
     action: {key: "f"}
+    control: "Free Select Tool*"
+    variants:
+      - {control: "Scissors Select Tool*", label: Scissors, icon: {source: lucide, name: scissors}, action: {key: "i"}}
   - id: fuzzy-select
     kind: button
     label: Fuzzy select
     icon: {source: lucide, name: wand-sparkles}
     action: {key: "u"}
-  - id: crop
-    kind: button
-    label: Crop
-    icon: {source: lucide, name: crop}
-    action: {key: "shift+c"}
+    control: "Fuzzy Select Tool*"
+    variants:
+      - {control: "Select by Color Tool*", label: By color, icon: {source: lucide, name: swatch-book}, action: {key: "shift+o"}}
   - id: transform
     kind: button
     label: Transform
     icon: {source: lucide, name: scaling}
     action: {key: "shift+t"}
-  - id: paintbrush
+    control: "Unified Transform Tool*"
+    variants:
+      - {control: "Rotate Tool*", label: Rotate, icon: {source: lucide, name: rotate-cw}, action: {key: "shift+r"}}
+      - {control: "Scale Tool*", label: Scale, icon: {source: lucide, name: maximize-2}, action: {key: "shift+s"}}
+      - {control: "Shear Tool*", label: Shear, icon: {source: lucide, name: italic}, action: {key: "shift+h"}}
+      - {control: "Flip Tool*", label: Flip, icon: {source: lucide, name: flip-horizontal-2}, action: {key: "shift+f"}}
+      - {control: "Perspective Tool*", label: Perspective, icon: {source: lucide, name: box}, action: {key: "shift+p"}}
+      - {control: "3D Transform Tool*", label: 3D transform, icon: {source: lucide, name: rotate-3d}, action: {key: "shift+w"}}
+      - {control: "Handle Transform Tool*", label: Handle, icon: {source: lucide, name: move-diagonal}, action: {key: "shift+l"}}
+  - id: warp
     kind: button
-    label: Paintbrush
-    icon: {source: lucide, name: paintbrush}
-    action: {key: "p"}
-  - id: eraser
-    kind: button
-    label: Eraser
-    icon: {source: lucide, name: eraser}
-    action: {key: "shift+e"}
+    label: Warp
+    icon: {source: lucide, name: spline}
+    action: {key: "w"}
+    control: "Warp Transform*"
+    variants:
+      - {control: "Cage Transform*", label: Cage, icon: {source: lucide, name: vector-square}, action: {key: "shift+g"}}
   - id: clone
     kind: button
     label: Clone
     icon: {source: lucide, name: stamp}
     action: {key: "c"}
-  - id: heal
+    control: "Clone Tool*"
+    variants:
+      - {control: "Healing Tool*", label: Heal, icon: {source: lucide, name: bandage}, action: {key: "h"}}
+  - id: smudge
     kind: button
-    label: Heal
-    icon: {source: lucide, name: bandage}
-    action: {key: "h"}
-  - id: bucket-fill
+    label: Smudge
+    icon: {source: lucide, name: hand}
+    action: {key: "s"}
+    control: "Smudge Tool*"
+    variants:
+      - {control: "Blur / Sharpen Tool*", label: Blur/sharpen, icon: {source: lucide, name: droplet}, action: {key: "shift+u"}}
+      - {control: "Dodge / Burn Tool*", label: Dodge/burn, icon: {source: lucide, name: sun-moon}, action: {key: "shift+d"}}
+  - id: paths
     kind: button
-    label: Fill
-    icon: {source: lucide, name: paint-bucket}
-    action: {key: "shift+b"}
-  - id: gradient
-    kind: button
-    label: Gradient
-    icon: {source: lucide, name: blend}
-    action: {key: "g"}
+    label: Paths
+    icon: {source: lucide, name: pen-tool}
+    action: {key: "b"}
+    control: "Paths Tool*"
   - id: text
     kind: button
     label: Text
     icon: {source: lucide, name: type}
     action: {key: "t"}
+    control: "Text Tool*"
   - id: color-picker
     kind: button
     label: Picker
     icon: {source: lucide, name: pipette}
     action: {key: "o"}
+    control: "Color Picker Tool*"
+    variants:
+      - {control: "Measure Tool*", label: Measure, icon: {source: lucide, name: ruler}, action: {key: "shift+m"}}
 
   # View, selection, layers, file
   - id: zoom-fit
@@ -135,7 +207,7 @@ widgets:
   - id: zoom-100
     kind: button
     label: "100%"
-    icon: {source: lucide, name: zoom-in}
+    icon: {source: lucide, name: scan-search}
     action: {key: "1"}
   - id: hide-docks
     kind: button

@@ -11,6 +11,8 @@ import { Tooltip } from "./Tooltip";
 import { PasswordGate } from "./PasswordGate";
 import { Settings } from "./Settings";
 import { useMeterStore } from "./meter-store";
+import { facesForDeck, facesFromMessage } from "./widget-state";
+import type { WidgetFaces } from "./widget-state";
 import { useMediaStore } from "./media-store";
 import {
   clampCellSize,
@@ -56,7 +58,7 @@ import { ConnectionOverlay } from "./ConnectionOverlay";
 import { MediaErrorToast } from "./MediaErrorToast";
 import { ActionErrorToast } from "./ActionErrorToast";
 import { HealthBanner } from "./HealthBanner";
-import type { Widget, ConfirmRequestMessage, MediaCommandMessage } from "./protocol";
+import type { Widget, ConfirmRequestMessage, MediaCommandMessage, ServerWidgetState } from "./protocol";
 import { wireWindowsToServer } from "./protocol";
 import { pathForView, viewFromPath, type View } from "./view-routing";
 
@@ -136,6 +138,10 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   const onDeck = useCallback((m: ServerDeck) => setDeck(m), []);
+  // App-mirrored button faces (ADR-0015). Keyed by deck so a late frame for
+  // the deck we just left never restyles the new one.
+  const [widgetFaces, setWidgetFaces] = useState<WidgetFaces | null>(null);
+  const onWidgetState = useCallback((m: ServerWidgetState) => setWidgetFaces(facesFromMessage(m)), []);
   // Track every sensor source the active deck references (from ``meter``
   // widgets and each ``stats`` widget's metrics) so the meter store can drop
   // readings that are no longer on screen — without this, a source would
@@ -298,7 +304,7 @@ export function App() {
     onMediaError,
     onHealth,
     onActionError,
-    { enabled: !demoDeck && !isPlayground },
+    { enabled: !demoDeck && !isPlayground, onWidgetState },
   );
   const playgroundSocket = usePlaygroundDaemon(
     onDeck,
@@ -1053,6 +1059,7 @@ export function App() {
               labelScale={labelScale.scale}
               showKeyHints={showKeyHints.enabled}
               hostPlatform={deck.host_platform ?? "linux"}
+              widgetFaces={facesForDeck(widgetFaces, deck.app)}
             />
           ) : (
             <div className="empty">waiting for daemon…</div>

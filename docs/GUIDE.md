@@ -17,7 +17,7 @@ endpoints see [REFERENCE.md](REFERENCE.md); for the system architecture see
 - [uinput permissions](#uinput-permissions), [live reload](#live-reload), [focus watcher](#focus-watcher), [dev UX](#dev-ux-auto-ignore--deck-override), [smoke test](#smoke-test), [CLI](#cli)
 - [Running in production](#running-in-production)
 - [Security model](#security-model) — what the password gates, what isn't encrypted, where to expose the daemon
-- [Configuration](#configuration) — decks, actions, auth, bind scope, overlays, live widgets
+- [Configuration](#configuration) — decks, actions, auth, bind scope, overlays, buttons that follow the app, live widgets
 - [Under the hood](#under-the-hood), [why a venv](#why-a-venv-not-a-nix-shell)
 - Media surfaces — [VLC media widgets](#vlc-media-widgets), [now playing](#now-playing), [running programs list](#running-programs-list-stage-2-of-the-switcher-design)
 
@@ -1036,7 +1036,7 @@ A bare LAN IP (`https://192.168.x.y`) can never get a publicly trusted certifica
 
 ## Configuration
 
-A directory of YAML files in `decks/` — one per app, plus a `default.yaml` fallback. Shipped decks today: `default`, `firefox`, terminals (`org.gnome.Console`, `foot`, `kitty`, `gnome-terminal`, `konsole`, `alacritty`), `com.gexperts.Tilix`, `vlc`, `gimp` (tools, brush size, undo/redo, zoom, export — GIMP's own default shortcuts, native, Flatpak or Mac), plus the [web-app decks](#web-app-decks). Each widget has an `id`, `kind` (`button` or `jogstrip` — the trackpad is a chrome mode, not a widget kind), an optional `size: [w, h]` span (default `[1, 1]`; for non-square widgets like wide meters), an optional `label`, an optional `icon:` (a `{source, name}` pair — `source` names an icon set, `lucide` or `simple-icons` (bundled in the client) or `desktop` (an installed app's own icon, served by the daemon; see [App icons](#app-icons-source-desktop)), and `name` is the icon within it; the daemon relays it opaquely), an optional `color:` (any CSS colour string — hex, `hsl(...)`, named — applied as the button background; buttons only, ignored on jogstrips), and an optional `action`. Widgets pack in list order (ADR-0010); there are no grid coordinates. The special `kind: blank` skips a cell slot for visual gaps. A deck's top-level `match:` list says which apps it covers (matched by `app_id` or `wm_class`); the deck with `match: [default]` is the fallback. A deck may set `jogstrip: false` at the top level to suppress the client's persistent right-side chrome jogstrip (defaults to `true`); the daemon echoes this to the client as `jogstrip_enabled` on every `DeckMessage`. A deck may also set three optional top-level chrome-identity fields the daemon relays verbatim — `display_name` (human-readable app name shown in the bottom badge), `theme` (a CSS colour the badge + chrome accent is tinted with), and `icon` (a `{source, name}` pair rendered next to the app name) — see the [Chrome app badge](#chrome-app-badge) section and ADR-0007. Action primitives:
+A directory of YAML files in `decks/` — one per app, plus a `default.yaml` fallback. Shipped decks today: `default`, `firefox`, terminals (`org.gnome.Console`, `foot`, `kitty`, `gnome-terminal`, `konsole`, `alacritty`), `com.gexperts.Tilix`, `vlc`, `gimp` (the whole toolbox, following GIMP's own tool slots on Linux — see [Buttons that follow the app](#buttons-that-follow-the-app-control--variants) — plus brush size, undo/redo, zoom, export; GIMP's own default shortcuts, native, Flatpak or Mac), plus the [web-app decks](#web-app-decks). Each widget has an `id`, `kind` (`button` or `jogstrip` — the trackpad is a chrome mode, not a widget kind), an optional `size: [w, h]` span (default `[1, 1]`; for non-square widgets like wide meters), an optional `label`, an optional `icon:` (a `{source, name}` pair — `source` names an icon set, `lucide` or `simple-icons` (bundled in the client) or `desktop` (an installed app's own icon, served by the daemon; see [App icons](#app-icons-source-desktop)), and `name` is the icon within it; the daemon relays it opaquely), an optional `color:` (any CSS colour string — hex, `hsl(...)`, named — applied as the button background; buttons only, ignored on jogstrips), and an optional `action`. Widgets pack in list order (ADR-0010); there are no grid coordinates. The special `kind: blank` skips a cell slot for visual gaps. A deck's top-level `match:` list says which apps it covers (matched by `app_id` or `wm_class`); the deck with `match: [default]` is the fallback. A deck may set `jogstrip: false` at the top level to suppress the client's persistent right-side chrome jogstrip (defaults to `true`); the daemon echoes this to the client as `jogstrip_enabled` on every `DeckMessage`. A deck may also set three optional top-level chrome-identity fields the daemon relays verbatim — `display_name` (human-readable app name shown in the bottom badge), `theme` (a CSS colour the badge + chrome accent is tinted with), and `icon` (a `{source, name}` pair rendered next to the app name) — see the [Chrome app badge](#chrome-app-badge) section and ADR-0007. Action primitives:
 
 - `shell: "..."` — launch a command, fire-and-forget. The child is detached (its own session) and runs independently; stdin/stdout/stderr are discarded and the daemon does not wait for it or observe its exit code. This is the way to launch a program (`shell: firefox`, `shell: code`, `shell: "xdg-open https://…"`), including a specific terminal (`shell: tilix`).
 - `terminal: true` — open the auto-detected terminal emulator, resolved via `$TERMINAL` then a candidate list (`foot`, `kitty`, `gnome-terminal`, `konsole`, `alacritty`). This is the only accepted form: `terminal` takes no command string — for a specific program (terminal or otherwise) use `shell:`. A string value is rejected at deck-load time with a message pointing you at `shell:`.
@@ -1129,6 +1129,31 @@ The home-manager module takes the same list as `services.deckd.bind` and transla
 The daemon also loads a sibling directory next to `--decks-dir` whose name is suffixed with the current platform: `decks.macos/` on macOS, `decks.linux/` on Linux. A missing overlay is fine (the most common case). Overlay entries load first and **replace** any base entry with the same `id` — so `decks.macos/firefox.yaml` overrides `decks/firefox.yaml` on Mac without you touching the shared base. The watcher also watches the overlay dir, so edits reload live. Pass `--no-overlay` to skip the overlay even when it exists (debugging, cross-platform checkout debugging, etc.).
 
 Most decks don't need one: a shortcut that is Ctrl on Linux and Cmd on macOS is written `primary+…` and works on both (the GIMP deck is one file for this reason). Use an overlay only when the keys really differ. `decks.macos/firefox.yaml` exists for back/forward, which are `alt+Left` / `alt+Right` on Linux but `super+[` / `super+]` on the Mac. Since an overlay replaces the whole deck, a test (`test_macos_firefox_deck_differs_only_in_back_and_forward`) keeps the rest of the two copies identical.
+
+### Buttons that follow the app (`control` / `variants`)
+
+On Linux a button can mirror one of the focused app's own toggle buttons ([ADR-0015](adr/0015-app-state-from-accessibility.md)). The shipped GIMP deck does this for the whole toolbox: the button for a tool slot lights up while that tool is active. When you switch the slot to another tool in GIMP (hold the toolbox button and pick one, or press the tool's key), the deck's button switches to that tool's label, icon and shortcut.
+
+```yaml
+- id: paintbrush
+  kind: button
+  label: Paintbrush
+  icon: {source: lucide, name: paintbrush}
+  action: {key: p}
+  control: "Paintbrush Tool*"            # lit while this app toggle is checked
+  variants:                              # other tools that share the slot
+    - {control: "Pencil Tool*", label: Pencil, icon: {source: lucide, name: pencil}, action: {key: n}}
+    - {control: "Airbrush Tool*", label: Airbrush, icon: {source: lucide, name: spray-can}, action: {key: a}}
+```
+
+- **`control`** is a case-insensitive glob matched against the labels of the app's toggle buttons, as the app publishes them on the desktop's accessibility bus (the one screen readers use). A toggle's label is its accessible name, else its description, else its parent's description. In GIMP that last one is "Pencil Tool: Hard edge painting…", hence `"Pencil Tool*"`.
+- **`variants`** are other **faces** for the same slot. Each has its own `control` and `action`, plus an optional `label`, `icon` and `color`. A face is complete: fields it leaves out render blank, not borrowed from the default face. The daemon shows the face whose `control` is on screen (a checked one wins) and lights it if checked. A press runs the action of the face on screen, so tapping the paint slot while GIMP shows Pencil selects Pencil.
+- Button-only, and not combined with a `macro`. A button with `variants` needs its own `control` too.
+- **No plug-in, nothing to install.** The daemon reads the accessibility bus with `dbus-fast` (the same `[dbus]` extra as `dbus:` actions). It does this only while a deck with such buttons is on screen. It finds the app through the deck's own `match` tokens: `org.gimp.GIMP` (Flatpak) matches a `gimp` deck.
+- **Linux only.** On macOS, and with any app that publishes nothing, the buttons stay static: their own face, never lit.
+- **Finding labels for a new deck:** run the app, then `python scripts/probe_app_state.py <app>` to list its toggles (`*` = checked), or `--deck decks/<app>.yaml --watch` to see the faces deckd would push update live as you click around. `--list` shows every app on the bus.
+
+The daemon sends faces to the client as a `widget_state` frame: `{deck, widgets: [{id, face, active}]}`, where face 0 is the button itself and `n` is `variants[n-1]`. It sends one right after each deck push and another on every change.
 
 ### Live widgets (the `meter` kind)
 

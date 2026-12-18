@@ -84,6 +84,27 @@ class MediaHttp(BaseModel):
     password_ref: str | None = Field(default=None, min_length=1)
 
 
+class Variant(BaseModel):
+    """Another face a ``button`` can show, picked by the app's own state.
+
+    A button that mirrors an app control (``control:``) can list the other
+    tools that share that control's slot. GIMP's toolbox is the example: its
+    paint slot shows Paintbrush, Pencil, Airbrush... whichever was used last.
+    The daemon reads the app's accessibility tree, finds the variant whose
+    ``control`` glob matches an on-screen toggle, and the client shows that
+    face. A variant is a whole face, so it carries its own ``action``; any
+    label, icon or color it leaves out is blank, not inherited.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    control: str = Field(min_length=1)
+    label: str | None = None
+    icon: Icon | None = None
+    color: str | None = None
+    action: "Action"
+
+
 class Widget(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -155,6 +176,16 @@ class Widget(BaseModel):
     # ``model_dump`` so the client can read ``widget.confirm`` to
     # render a danger affordance before any press happens.
     confirm: bool = False
+    # App-state mirroring (ADR-0015). ``control`` is a case-insensitive glob
+    # matched against the labels of the focused-deck app's toggle buttons, as
+    # its accessibility tree reports them (``"Pencil Tool*"``). The button is
+    # lit while that toggle is checked. ``variants`` are the other faces that
+    # can occupy the same slot; the daemon picks the face whose ``control``
+    # matches an on-screen toggle and pushes it as a ``widget_state`` frame.
+    # Both are button-only. Without state (macOS, an app that exposes none)
+    # the button shows its own face, unlit, and behaves as before.
+    control: str | None = Field(default=None, min_length=1)
+    variants: list[Variant] | None = None
 
     @field_validator("kind")
     @classmethod
@@ -275,6 +306,24 @@ class Widget(BaseModel):
                 "stats widgets require a non-empty 'metrics' list, each "
                 "naming a 'source' (e.g. metrics: [{source: cpu_percent}])"
             )
+        if self.control is not None or self.variants is not None:
+            if self.kind != "button":
+                raise ValueError(
+                    f"'control' and 'variants' are only valid on button widgets; "
+                    f"got kind={self.kind!r}"
+                )
+            if self.variants is not None and not self.variants:
+                raise ValueError("variants must not be empty; drop the field instead")
+            if self.variants and self.macro is not None:
+                raise ValueError(
+                    "a button with variants can't also have a macro; give each "
+                    "face an 'action'"
+                )
+            if self.variants and self.control is None:
+                raise ValueError(
+                    "a button with variants needs its own 'control' too, so the "
+                    "daemon can tell when its default face is the one on screen"
+                )
         if self.confirm:
             # ``confirm: true`` requires an executable action or macro to
             # gate. A bare label-only button, a non-interactive kind
@@ -1079,4 +1128,5 @@ def _snapshot_for_disk(snapshot: dict) -> dict:
     return cleaned
 
 
+Variant.model_rebuild()
 Widget.model_rebuild()

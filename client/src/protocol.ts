@@ -24,6 +24,7 @@ import type {
   StateMessage,
   BrightnessMessage,
   WidgetUpdateMessage,
+  WidgetStateMessage,
   MediaStateMessage,
   ChromeMediaMessage,
   ErrorMessage,
@@ -60,6 +61,8 @@ export type {
   StateMessage,
   BrightnessMessage,
   WidgetUpdateMessage,
+  WidgetStateMessage,
+  WidgetFace,
   MediaStateMessage,
   MediaErrorMessage,
   ActionErrorMessage,
@@ -156,6 +159,22 @@ export type Widget = {
    * omit it; consumers use ``=== true`` so an absent field falls
    * back to ``false`` at the comparison. */
   confirm?: boolean;
+  /** App-state mirroring (ADR-0015): a glob over the app's own toggle
+   * labels. The daemon lights the button while that toggle is checked. */
+  control?: string | null;
+  /** Other faces that can occupy the same app slot; the daemon's
+   * ``widget_state`` frame says which one is on screen (``face`` n is
+   * ``variants[n-1]``). */
+  variants?: Variant[] | null;
+};
+
+/** One alternative face of a ``control`` button (mirrors ``decks.Variant``). */
+export type Variant = {
+  control: string;
+  label?: string | null;
+  icon?: Icon | null;
+  color?: string | null;
+  action: Record<string, unknown>;
 };
 
 /* Client-facing message interfaces.
@@ -200,6 +219,7 @@ export interface ServerDeck {
 export type ServerState = StateMessage;
 export type ServerBrightness = BrightnessMessage;
 export type ServerWidgetUpdate = WidgetUpdateMessage;
+export type ServerWidgetState = WidgetStateMessage;
 export type ServerChromeMedia = ChromeMediaMessage;
 export type ServerError = ErrorMessage;
 export type ServerMediaError = MediaErrorMessage;

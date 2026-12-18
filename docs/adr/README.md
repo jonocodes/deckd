@@ -36,6 +36,8 @@ _Superseded by: [0010](0010-grid-reflow.md) — there is no fixed grid shape to 
 
 Protocol is stateless per widget now. Planned: delta updates to widget properties (label, icon, value) without replacing whole deck. Primary driver: MPRIS live state.
 
+_Built by: [0015](0015-app-state-from-accessibility.md) — per-deck `widget_state` snapshots, driven by app toggles rather than MPRIS_
+
 ## 0006 — Widget visual styling: opaque presentation relay + bundled icon sets
 
 [0006-widget-visual-styling.md](0006-widget-visual-styling.md)
@@ -100,3 +102,9 @@ Releases are tagged `vYYYYMMDD.N` (the UTC date as one integer; N counts release
 [0014-desktop-app-icon-source.md](0014-desktop-app-icon-source.md)
 
 `icon: { source: desktop, name: <desktop-id> }` shows an app's own full-colour icon. The daemon resolves it from the host's `.desktop` file and `hicolor` theme (pure Python; Flatpak and Nix dirs included) and serves it at `/desktop-apps/<id>/icon`. It serves only indexed ids, with a sandboxing CSP. Opt-in only: the daemon never applies a host icon automatically. Partially reverses ADR-0007's no-`.desktop` stance and amends ADR-0006's monochrome rule.
+
+## 0015 — Buttons follow the app's own toggles, read from the accessibility bus
+
+[0015-app-state-from-accessibility.md](0015-app-state-from-accessibility.md)
+
+A button can mirror an app toggle: `control:` is a glob over the app's toggle labels (lit while checked) and `variants:` are other faces for the same slot. The daemon reads them over AT-SPI with `dbus-fast` (no plug-ins, Linux only), pushes `widget_state {deck, widgets: [{id, face, active}]}`, and runs the action of the face on screen. First user: GIMP's toolbox. Builds the per-widget state ADR-0005 anticipated.

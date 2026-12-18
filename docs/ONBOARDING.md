@@ -27,6 +27,7 @@ This document is the primary navigation map for AI agents (and human developers)
 │   └── deckd/
 │       ├── __main__.py     # CLI entry point (argparse)
 │       ├── __init__.py
+│       ├── a11y.py         # App state from the AT-SPI accessibility bus: control/variant faces (ADR-0015)
 │       ├── actions.py      # Action dispatch: shell, key, dbus, terminal
 │       ├── auth.py         # Shared-password auth, password file management
 │       ├── bind.py         # Bind address resolution (literal IPs + iface:<name>)
@@ -73,6 +74,7 @@ This document is the primary navigation map for AI agents (and human developers)
 │       ├── meter-store.ts  # Live meter sensor state store
 │       ├── orientation.ts  # Grid transpose for portrait mode
 │       ├── wake-lock.ts    # Screen Wake Lock API wrapper
+│       ├── widget-state.ts # App-mirrored button faces from widget_state frames (ADR-0015)
 │       ├── a11y.ts         # Accessibility helpers
 │       └── style.css       # Global styles
 ├── decks/                  # Per-app YAML decks (Linux desktop)

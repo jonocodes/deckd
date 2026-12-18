@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import type { Widget } from "./protocol";
+import type { Widget, WidgetFace } from "./protocol";
 import { Icon } from "./Icon";
 import { JogStrip } from "./JogStrip";
 import { MeterCell } from "./MeterCell";
@@ -14,6 +14,7 @@ import { MAX_CELL_DEFAULT, MIN_CELL_DEFAULT } from "./settings-store";
 import { onActivate } from "./a11y";
 import { keyHint } from "./key-hint";
 import type { HostPlatform } from "./key-hint";
+import { applyFace, hasControl } from "./widget-state";
 
 /** Gap between cells, in CSS pixels. Kept in sync with ``.grid { gap }`` so the
  * reflow maths agrees with what the browser actually renders. */
@@ -55,6 +56,9 @@ type Props = {
   /** The OS the daemon runs on, so key hints name modifiers the way that
    * keyboard does (``primary`` reads Ctrl on Linux, Cmd on macOS). */
   hostPlatform?: HostPlatform;
+  /** App-mirrored state per widget id (ADR-0015): which face a ``control``
+   * button shows and whether it is lit. Absent ids render as declared. */
+  widgetFaces?: Record<string, WidgetFace>;
 };
 
 /** A widget's ``[w, h]`` column/row span. ``full`` and absent both collapse to
@@ -100,6 +104,7 @@ export function ButtonGrid({
   onMediaCommand,
   showKeyHints,
   hostPlatform = "linux",
+  widgetFaces,
 }: Props) {
   const [gridRef, size] = useMeasuredSize();
 
@@ -158,7 +163,8 @@ export function ButtonGrid({
 
   return (
     <div ref={gridRef} className="grid" style={gridStyle}>
-      {shown.map((w) => {
+      {shown.map((declared) => {
+        let w = declared;
         const full = w.size === "full";
         const [cw, ch] = spanOf(w);
         // Cap a span at the current column count so a too-wide widget doesn't
@@ -218,6 +224,12 @@ export function ButtonGrid({
             />
           );
         }
+        // ``control`` buttons follow the app (ADR-0015): swap in the face the
+        // app shows and light the one whose tool is active.
+        const faceState = widgetFaces?.[w.id];
+        const mirrors = hasControl(w);
+        const isActive = mirrors && faceState?.active === true;
+        w = applyFace(w, faceState);
         const buttonStyle: CSSProperties = w.color ? { ...style, backgroundColor: w.color } : style;
         const hint = showKeyHints ? keyHint(w, hostPlatform) : null;
         // ``confirm: true`` widgets carry a persistent danger affordance
@@ -232,6 +244,7 @@ export function ButtonGrid({
           "cell cell-button",
           isDangerous ? "cell-danger" : null,
           isIconOnly ? "cell-icon-only" : null,
+          isActive ? "cell-active" : null,
         ].filter(Boolean).join(" ");
         return (
           <button
@@ -240,6 +253,7 @@ export function ButtonGrid({
             style={buttonStyle}
             aria-label={w.label ?? w.id}
             data-confirm-dangerous={isDangerous ? "true" : undefined}
+            aria-pressed={mirrors ? isActive : undefined}
             onPointerDown={() => onPress(w.id)}
             onKeyDown={onActivate(() => onPress(w.id))}
           >

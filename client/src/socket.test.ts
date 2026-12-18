@@ -140,6 +140,22 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
     expect(onActionError).toHaveBeenCalledWith(frame);
   });
 
+  it("routes a widget_state frame to options.onWidgetState (ADR-0015)", async () => {
+    const onWidgetState = vi.fn();
+    renderHook(() =>
+      useDeckdSocket(
+        noop, noop, noop, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { onWidgetState },
+      ),
+    );
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
+    const ws = FakeWebSocket.instances[0];
+    act(() => ws.open());
+    const frame = { type: "widget_state", deck: "gimp", widgets: [{ id: "paintbrush", face: 1, active: true }] };
+    act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
+    expect(onWidgetState).toHaveBeenCalledWith(frame);
+  });
+
   it("a new connection resets health to empty before the daemon's replay", async () => {
     // A healthy daemon sends no ``health`` frame on connect, so an issue
     // that cleared while we were disconnected (e.g. the user quit and
