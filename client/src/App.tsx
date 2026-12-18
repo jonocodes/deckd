@@ -140,7 +140,12 @@ export function App() {
   const onDeck = useCallback((m: ServerDeck) => setDeck(m), []);
   // App-mirrored button faces (ADR-0015). Keyed by deck so a late frame for
   // the deck we just left never restyles the new one.
-  const [widgetFaces, setWidgetFaces] = useState<WidgetFaces | null>(null);
+  // A demo starts from its seeded faces (the GIMP tool in use), since there's
+  // no daemon to send them.
+  const [widgetFaces, setWidgetFaces] = useState<WidgetFaces | null>(() => {
+    const seeded = getDemoWidgetState();
+    return seeded ? facesFromMessage(seeded) : null;
+  });
   const onWidgetState = useCallback((m: ServerWidgetState) => setWidgetFaces(facesFromMessage(m)), []);
   // Track every sensor source the active deck references (from ``meter``
   // widgets and each ``stats`` widget's metrics) so the meter store can drop
@@ -274,10 +279,7 @@ export function App() {
     for (const [source, seed] of Object.entries(METER_DEMO_SEEDS)) {
       onWidgetUpdate({ type: "widget_update", id: source, source, value: seed.value, unit: seed.unit });
     }
-    // And an app's mirrored state (ADR-0015), e.g. the GIMP tool in use.
-    const widgetState = getDemoWidgetState();
-    if (widgetState) onWidgetState(widgetState);
-  }, [isDemo, onMediaState, onWidgetUpdate, onWidgetState]);
+  }, [isDemo, onMediaState, onWidgetUpdate]);
   // Confirmation handshake state (issues #69 / #107). The daemon
   // sends ``confirm_request`` instead of running a ``confirm: true``
   // action; this state holds the pending prompt and drives a modal
