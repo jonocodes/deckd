@@ -109,6 +109,13 @@ export type DeckMessage = {
    * what's underneath".
    */
   is_default?: boolean;
+  /**
+   * The OS the daemon runs on (#251). The client's key-hint caption reads
+   * it to show a deck's ``primary`` modifier as Ctrl or Cmd, the way the
+   * daemon will actually send it. Defaults to linux so a frame from an
+   * older daemon reads as before.
+   */
+  host_platform?: "linux" | "macos";
 };
 
 /**

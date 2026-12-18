@@ -10,6 +10,7 @@ import os
 import platform
 import secrets
 import socket
+import sys
 import time
 from dataclasses import dataclass, field, replace as dataclass_replace
 from pathlib import Path
@@ -551,6 +552,7 @@ class Session:
                 web_app=web_app,
                 focused_app=focused_app,
                 is_default=is_default,
+                host_platform="macos" if sys.platform == "darwin" else "linux",
                 widgets=[],
                 error=error,
                 error_deck=error_deck,
@@ -570,6 +572,7 @@ class Session:
                 web_app=web_app,
                 focused_app=focused_app,
                 is_default=is_default,
+                host_platform="macos" if sys.platform == "darwin" else "linux",
                 widgets=widgets,
                 # View-resolution errors ride alongside the focused-app
                 # widgets so the chrome stays usable while the user sees

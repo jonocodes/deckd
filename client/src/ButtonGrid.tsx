@@ -12,6 +12,8 @@ import { computeReflow } from "./reflow";
 import type { OverflowMode } from "./reflow";
 import { MAX_CELL_DEFAULT, MIN_CELL_DEFAULT } from "./settings-store";
 import { onActivate } from "./a11y";
+import { keyHint } from "./key-hint";
+import type { HostPlatform } from "./key-hint";
 
 /** Gap between cells, in CSS pixels. Kept in sync with ``.grid { gap }`` so the
  * reflow maths agrees with what the browser actually renders. */
@@ -50,28 +52,10 @@ type Props = {
   /** When true, buttons whose action is a key combo show that combo as a
    * small caption under the label (e.g. ``Ctrl+A``). */
   showKeyHints?: boolean;
+  /** The OS the daemon runs on, so key hints name modifiers the way that
+   * keyboard does (``primary`` reads Ctrl on Linux, Cmd on macOS). */
+  hostPlatform?: HostPlatform;
 };
-
-/** Title-case each token of a key combo so ``ctrl+a`` reads as ``Ctrl+A``.
- * Purely presentational — the daemon-side combo string is untouched. */
-function prettifyCombo(combo: string): string {
-  return combo
-    .split("+")
-    .map((part) => (part.length <= 1 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
-    .join("+");
-}
-
-/** The key combo a button sends on press, for the optional key-hint caption.
- * Reads ``action.key`` (the shortcut form) and, for macros, the first ``key``
- * step. Returns null for buttons whose action isn't a key combo (shell, url,
- * dbus, …) so those render without a hint. */
-function keyHint(w: Widget): string | null {
-  const actionKey = w.action?.key;
-  if (typeof actionKey === "string" && actionKey.length > 0) return prettifyCombo(actionKey);
-  const step = w.macro?.steps.find((s) => s.type === "key" && s.value);
-  if (step) return prettifyCombo(step.value);
-  return null;
-}
 
 /** A widget's ``[w, h]`` column/row span. ``full`` and absent both collapse to
  * a single cell for span purposes (a ``full`` widget is placed separately). */
@@ -115,6 +99,7 @@ export function ButtonGrid({
   mediaStates,
   onMediaCommand,
   showKeyHints,
+  hostPlatform = "linux",
 }: Props) {
   const [gridRef, size] = useMeasuredSize();
 
@@ -234,7 +219,7 @@ export function ButtonGrid({
           );
         }
         const buttonStyle: CSSProperties = w.color ? { ...style, backgroundColor: w.color } : style;
-        const hint = showKeyHints ? keyHint(w) : null;
+        const hint = showKeyHints ? keyHint(w, hostPlatform) : null;
         // ``confirm: true`` widgets carry a persistent danger affordance
         // (issue #69 / #109): red border + small ⚠ badge so a user can
         // spot danger before pressing. The widget record the daemon

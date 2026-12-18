@@ -33,7 +33,7 @@ widgets:
       source: lucide
       name: refresh-cw
     action:
-      key: "ctrl+r"
+      key: "primary+r"
   - id: close-tab
     kind: button
     # label: Close tab
@@ -41,7 +41,7 @@ widgets:
       source: lucide
       name: x
     action:
-      key: "ctrl+w"
+      key: "primary+w"
   - id: new-tab
     kind: button
     label: New tab
@@ -49,7 +49,7 @@ widgets:
       source: lucide
       name: plus
     action:
-      key: "ctrl+t"
+      key: "primary+t"
   - id: new-window
     kind: button
     label: New window
@@ -57,7 +57,7 @@ widgets:
       source: lucide
       name: app-window
     action:
-      key: "ctrl+n"
+      key: "primary+n"
   - id: find
     kind: button
     label: Find
@@ -65,7 +65,7 @@ widgets:
       source: lucide
       name: search
     action:
-      key: "ctrl+f"
+      key: "primary+f"
   - id: focus-url
     kind: button
     label: URL bar
@@ -73,4 +73,4 @@ widgets:
       source: lucide
       name: link
     action:
-      key: "ctrl+l"
+      key: "primary+l"

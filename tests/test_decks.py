@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from deckd.decks import Deck, DeckLoadError, Widget, load_decks, resolve_deck
+from deckd.decks import Deck, DeckLoadError, Widget, load_deck, load_decks, resolve_deck
 from deckd.platform import AppInfo
 
 
@@ -979,6 +979,53 @@ def test_shipping_streaming_deck_keys(display_name: str, keys: set[str]) -> None
     deck = next(d for d in store.decks if d.display_name == display_name)
     sent = {w.action.key for w in deck.widgets if w.action and w.action.key}
     assert sent == keys
+
+
+REPO_MACOS_OVERLAY_DIR = Path(__file__).parent.parent / "decks.macos"
+
+
+# How GIMP identifies itself to each focus backend: GIMP 3's wm_class, the
+# Flatpak app id (desktop file name), macOS process names (GIMP 3 and 2.10),
+# and GIMP 2.10's wm_class.
+@pytest.mark.parametrize(
+    ("app_id", "wm_class"),
+    [
+        ("gimp", "gimp"),
+        ("org.gimp.GIMP", "gimp"),
+        ("GIMP", None),
+        ("GIMP-2.10", None),
+        (None, "gimp-2.10"),
+    ],
+)
+@pytest.mark.parametrize("overlay", [None, REPO_MACOS_OVERLAY_DIR])
+def test_shipping_gimp_deck_claims_every_gimp_identity(
+    app_id: str | None, wm_class: str | None, overlay: Path | None
+) -> None:
+    store = load_decks(REPO_DECKS_DIR, overlay)
+    app = AppInfo(app_id=app_id, wm_class=wm_class, title="[Untitled]-1.0 (RGB color 8-bit) – GIMP")
+    assert resolve_deck(store, app).display_name == "GIMP"
+
+
+def test_gimp_deck_serves_macos_without_a_copy() -> None:
+    # GIMP binds <Primary> to Ctrl on Linux and Cmd on macOS, which is what
+    # primary+ sends (#251), so one deck covers both. A raw ctrl+ or super+
+    # here would be wrong on one of the two.
+    deck = load_deck(REPO_DECKS_DIR / "gimp.yaml")
+    keys = [w.action.key for w in deck.widgets if w.action and w.action.key]
+    assert any(k.startswith("primary+") for k in keys)
+    assert not any(m in k for k in keys for m in ("ctrl", "super", "meta"))
+    assert not (REPO_MACOS_OVERLAY_DIR / "gimp.yaml").exists()
+
+
+def test_macos_firefox_deck_differs_only_in_back_and_forward() -> None:
+    # The overlay replaces the whole deck, so the Mac copy must carry
+    # everything. Only back/forward really differ (alt+arrow vs Cmd+[ ]);
+    # the rest is primary+ in both, so pin the copies together.
+    linux = {w.id: w for w in load_deck(REPO_DECKS_DIR / "firefox.yaml").widgets}
+    mac = {w.id: w for w in load_deck(REPO_MACOS_OVERLAY_DIR / "firefox.yaml").widgets}
+    assert linux.keys() == mac.keys()
+    differ = {i for i in linux if linux[i] != mac[i]}
+    assert differ == {"back", "forward"}
 
 
 def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:
