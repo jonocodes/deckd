@@ -263,6 +263,58 @@ function picker(root) {
   select(0);
 }
 
+// ---------------------------------------------------------------- make your own
+// Deck editing is a sit-at-the-computer job, so the editor (the real client's
+// ?demo=editor view) is shown at desktop size in a browser window, and the
+// hand-written alternative as a file beside the copy.
+const DESKTOP = [960, 600];
+function browser(q, { size = DESKTOP, address = "127.0.0.1:8765" } = {}) {
+  const [w, hgt] = size;
+  const el = h(`<div class="dk-browser"><div class="bar"><i></i><i></i><i></i><span>${address}</span></div>
+    <div class="dk-screen" style="aspect-ratio:${w}/${hgt}"><div class="dk-stage passive" style="width:${w}px;height:${hgt}px">
+    <iframe loading="${LOADING}" src="${APP}?${q}" title="deckd client" tabindex="-1" aria-hidden="true" inert></iframe></div></div></div>`);
+  const screen = el.querySelector(".dk-screen"), stage = el.querySelector(".dk-stage");
+  new ResizeObserver(([e]) => { stage.style.transform = `scale(${e.contentRect.width / w})`; }).observe(screen);
+  return el;
+}
+function editor(root) {
+  const fig = h('<figure class="dk-editor"><figcaption><b>On your computer</b> open deckd in a browser, then settings → Edit deck</figcaption></figure>');
+  fig.prepend(browser("demo=editor"));
+  root.append(fig);
+}
+
+// The snippet is decks/youtube.yaml, trimmed and with icons written inline;
+// keep it in step if that deck's keys change.
+const YAML = `# Any tab whose title ends "- YouTube"
+match:
+  - "title:*- YouTube*"
+display_name: YouTube
+theme: "#ff0000"
+icon: {source: simple-icons, name: youtube}
+widgets:
+  - id: play-pause
+    kind: button
+    label: Play/Pause
+    icon: {source: lucide, name: play}
+    size: [2, 1]
+    action: {key: "k"}
+  - id: captions
+    kind: button
+    label: Captions
+    icon: {source: lucide, name: captions}
+    action: {key: "c"}`;
+// Just enough colour to read: comments, keys, quoted strings.
+const yamlHtml = (src) => src.split("\n").map((line) => {
+  const esc = line.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  if (/^\s*#/.test(esc)) return `<i>${esc}</i>`;
+  return esc.replace(/^(\s*(?:- )?)([\w-]+):/, '$1<b>$2</b>:').replace(/("[^"]*")/g, "<s>$1</s>");
+}).join("\n");
+function deckfile(root) {
+  const code = h('<div class="dk-code"><div class="bar"><span>youtube.yaml</span></div><pre></pre></div>');
+  code.querySelector("pre").innerHTML = yamlHtml(YAML);
+  root.append(code);
+}
+
 // A single passive phone: <div data-dk="phone" data-q="demo=youtube">.
 function single(root) { root.append(phone(root.dataset.q).el); }
 
@@ -320,7 +372,7 @@ addEventListener("scroll", () => {
   lastActive = a; lastY = scrollY;
 }, { passive: true });
 
-const MOUNTS = { cycle, trackpad, scroll, focus, webapps, nowplaying, install, picker, phone: single, ...(window.DK_CONTENT || {}) };
+const MOUNTS = { cycle, trackpad, scroll, focus, webapps, nowplaying, editor, deckfile, install, picker, phone: single, ...(window.DK_CONTENT || {}) };
 document.querySelectorAll("[data-dk]").forEach((el) => MOUNTS[el.dataset.dk]?.(el));
 
 // For pages that mount scenes on demand (design C's readout).
