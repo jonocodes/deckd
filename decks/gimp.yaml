@@ -8,8 +8,9 @@
 #              matching is case-insensitive)
 #   gimp-2.10  GIMP 2.10's wm_class / macOS process name
 #
-# Single-letter tool keys are the same on every platform. The ctrl+ combos
-# are Cmd on macOS, so decks.macos/gimp.yaml carries the Mac copy of this deck.
+# Single-letter tool keys are the same on every platform. GIMP binds its
+# <Primary> shortcuts to Ctrl on Linux and Cmd on macOS, and deckd's
+# primary+ does the same (#251), so this one file serves both.
 # Keep the two in step when you edit either.
 match:
   - gimp
@@ -26,12 +27,12 @@ widgets:
     kind: button
     icon: {source: lucide, name: undo-2}
     color: "#1e3a8a"
-    action: {key: "ctrl+z"}
+    action: {key: "primary+z"}
   - id: redo
     kind: button
     icon: {source: lucide, name: redo-2}
     color: "#1e3a8a"
-    action: {key: "ctrl+y"}
+    action: {key: "primary+y"}
   - id: brush-smaller
     kind: button
     label: Brush −
@@ -130,7 +131,7 @@ widgets:
     kind: button
     label: Fit
     icon: {source: lucide, name: maximize}
-    action: {key: "ctrl+shift+j"}
+    action: {key: "primary+shift+j"}
   - id: zoom-100
     kind: button
     label: "100%"
@@ -145,14 +146,14 @@ widgets:
     kind: button
     label: Select none
     icon: {source: lucide, name: square-x}
-    action: {key: "ctrl+shift+a"}
+    action: {key: "primary+shift+a"}
   - id: new-layer
     kind: button
     label: New layer
     icon: {source: lucide, name: layers-plus}
-    action: {key: "ctrl+shift+n"}
+    action: {key: "primary+shift+n"}
   - id: export
     kind: button
     label: Export
     icon: {source: lucide, name: file-output}
-    action: {key: "ctrl+shift+e"}
+    action: {key: "primary+shift+e"}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -408,6 +409,14 @@ async def test_deck_message_defaults_jogstrip_enabled_true(
     """Repo default deck omits ``jogstrip``; the message must carry True."""
     async with ws_connected(srv) as (_, deck):
         assert deck["jogstrip_enabled"] is True
+
+
+async def test_deck_message_names_the_host_platform(
+    srv: ServerHandle,
+) -> None:
+    """The client labels ``primary`` as Ctrl or Cmd from this field (#251)."""
+    async with ws_connected(srv) as (_, deck):
+        assert deck["host_platform"] == ("macos" if sys.platform == "darwin" else "linux")
 
 
 async def test_deck_message_carries_jogstrip_enabled_false_when_suppressed(

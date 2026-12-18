@@ -1052,6 +1052,7 @@ export function App() {
               onMediaCommand={mediaCommand}
               labelScale={labelScale.scale}
               showKeyHints={showKeyHints.enabled}
+              hostPlatform={deck.host_platform ?? "linux"}
             />
           ) : (
             <div className="empty">waiting for daemon…</div>

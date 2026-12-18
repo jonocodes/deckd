@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from collections.abc import Sequence
 from typing import Protocol
 
@@ -115,13 +116,25 @@ ALL_REGISTERED_KEYCODES: list[int] = list(
 )
 
 
+def primary_modifier() -> str:
+    """The modifier ``primary`` stands for on this host (#251).
+
+    Like GTK's ``<Primary>``: Cmd (``super``) on macOS, Ctrl everywhere
+    else, so one deck says ``primary+z`` and undoes on both. Read at call
+    time so tests can pin ``sys.platform``.
+    """
+    return "super" if sys.platform == "darwin" else "ctrl"
+
+
 def parse_key_combo(key_string: str) -> list[int]:
     """Parse a key-combo string like ``"ctrl+t"`` into evdev keycodes.
 
     Modifiers come first; the final token is the main key.  All tokens are
-    case-insensitive.  Unknown tokens are logged and dropped.
+    case-insensitive.  ``primary`` resolves to :func:`primary_modifier`.
+    Unknown tokens are logged and dropped.
     """
     tokens = [t.strip().lower() for t in key_string.split("+")]
+    tokens = [primary_modifier() if t == "primary" else t for t in tokens]
     if not tokens:
         return []
 

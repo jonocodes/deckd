@@ -195,6 +195,7 @@ export interface ServerDeck {
   error_widget?: string | null;
   focused_app?: FocusedAppInfo | null;
   is_default?: boolean;
+  host_platform?: "linux" | "macos";
 }
 export type ServerState = StateMessage;
 export type ServerBrightness = BrightnessMessage;

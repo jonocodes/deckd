@@ -514,15 +514,16 @@ async def _text_paste(text: str, ctx: ActionContext, restore_clipboard: bool,
     if sink is not None:
         from .input import parse_key_combo
 
-        ctrlv = parse_key_combo("ctrl+v")
+        # Cmd+V on macOS, Ctrl+V elsewhere (#251).
+        paste = parse_key_combo("primary+v")
         try:
-            sink.emit_key(ctrlv)
+            sink.emit_key(paste)
         except PermissionDenied:
             # Refused (#196): nothing was pasted, so put the user's clipboard
             # back now (no delay needed) before the refusal reaches the toast.
             await _restore_clipboard(previous, copy_tool, restore_clipboard, paste_tool, 0)
             raise
-        log.info("[text paste] pasted %d chars via ctrl+v", len(text))
+        log.info("[text paste] pasted %d chars via primary+v", len(text))
     else:
         log.info("[text paste log] text=%r (no sink wired)", text)
 

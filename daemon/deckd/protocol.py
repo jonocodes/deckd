@@ -98,6 +98,11 @@ class DeckMessage(BaseModel):
     # deck happens to be the default — a pin means "frozen, don't report
     # what's underneath".
     is_default: bool = False
+    # The OS the daemon runs on (#251). The client's key-hint caption reads
+    # it to show a deck's ``primary`` modifier as Ctrl or Cmd, the way the
+    # daemon will actually send it. Defaults to linux so a frame from an
+    # older daemon reads as before.
+    host_platform: Literal["linux", "macos"] = "linux"
 
 
 class StateMessage(BaseModel):

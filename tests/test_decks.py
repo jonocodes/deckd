@@ -1006,23 +1006,26 @@ def test_shipping_gimp_deck_claims_every_gimp_identity(
     assert resolve_deck(store, app).display_name == "GIMP"
 
 
-def test_macos_gimp_deck_is_the_linux_deck_with_cmd_for_ctrl() -> None:
-    # GIMP binds <Primary> to Ctrl on Linux and Cmd on macOS; everything
-    # else (tool letters, [ ], tab) is the same. The Mac overlay has to
-    # carry a full copy, so pin the two together.
-    linux = load_deck(REPO_DECKS_DIR / "gimp.yaml")
-    mac = load_deck(REPO_MACOS_OVERLAY_DIR / "gimp.yaml")
-    expected = [
-        w.model_copy(
-            update={"action": w.action.model_copy(update={"key": w.action.key.replace("ctrl+", "super+")})}
-        )
-        if w.action and w.action.key
-        else w
-        for w in linux.widgets
-    ]
-    assert mac.widgets == expected
-    assert mac.match == linux.match
-    assert not any(w.action and w.action.key and "ctrl" in w.action.key for w in mac.widgets)
+def test_gimp_deck_serves_macos_without_a_copy() -> None:
+    # GIMP binds <Primary> to Ctrl on Linux and Cmd on macOS, which is what
+    # primary+ sends (#251), so one deck covers both. A raw ctrl+ or super+
+    # here would be wrong on one of the two.
+    deck = load_deck(REPO_DECKS_DIR / "gimp.yaml")
+    keys = [w.action.key for w in deck.widgets if w.action and w.action.key]
+    assert any(k.startswith("primary+") for k in keys)
+    assert not any(m in k for k in keys for m in ("ctrl", "super", "meta"))
+    assert not (REPO_MACOS_OVERLAY_DIR / "gimp.yaml").exists()
+
+
+def test_macos_firefox_deck_differs_only_in_back_and_forward() -> None:
+    # The overlay replaces the whole deck, so the Mac copy must carry
+    # everything. Only back/forward really differ (alt+arrow vs Cmd+[ ]);
+    # the rest is primary+ in both, so pin the copies together.
+    linux = {w.id: w for w in load_deck(REPO_DECKS_DIR / "firefox.yaml").widgets}
+    mac = {w.id: w for w in load_deck(REPO_MACOS_OVERLAY_DIR / "firefox.yaml").widgets}
+    assert linux.keys() == mac.keys()
+    differ = {i for i in linux if linux[i] != mac[i]}
+    assert differ == {"back", "forward"}
 
 
 def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:

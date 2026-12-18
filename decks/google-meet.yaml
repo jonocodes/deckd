@@ -29,7 +29,7 @@ widgets:
       name: mic
     color: "#00897b"
     action:
-      key: "ctrl+d"
+      key: "primary+d"
   - id: toggle-camera
     kind: button
     label: Camera
@@ -37,7 +37,7 @@ widgets:
       source: lucide
       name: video
     action:
-      key: "ctrl+e"
+      key: "primary+e"
   - id: raise-hand
     kind: button
     label: Raise Hand

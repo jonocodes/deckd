@@ -520,6 +520,39 @@ async def test_press_text_paste_writes_clipboard_and_sends_ctrl_v(
     assert len(ctrlv) == 1
 
 
+async def test_press_text_paste_sends_cmd_v_on_macos(
+    monkeypatch: pytest.MonkeyPatch, as_macos: None,
+) -> None:
+    """On a Mac the paste lands with Cmd+V, not Ctrl+V (#251)."""
+    import deckd.actions as actions_mod
+    from unittest.mock import AsyncMock
+
+    async def fake_exec(*args, stdin=None, stdout=None, stderr=None,
+                         start_new_session=False):
+        mock = AsyncMock()
+        mock.stdin = AsyncMock() if stdin is not None else None
+        mock.stdout = AsyncMock() if stdout is not None else None
+        if mock.stdout is not None:
+            mock.stdout.communicate = AsyncMock(return_value=(b"", None))
+        mock.communicate = AsyncMock(return_value=(b"", None))
+        mock.wait = AsyncMock()
+        return mock
+
+    monkeypatch.setattr(actions_mod.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(actions_mod.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    key_sink = FakePointerSink()
+    widget = Widget(
+        id="text-btn",
+        kind="button",
+        action=Action(text="hello", text_mode="paste", restore_clipboard=False),
+    )
+    await run_action(widget, _ctx_key_sink(key_sink))
+
+    key_events = [e for e in key_sink.events if e["type"] == "key"]
+    assert [e["keycodes"] for e in key_events] == [[125, 47]]  # super+v
+
+
 async def test_press_text_paste_refused_still_restores_clipboard(
     monkeypatch: pytest.MonkeyPatch, as_linux: None,
 ) -> None:

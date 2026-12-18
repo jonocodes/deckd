@@ -16,6 +16,7 @@ from deckd.input import (
     LoggingKeySink,
     LoggingScrollSink,
     name_from_keycode,
+    parse_key_combo,
     text_to_combos,
 )
 
@@ -193,3 +194,22 @@ def test_build_sinks_warning_carries_the_hint(
     with caplog.at_level(logging.WARNING, logger="deckd"):
         main_mod._build_sinks()
     assert "install-system-integration" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# ``primary`` modifier (#251): Ctrl on Linux, Cmd on macOS
+# ---------------------------------------------------------------------------
+
+
+def test_primary_is_ctrl_on_linux(as_linux: None) -> None:
+    assert parse_key_combo("primary+z") == parse_key_combo("ctrl+z")
+    assert parse_key_combo("primary+shift+e") == parse_key_combo("ctrl+shift+e")
+
+
+def test_primary_is_cmd_on_macos(as_macos: None) -> None:
+    assert parse_key_combo("primary+z") == parse_key_combo("super+z")
+    assert parse_key_combo("primary+shift+e") == parse_key_combo("super+shift+e")
+
+
+def test_primary_is_case_insensitive(as_linux: None) -> None:
+    assert parse_key_combo("Primary+Z") == parse_key_combo("ctrl+z")
