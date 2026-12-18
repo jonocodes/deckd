@@ -15,13 +15,26 @@ match:
   - gimp
   - gimp-2.10
 display_name: GIMP
+overflow: shrink-to-fit
 theme: "#5c5543"
 icon:
   source: simple-icons
   name: gimp
-# Widgets reflow in list order (ADR-0010): history and brush controls first,
-# then the tools, then view / selection / file.
+# Widgets reflow in list order (ADR-0010). shrink-to-fit trades cell size
+# for count, so a phone shows the whole deck rather than the first ~14.
 widgets:
+  # Tool buttons (move, rect-select, crop, paintbrush, … color-picker) each
+  # stand for one slot in GIMP's toolbox. On Linux each follows its slot
+  # (ADR-0015): it lights up while that tool is active, and when you switch a
+  # slot to another tool in GIMP (hold the toolbox button, or press the
+  # tool's key) the button switches to that face. ``control`` globs match the
+  # toolbox's own labels ("Pencil Tool: …"), read over the accessibility bus;
+  # ``scripts/probe_app_state.py`` lists them. Foreground Select and
+  # Perspective Clone have no default shortcut, so they aren't variants: with
+  # one of them on a slot, that button shows its default face, unlit. On
+  # macOS the buttons are static.
+  #
+  # The most used come first, so they stay on screen on a phone.
   - id: undo
     kind: button
     icon: {source: lucide, name: undo-2}
@@ -32,36 +45,6 @@ widgets:
     icon: {source: lucide, name: redo-2}
     color: "#1e3a8a"
     action: {key: "primary+y"}
-  - id: brush-smaller
-    kind: button
-    label: Brush −
-    icon: {source: lucide, name: circle-minus}
-    action: {key: "["}
-  - id: brush-bigger
-    kind: button
-    label: Brush +
-    icon: {source: lucide, name: circle-plus}
-    action: {key: "]"}
-  - id: swap-colors
-    kind: button
-    label: Swap FG/BG
-    icon: {source: lucide, name: arrow-left-right}
-    action: {key: "x"}
-  - id: default-colors
-    kind: button
-    label: Default colors
-    icon: {source: lucide, name: contrast}
-    action: {key: "d"}
-
-  # Tools: one button per slot in GIMP's toolbox, in toolbox order. On Linux
-  # each button follows its slot (ADR-0015): it lights up while that tool is
-  # active, and when you switch a slot to another tool in GIMP (hold the
-  # toolbox button, or press the tool's key) the button switches to that
-  # face. ``control`` globs match the toolbox's own labels ("Pencil Tool: …"),
-  # read over the accessibility bus; ``scripts/probe_app_state.py`` lists
-  # them. Foreground Select and Perspective Clone have no default shortcut,
-  # so they aren't variants: with one of them on a slot, that button shows
-  # its default face, unlit. On macOS the buttons are static.
   - id: move
     kind: button
     label: Move
@@ -78,6 +61,70 @@ widgets:
     control: "Rectangle Select Tool*"
     variants:
       - {control: "Ellipse Select Tool*", label: Ellipse, icon: {source: lucide, name: circle-dashed}, action: {key: "e"}}
+  - id: crop
+    kind: button
+    label: Crop
+    icon: {source: lucide, name: crop}
+    action: {key: "shift+c"}
+    control: "Crop Tool*"
+  - id: paintbrush
+    kind: button
+    label: Paintbrush
+    icon: {source: lucide, name: paintbrush}
+    action: {key: "p"}
+    control: "Paintbrush Tool*"
+    variants:
+      - {control: "Pencil Tool*", label: Pencil, icon: {source: lucide, name: pencil}, action: {key: "n"}}
+      - {control: "Airbrush Tool*", label: Airbrush, icon: {source: lucide, name: spray-can}, action: {key: "a"}}
+      - {control: "Ink Tool*", label: Ink, icon: {source: lucide, name: pen-tool}, action: {key: "k"}}
+      - {control: "MyPaint Brush Tool*", label: MyPaint, icon: {source: lucide, name: brush}, action: {key: "y"}}
+  - id: eraser
+    kind: button
+    label: Eraser
+    icon: {source: lucide, name: eraser}
+    action: {key: "shift+e"}
+    control: "Eraser Tool*"
+  - id: brush-bigger
+    kind: button
+    label: Brush +
+    icon: {source: lucide, name: circle-plus}
+    action: {key: "]"}
+  - id: brush-smaller
+    kind: button
+    label: Brush −
+    icon: {source: lucide, name: circle-minus}
+    action: {key: "["}
+  - id: bucket-fill
+    kind: button
+    label: Fill
+    icon: {source: lucide, name: paint-bucket}
+    action: {key: "shift+b"}
+    control: "Bucket Fill Tool*"
+    variants:
+      - {control: "Gradient Tool*", label: Gradient, icon: {source: lucide, name: blend}, action: {key: "g"}}
+  # GIMP binds zoom in to "+" (shift+= on a US layout) and zoom out to "-".
+  - id: zoom-in
+    kind: button
+    label: Zoom in
+    icon: {source: lucide, name: zoom-in}
+    action: {key: "shift+equal"}
+  - id: zoom-out
+    kind: button
+    label: Zoom out
+    icon: {source: lucide, name: zoom-out}
+    action: {key: "minus"}
+
+  # Colours and the rest of the toolbox
+  - id: swap-colors
+    kind: button
+    label: Swap FG/BG
+    icon: {source: lucide, name: arrow-left-right}
+    action: {key: "x"}
+  - id: default-colors
+    kind: button
+    label: Default colors
+    icon: {source: lucide, name: contrast}
+    action: {key: "d"}
   - id: free-select
     kind: button
     label: Free select
@@ -94,12 +141,6 @@ widgets:
     control: "Fuzzy Select Tool*"
     variants:
       - {control: "Select by Color Tool*", label: By color, icon: {source: lucide, name: swatch-book}, action: {key: "shift+o"}}
-  - id: crop
-    kind: button
-    label: Crop
-    icon: {source: lucide, name: crop}
-    action: {key: "shift+c"}
-    control: "Crop Tool*"
   - id: transform
     kind: button
     label: Transform
@@ -122,31 +163,6 @@ widgets:
     control: "Warp Transform*"
     variants:
       - {control: "Cage Transform*", label: Cage, icon: {source: lucide, name: vector-square}, action: {key: "shift+g"}}
-  - id: bucket-fill
-    kind: button
-    label: Fill
-    icon: {source: lucide, name: paint-bucket}
-    action: {key: "shift+b"}
-    control: "Bucket Fill Tool*"
-    variants:
-      - {control: "Gradient Tool*", label: Gradient, icon: {source: lucide, name: blend}, action: {key: "g"}}
-  - id: paintbrush
-    kind: button
-    label: Paintbrush
-    icon: {source: lucide, name: paintbrush}
-    action: {key: "p"}
-    control: "Paintbrush Tool*"
-    variants:
-      - {control: "Pencil Tool*", label: Pencil, icon: {source: lucide, name: pencil}, action: {key: "n"}}
-      - {control: "Airbrush Tool*", label: Airbrush, icon: {source: lucide, name: spray-can}, action: {key: "a"}}
-      - {control: "Ink Tool*", label: Ink, icon: {source: lucide, name: pen-tool}, action: {key: "k"}}
-      - {control: "MyPaint Brush Tool*", label: MyPaint, icon: {source: lucide, name: brush}, action: {key: "y"}}
-  - id: eraser
-    kind: button
-    label: Eraser
-    icon: {source: lucide, name: eraser}
-    action: {key: "shift+e"}
-    control: "Eraser Tool*"
   - id: clone
     kind: button
     label: Clone
@@ -194,7 +210,7 @@ widgets:
   - id: zoom-100
     kind: button
     label: "100%"
-    icon: {source: lucide, name: zoom-in}
+    icon: {source: lucide, name: scan-search}
     action: {key: "1"}
   - id: hide-docks
     kind: button
