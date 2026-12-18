@@ -33,7 +33,7 @@ import {
 import type { CSSProperties } from "react";
 import { useWakeLock } from "./wake-lock";
 import { useFullscreen } from "./fullscreen";
-import { getDemoDeck, getDemoView, getDemoMediaStates, MEDIA_DEMO_STATES, METER_DEMO_SEEDS, EDITOR_DEMO_DECKS } from "./demo";
+import { getDemoDeck, getDemoView, getDemoMediaStates, getDemoWidgetState, MEDIA_DEMO_STATES, METER_DEMO_SEEDS, EDITOR_DEMO_DECKS } from "./demo";
 import { usePlaygroundDaemon } from "./playground/usePlaygroundDaemon";
 import { Icon } from "./Icon";
 import type { JogHandle } from "./JogStrip";
@@ -140,7 +140,12 @@ export function App() {
   const onDeck = useCallback((m: ServerDeck) => setDeck(m), []);
   // App-mirrored button faces (ADR-0015). Keyed by deck so a late frame for
   // the deck we just left never restyles the new one.
-  const [widgetFaces, setWidgetFaces] = useState<WidgetFaces | null>(null);
+  // A demo starts from its seeded faces (the GIMP tool in use), since there's
+  // no daemon to send them.
+  const [widgetFaces, setWidgetFaces] = useState<WidgetFaces | null>(() => {
+    const seeded = getDemoWidgetState();
+    return seeded ? facesFromMessage(seeded) : null;
+  });
   const onWidgetState = useCallback((m: ServerWidgetState) => setWidgetFaces(facesFromMessage(m)), []);
   // Track every sensor source the active deck references (from ``meter``
   // widgets and each ``stats`` widget's metrics) so the meter store can drop
