@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 ICON_EXTENSIONS = (".svg", ".png")
 CONTENT_TYPES = {".svg": "image/svg+xml", ".png": "image/png"}
@@ -48,6 +50,36 @@ class DesktopApp:
     id: str
     name: str
     icon: Path
+
+
+class AppEntry(Protocol):
+    @property
+    def id(self) -> str: ...
+    @property
+    def name(self) -> str: ...
+
+
+class AppIconIndex(Protocol):
+    """What the server needs from an icon index (Linux or macOS).
+
+    Both methods may block on filesystem work (and, on macOS, icon
+    conversion), so the server calls them off the event loop.
+    """
+
+    def apps(self) -> Sequence[AppEntry]: ...
+
+    def icon_path(self, app_id: str, /) -> Path | None: ...
+
+
+def default_icon_index(platform: str | None = None) -> AppIconIndex:
+    """The host's icon index: installed ``.app`` bundles on macOS, XDG
+    ``.desktop`` entries everywhere else."""
+    platform = sys.platform if platform is None else platform
+    if platform == "darwin":
+        from .mac_app_icons import MacAppIconIndex
+
+        return MacAppIconIndex()
+    return DesktopIconIndex()
 
 
 def default_data_dirs(
