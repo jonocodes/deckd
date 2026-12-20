@@ -1354,9 +1354,13 @@ the deck + per-row `media_state` frames), so a phone that joins
 while a track is already playing tints immediately rather than
 waiting for the next boundary transition. On platforms without an
 `MprisBackend` (macOS today, or any install without the `[dbus]`
-extra) the icon stays in the default outlined state; if a loaded deck
-uses `nowplaying`, the connect snapshot still arrives, carrying
-`supported: false` (see below), so the view can say why it's empty.
+extra) what happens depends on the loaded decks. If one uses
+`nowplaying`, the connect snapshot still arrives, carrying
+`available: false, supported: false`, so the chrome `now playing`
+button is **hidden** (it could never do anything here); a session
+already on the `/now-playing` route reads "now playing: unsupported on
+this platform" (see below). If no deck uses `nowplaying`, no frame is
+sent and the button stays in the default outlined state.
 
 #### What the view shows
 
@@ -1674,7 +1678,10 @@ right now," which the user can change. It does not apply when the host
 can't run MPRIS at all: there the daemon sends `supported: false` on
 the `chrome_media` frame and the view says **"now playing: unsupported
 on this platform"** regardless of `empty_state`, because collapsing to
-a blank screen would answer the user's question with silence. macOS is
+a blank screen would answer the user's question with silence. The same
+frame carries `available: false`, so the chrome `now playing` button is
+hidden; the message is what a session already on `/now-playing` (a
+bookmark, or a reload) sees. macOS is
 the case today (no session bus, and no `[dbus]` extra —
 [#56](https://github.com/jonocodes/deckd/issues/56)); so is Linux
 without the `[dbus]` extra.
