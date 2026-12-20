@@ -11,8 +11,8 @@ this table exists to make drift between backends visible at a glance.
 > disagrees with `capabilities()`, the code wins — and that disagreement is a
 > bug (it's how #133 was found). `tests/test_platform_parity.py` enforces
 > the rows for the flags it gates (its `_GATED_CAPABILITIES`): today the
-> three compositor-axis rows (`watch_active_app`, `watch_windows`,
-> `raise_window`) and the session-state pair (`session_lock`,
+> four compositor-axis rows (`watch_active_app`, `watch_windows`,
+> `raise_window`, `raise_app`) and the session-state pair (`session_lock`,
 > `session_blank`, #160). It parses this table and asserts each of those
 > rows matches every backend's `capabilities()` — so drift fails CI
 > (#136). A row is checked when its label names a gated flag in
@@ -26,7 +26,7 @@ this table exists to make drift between backends visible at a glance.
 | Window enumeration (`watch_windows`) | ✓ extension `ListWindows` | ✓ KWin script pushes `UpdateWindowList` → daemon `ListWindows` (#133) | ✗ | ✓ Quartz `CGWindowList` — on-screen windows only (none minimised or on another Space), topmost-first stacking order, no `pid`; rows label by app name (titles need Screen Recording) |
 | Raise window (`raise_window`) | ✓ extension `RaiseWindow` (#127) | ✓ daemon enqueues → KWin script `QTimer`-polls `DrainPendingRaises`, sets `workspace.activeWindow` (#133) | ✗ | ✓ AppKit + Accessibility (AX half needs the grant) |
 | Window row → deck match (icon / display name) | ✓ `wm_class` matches the deck token | ✓ `resourceClass` → `wm_class`, `desktopFileName` → `sandboxed_app_id` (#133) | n/a | ✓ identity matching is case-insensitive (#140), so `CGWindowList`'s `Firefox` matches the `firefox` token |
-| Raise app (`raise:`) | ✓ extension `RaiseApp` (#137) | ✓ daemon matches identity in its cached list, enqueues the winner (#133) | ✗ | ✗ |
+| Raise app (`raise_app`, the `raise:` action) | ✓ extension `RaiseApp` (#137) | ✓ daemon matches identity in its cached list, enqueues the winner (#133) | ✗ | ✓ matches localized name / bundle id / executable among regular apps, `NSRunningApplication` activate — no Accessibility needed; whole app comes forward, not a specific window |
 | Session lock awareness (`session_lock`) | ✓ `login1` session `LockedHint` (system bus, cross-DE signal) | ✗ follow-up — plugs into the `watch_session_state` seam | ✗ | ✓ Quartz `CGSessionCopyCurrentDictionary` poll: `CGSSessionScreenIsLocked`, or another user at the console (fast user switch) — no permission grant ([#161](https://github.com/jonocodes/deckd/issues/161)). Read live on a locked Mac 2026-12-20 (macOS 26.6.2); the unlock transition is unverified |
 | Session blank awareness (`session_blank`) | ✓ `org.gnome.ScreenSaver.GetActive` poll | ✗ (`org.freedesktop.ScreenSaver` would be the source — follow-up) | ✗ | ✓ display sleep: every online display `CGDisplayIsAsleep` (#161, #26). A screensaver over an awake display isn't detected. Read live 2026-12-20 (display asleep); the wake transition is unverified |
 | MPRIS media (chrome media icon + `nowplaying`) | ✓ session-bus MPRIS | ✓ | ✓ | ✗ — no session bus, and `setup-macos` skips the `[dbus]` extra; with a `nowplaying` deck loaded the daemon sends `chrome_media {available: false, supported: false}`, so the chrome `now playing` button is hidden and the `/now-playing` route says "unsupported on this platform". A MediaRemote-based equivalent is [#56](https://github.com/jonocodes/deckd/issues/56) |

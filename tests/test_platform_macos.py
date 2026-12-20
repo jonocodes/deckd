@@ -196,6 +196,7 @@ def test_mac_focus_backend_advertises_window_surfaces() -> None:
             "raise_window",
             "session_lock",
             "session_blank",
+            "raise_app",
         }
     )
 
@@ -396,3 +397,205 @@ def test_terminal_name_names_the_enclosing_app_bundle(monkeypatch) -> None:
         pm.sys, "executable", "/Applications/deckd.app/Contents/MacOS/deckd"
     )
     assert pm._terminal_name() == "deckd.app"
+
+
+# ---------------------------------------------------------------------------
+# raise_app (the ``raise:`` action) — fake AppKit, no real activation
+# ---------------------------------------------------------------------------
+
+_REGULAR, _ACCESSORY = 0, 1
+
+
+class _FakeURL:
+    def __init__(self, path: str) -> None:
+        self._path = path
+
+    def lastPathComponent(self) -> str:
+        return self._path.rsplit("/", 1)[-1]
+
+
+class _FakeRunningApp:
+    def __init__(
+        self,
+        name,
+        bundle_id,
+        executable,
+        *,
+        policy=_REGULAR,
+        hidden=False,
+        terminated=False,
+        activates=True,
+    ) -> None:
+        self._name = name
+        self._bundle_id = bundle_id
+        self._executable = executable
+        self._policy = policy
+        self._hidden = hidden
+        self._terminated = terminated
+        self._activates = activates
+        self.activated_with: list[int] = []
+        self.unhidden = False
+
+    def localizedName(self):
+        return self._name
+
+    def bundleIdentifier(self):
+        return self._bundle_id
+
+    def executableURL(self):
+        return _FakeURL(self._executable) if self._executable else None
+
+    def activationPolicy(self):
+        return self._policy
+
+    def isTerminated(self):
+        return self._terminated
+
+    def isHidden(self):
+        return self._hidden
+
+    def unhide(self):
+        self.unhidden = True
+        return True
+
+    def activateWithOptions_(self, options):
+        self.activated_with.append(options)
+        return self._activates
+
+
+class _FakeRunLoop:
+    def __init__(self, appkit) -> None:
+        self._appkit = appkit
+
+    def runMode_beforeDate_(self, mode, date):
+        self._appkit.pumps.append((mode, date))
+        return True
+
+
+def _fake_appkit(apps, *, main_thread=True):
+    from types import SimpleNamespace
+
+    appkit = SimpleNamespace(
+        NSApplicationActivationPolicyRegular=_REGULAR,
+        NSApplicationActivateIgnoringOtherApps=2,
+        NSDefaultRunLoopMode="kCFRunLoopDefaultMode",
+        pumps=[],
+    )
+    appkit.NSWorkspace = SimpleNamespace(
+        sharedWorkspace=lambda: SimpleNamespace(runningApplications=lambda: list(apps))
+    )
+    appkit.NSThread = SimpleNamespace(isMainThread=lambda: main_thread)
+    appkit.NSRunLoop = SimpleNamespace(mainRunLoop=lambda: _FakeRunLoop(appkit))
+    appkit.NSDate = SimpleNamespace(distantPast=lambda: "distantPast")
+    return appkit
+
+
+def _thunderbird(**kw):
+    return _FakeRunningApp(
+        "Thunderbird",
+        "org.mozilla.thunderbird",
+        "/Applications/Thunderbird.app/Contents/MacOS/thunderbird",
+        **kw,
+    )
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        "Thunderbird",  # localized name
+        "thunderbird",  # casefolded name / executable / bundle-id short name
+        "org.mozilla.thunderbird",  # full bundle id
+        "ORG.MOZILLA.THUNDERBIRD",
+    ],
+)
+async def test_raise_app_activates_the_matching_regular_app(monkeypatch, identity) -> None:
+    import deckd.platform_macos as mac
+
+    other = _FakeRunningApp("Finder", "com.apple.finder", "/System/Finder")
+    target = _thunderbird()
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([other, target]))
+
+    assert await MacFocusBackend().raise_app(identity) is True
+    assert target.activated_with == [2]
+    assert other.activated_with == []
+
+
+async def test_raise_app_matches_the_executable_name(monkeypatch) -> None:
+    """Deck tokens on macOS are System Events process names, which can
+    differ from the localized name (e.g. ``code`` vs "Visual Studio Code")."""
+    import deckd.platform_macos as mac
+
+    target = _FakeRunningApp(
+        "Visual Studio Code", "com.microsoft.VSCode", "/Applications/VS.app/Contents/MacOS/Electron"
+    )
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([target]))
+
+    assert await MacFocusBackend().raise_app("electron") is True
+    assert target.activated_with == [2]
+
+
+async def test_raise_app_returns_false_when_nothing_matches(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    other = _FakeRunningApp("Finder", "com.apple.finder", "/System/Finder")
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([other]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is False
+    assert other.activated_with == []
+
+
+async def test_raise_app_skips_helpers_and_terminated_apps(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    helper = _thunderbird(policy=_ACCESSORY)
+    dead = _thunderbird(terminated=True)
+    live = _thunderbird()
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([helper, dead, live]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is True
+    assert (helper.activated_with, dead.activated_with, live.activated_with) == ([], [], [2])
+
+
+async def test_raise_app_only_helpers_counts_as_not_found(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    helper = _thunderbird(policy=_ACCESSORY)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([helper]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is False
+
+
+async def test_raise_app_unhides_a_hidden_app(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    target = _thunderbird(hidden=True)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([target]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is True
+    assert target.unhidden is True
+
+
+async def test_raise_app_declined_activation_raises(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    target = _thunderbird(activates=False)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([target]))
+
+    with pytest.raises(mac.RaiseAppDeclined, match="thunderbird"):
+        await MacFocusBackend().raise_app("thunderbird")
+
+
+@pytest.mark.parametrize("main_thread, pumps", [(True, 1), (False, 0)])
+async def test_raise_app_pumps_the_main_run_loop_only_on_the_main_thread(
+    monkeypatch, main_thread, pumps
+) -> None:
+    """``runningApplications`` only refreshes while the main run loop
+    runs; the CLI daemon (asyncio on the main thread) must pump it once,
+    non-blocking. The menu-bar app's worker thread must not touch it."""
+    import deckd.platform_macos as mac
+
+    appkit = _fake_appkit([_thunderbird()], main_thread=main_thread)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: appkit)
+
+    await MacFocusBackend().raise_app("thunderbird")
+    assert appkit.pumps == [("kCFRunLoopDefaultMode", "distantPast")] * pumps
