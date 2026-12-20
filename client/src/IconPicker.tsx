@@ -177,7 +177,7 @@ export function IconPicker({ value, onChange, open, onClose, loadDesktopApps = f
             <div className="icon-picker-loading">Loading installed apps…</div>
           ) : activeTab === "desktop" && desktopApps?.length === 0 ? (
             <div className="icon-picker-empty">
-              No installed apps found. App icons come from the host&apos;s .desktop files (Linux).
+              No installed apps found. App icons come from the host&apos;s .desktop files (Linux) or .app bundles (macOS).
             </div>
           ) : filtered.length === 0 ? (
             <div className="icon-picker-empty">No icons match your search.</div>

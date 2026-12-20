@@ -36,7 +36,8 @@ export function loadSimpleIcons(): Promise<Map<string, SimpleIcon>> {
 }
 
 /** An installed host app the daemon can serve a ``source: desktop`` icon for
- * (issue #187). ``id`` is the desktop-file id; ``name`` its display name. */
+ * (issue #187). ``id`` is the desktop-file id (Linux) or bundle id (macOS);
+ * ``name`` its display name. */
 export type DesktopApp = { id: string; name: string };
 
 /** True when there is no daemon to ask (``?demo=`` fixtures, ``?playground``). */
