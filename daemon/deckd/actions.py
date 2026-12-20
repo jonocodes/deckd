@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal
 
@@ -79,6 +80,8 @@ async def execute(
         await _dispatch_key(action.key, ctx)
     elif action.dbus is not None:
         await _dispatch_dbus(action.dbus, ctx, widget_id=widget.id)
+    elif action.applescript is not None:
+        await _dispatch_applescript(action.applescript, widget_id=widget.id)
     elif action.raise_ is not None:
         await _dispatch_raise(action.raise_, ctx, widget_id=widget.id)
     elif action.url is not None:
@@ -335,6 +338,30 @@ async def _dispatch_dbus(
                 bus.disconnect()
             except Exception as exc:
                 log.debug("[dbus] disconnect error: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# AppleScript action dispatch
+# ---------------------------------------------------------------------------
+
+
+async def _dispatch_applescript(script: str, *, widget_id: str) -> None:
+    """Run an ``applescript:`` action; failures are logged, refusals raised.
+
+    Off macOS this logs and does nothing, the way ``dbus:`` does on an
+    install without ``dbus-fast``, so a shared deck still loads on Linux.
+    :class:`~deckd.input.PermissionDenied` propagates so the server can
+    toast the presser (#196).
+    """
+    if sys.platform != "darwin":
+        log.warning("[applescript] only runs on macOS; skipping (widget=%s)", widget_id)
+        return
+    from .applescript import AppleScriptFailed, run_applescript
+
+    try:
+        await run_applescript(script)
+    except AppleScriptFailed as exc:
+        log.warning("[applescript] %s (widget=%s)", exc, widget_id)
 
 
 # ---------------------------------------------------------------------------
@@ -689,6 +716,15 @@ async def _step_dbus(step: MacroStep, ctx: ActionContext) -> None:
             bus.disconnect()
         except Exception as exc:
             log.debug("[macro dbus] disconnect error: %s", exc)
+
+
+@_register("applescript")
+async def _step_applescript(step: MacroStep, _ctx: ActionContext) -> None:
+    if sys.platform != "darwin":
+        raise RuntimeError("applescript steps only run on macOS")
+    from .applescript import run_applescript
+
+    await run_applescript(step.value)
 
 
 @_register("url")

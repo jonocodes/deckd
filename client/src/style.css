@@ -3303,6 +3303,11 @@ img[data-icon-source="desktop"] {
   cursor: default;
 }
 
+.prop-field-textarea {
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 .prop-field-input[type="number"] {
   -moz-appearance: textfield;
 }
