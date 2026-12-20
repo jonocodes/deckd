@@ -126,7 +126,7 @@ macOS CI or locally with `DECKD_TEST_CODESIGN=1`.
 ## Linux AppImage and tarball
 
 ```sh
-just build-linux-appimage   # -> dist/deckd-<version>-<arch>.AppImage
+just build-linux-appimage   # -> dist/deckd-<version>-<arch>.AppImage (+ .zsync)
 just build-linux-tarball    # -> dist/deckd-<version>-<arch>.tar.gz
 just build-linux            # both, from one freeze
 ```
@@ -149,9 +149,17 @@ Fedora; the manylinux build passes all four.
 
 The release workflow builds and floor-tests **x86_64** and **aarch64**,
 smoke-tests each AppImage and tarball, and only once both architectures pass
-attaches both AppImages, both tarballs, and
+attaches both AppImages with their `.zsync` files, both tarballs, and
 `deckd-install-system-integration.sh` to the release. aarch64 source-builds
 `python-evdev` (there is no `evdev-binary` wheel for it).
+
+Each AppImage embeds `gh-releases-zsync` [update
+information](https://github.com/AppImage/AppImageSpec/blob/master/draft.md#update-information)
+naming the repo's latest release, so updaters find the next build's `.zsync`
+and fetch only changed blocks. It names upstream by default, a fork's CI
+build names the fork (`GITHUB_REPOSITORY`), and `DECKD_UPDATE_REPO=owner/repo`
+overrides both. The release workflow fails if the embedded string or the
+`.zsync` header is wrong.
 
 The install helper's logic is tested without root: `DECKD_HELPER_TEST_ROOT=DIR`
 sandboxes its system paths and the user's home under `DIR` (sudo and pkexec

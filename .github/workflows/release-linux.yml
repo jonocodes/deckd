@@ -108,6 +108,14 @@ jobs:
       - name: Smoke-test the AppImage
         run: APPIMAGE_EXTRACT_AND_RUN=1 dist/deckd-*.AppImage --help >/dev/null
 
+      - name: Check update information
+        run: |
+          app="$(ls dist/deckd-*.AppImage)"
+          got="$(readelf --string-dump=.upd_info "$app")"
+          echo "$got"
+          echo "$got" | grep -qF "gh-releases-zsync|${GITHUB_REPOSITORY%%/*}|${GITHUB_REPOSITORY#*/}|latest|deckd-*-${{ matrix.arch }}.AppImage.zsync"
+          grep -aqxF "Filename: $(basename "$app")" "$app.zsync"
+
       # The install helper extracts its assets with `--appimage-extract`, and
       # falls back to this launcher flag when a binfmt wrapper intercepts the
       # AppImage first. Exercise the fallback so a release can't ship without
@@ -176,6 +184,7 @@ jobs:
           name: deckd-linux-${{ matrix.arch }}
           path: |
             dist/deckd-*.AppImage
+            dist/deckd-*.AppImage.zsync
             dist/deckd-*.tar.gz
             dist/deckd-install-system-integration.sh
           if-no-files-found: error
@@ -197,7 +206,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Attach the AppImages and tarballs to the release
+      - name: Attach the AppImages (+ .zsync) and tarballs to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -209,5 +218,5 @@ jobs:
             || gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --generate-notes $pre \
             || gh release view "$RELEASE_TAG" >/dev/null
           gh release upload "$RELEASE_TAG" \
-            dist/deckd-*.AppImage dist/deckd-*.tar.gz \
+            dist/deckd-*.AppImage dist/deckd-*.AppImage.zsync dist/deckd-*.tar.gz \
             dist/deckd-install-system-integration.sh --clobber
