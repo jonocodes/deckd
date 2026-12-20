@@ -31,6 +31,8 @@ Capability matrix (sketch):
   | mouse drag (held-button)    | yes    | PyObjC Quartz LeftMouseDragged |
   | high-res wheel scroll       | yes    | PyObjC ``Quartz.CGEvent-     |
   |                             |        | CreateScrollWheelEvent``     |
+  | session lock / display sleep| yes    | ``CGSessionCopyCurrent-      |
+  |                             |        | Dictionary`` + display sleep |
   +-----------------------------+--------+------------------------------+
 
 The Linux ``UinputSink`` covers the same wire protocol but emits Linux
@@ -48,13 +50,20 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from types import ModuleType
 from typing import Any
 
 from .macos_app import BUNDLE_ID, GRANT_ACCESSIBILITY_TITLE
 from .input import MODIFIER_MAP, KeySink, PermissionDenied, ScrollSink, name_from_keycode
-from .platform import AppInfo, PlatformBackend, RaiseWindowFailed, WindowInfo, _run
+from .platform import (
+    AppInfo,
+    PlatformBackend,
+    RaiseWindowFailed,
+    SessionState,
+    WindowInfo,
+    _run,
+)
 from .protocol import HealthIssue
 
 log = logging.getLogger("deckd.platform_macos")
@@ -469,7 +478,17 @@ class MacFocusBackend(PlatformBackend):
     _app_name: str | None = None
 
     def capabilities(self) -> frozenset[str]:
-        return frozenset({"watch_active_app", "watch_windows", "raise_window"})
+        # ``session_lock`` / ``session_blank`` (#161): both halves come from
+        # Quartz with no permission grant -- see :meth:`watch_session_state`.
+        return frozenset(
+            {
+                "watch_active_app",
+                "watch_windows",
+                "raise_window",
+                "session_lock",
+                "session_blank",
+            }
+        )
 
     def health_issues(self) -> list[HealthIssue]:
         """Report missing Accessibility (#195) and Automation (#196) grants.
@@ -591,12 +610,104 @@ class MacFocusBackend(PlatformBackend):
                 raise
             raise RaiseWindowFailed(window_id) from exc
 
+    async def watch_session_state(
+        self, *, interval_s: float = 2.0
+    ) -> AsyncIterator[SessionState]:
+        """Poll the session's lock + display-sleep state; yield on change (#161).
+
+        Mirrors the GNOME backend's poll (same cadence, same failure
+        model): one cheap Quartz read per tick, off the event loop via
+        :func:`asyncio.to_thread`. No permission grant is needed, unlike
+        injection. The push alternative (``com.apple.screenIsLocked`` on
+        ``NSDistributedNotificationCenter``) needs a live ``CFRunLoop``,
+        which costs more to bridge into asyncio than a 2 s poll saves.
+
+        A failing read (no Quartz, no window-server session -- e.g. the
+        daemon started over ssh) is logged once at warning and the
+        watcher keeps polling, so it self-heals and never strands the
+        client in a lock view: no snapshot means no ``state`` frame.
+        """
+        last: SessionState | None = None
+        warned = False
+        while True:
+            try:
+                state: SessionState | None = await asyncio.to_thread(
+                    _read_session_state, self._quartz()
+                )
+            except Exception as exc:
+                if not warned:
+                    warned = True
+                    log.warning(
+                        "macOS session-state read failed (%s); lock/sleep "
+                        "awareness is off until it succeeds", exc,
+                    )
+                else:
+                    log.debug("macOS watch_session_state: %s", exc)
+                state = None
+            if state is not None and state != last:
+                last = state
+                yield state
+            await asyncio.sleep(interval_s)
+
     @staticmethod
     def _quartz() -> Any:
         quartz, available = _load_quartz()
         if not available or quartz is None:
             raise RuntimeError("PyObjC Quartz is required for macOS window enumeration")
         return quartz
+
+
+# ---------------------------------------------------------------------------
+# Session lock / display sleep (#161, #26)
+# ---------------------------------------------------------------------------
+
+# Literal key names (not the PyObjC constants) so the pure mapper runs
+# without Quartz. ``kCGSessionOnConsoleKey``'s *value* carries the extra
+# "S" -- that is the key the dictionary actually uses.
+_CG_SCREEN_IS_LOCKED = "CGSSessionScreenIsLocked"
+_CG_ON_CONSOLE = "kCGSSessionOnConsoleKey"
+
+# Upper bound for ``CGGetOnlineDisplayList``; far beyond any real desk.
+_MAX_DISPLAYS = 32
+
+
+def _session_state_from_cg(
+    session: Mapping[str, Any], displays_asleep: Sequence[bool]
+) -> SessionState:
+    """Map a ``CGSessionCopyCurrentDictionary`` dict + per-display sleep
+    flags to deckd's two-state :class:`SessionState`.
+
+    - ``locked``: ``CGSSessionScreenIsLocked`` is true (the key is
+      *absent* while unlocked), or ``kCGSSessionOnConsoleKey`` is
+      explicitly false -- fast user switching put another user at the
+      console, so nothing deckd does reaches a screen and the
+      command-execution gate has to hold just the same. An absent
+      console key reads as on-console (never lock on missing data).
+    - ``blanked``: every online display is asleep. No displays at all
+      (headless) is *not* blanked -- nothing to observe. A screensaver
+      over an awake display is not detected; with "require password"
+      set it shows up as ``locked`` anyway.
+    """
+    locked = bool(session.get(_CG_SCREEN_IS_LOCKED, False))
+    on_console = session.get(_CG_ON_CONSOLE)
+    if on_console is not None and not bool(on_console):
+        locked = True
+    blanked = bool(displays_asleep) and all(displays_asleep)
+    return SessionState(locked=locked, blanked=blanked)
+
+
+def _read_session_state(quartz: Any) -> SessionState:
+    """One blocking Quartz read (call via :func:`asyncio.to_thread`)."""
+    session = quartz.CGSessionCopyCurrentDictionary()
+    if session is None:
+        # No window-server session for this process (ssh, launchd
+        # daemon context): we can't tell, so don't claim anything.
+        raise RuntimeError("CGSessionCopyCurrentDictionary returned None")
+    err, displays, count = quartz.CGGetOnlineDisplayList(_MAX_DISPLAYS, None, None)
+    if err != 0:
+        raise RuntimeError(f"CGGetOnlineDisplayList failed: {err}")
+    asleep = [bool(quartz.CGDisplayIsAsleep(d)) for d in list(displays or ())[:count]]
+    return _session_state_from_cg(session, asleep)
 
 
 def _ax_trusted() -> bool | None:

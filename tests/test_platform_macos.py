@@ -190,7 +190,13 @@ def test_cg_window_payload_maps_to_window_info() -> None:
 
 def test_mac_focus_backend_advertises_window_surfaces() -> None:
     assert MacFocusBackend().capabilities() == frozenset(
-        {"watch_active_app", "watch_windows", "raise_window"}
+        {
+            "watch_active_app",
+            "watch_windows",
+            "raise_window",
+            "session_lock",
+            "session_blank",
+        }
     )
 
 
