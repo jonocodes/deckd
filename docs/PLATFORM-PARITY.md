@@ -35,7 +35,7 @@ this table exists to make drift between backends visible at a glance.
 | `dbus:` action | ✓ | ✓ | ✓ | ✗ — a Mac has no GNOME/KDE services to call |
 | Typed text (`text:`, #81) | ✓ simulate via `uinput`; paste via `wl-copy` / `xclip` / `xsel` + Ctrl+V | ✓ same | ✓ same | ◑ unverified on hardware — simulate is one `osascript keystroke` per character; paste is `pbcopy` + Cmd+V |
 | Open a URL (`url:`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `open` |
-| Open a terminal (`terminal: true`) | ✓ `$TERMINAL`, else the first of `foot` / `kitty` / `gnome-terminal` / `konsole` / `alacritty` on `PATH` | ✓ same | ✓ same | ◑ only with `$TERMINAL` set or `kitty` / `alacritty` on `PATH` — Terminal.app and iTerm aren't candidates |
+| Open a terminal (`terminal: true`) | ✓ `$TERMINAL`, else the first of `foot` / `kitty` / `gnome-terminal` / `konsole` / `alacritty` on `PATH` | ✓ same | ✓ same | ◑ only when `$TERMINAL` resolves on `PATH` or one of the Linux candidates (in practice `kitty` / `alacritty`) is on `PATH`; Terminal.app and iTerm aren't candidates |
 | App icons from the host (`icon: {source: desktop}`, #187) | ✓ XDG `.desktop` entries + `hicolor` theme | ✓ same | ✓ same | ◑ only XDG `.desktop` entries (a Nix profile, `/usr/local/share`, `XDG_DATA_DIRS`); no `.app` / `.icns` resolver, so most Mac apps have none |
 | Key injection — printable | ✓ `uinput` (evdev) | ✓ `uinput` | ✓ `uinput` | ✓ `osascript keystroke` |
 | Key injection — non-printable / special | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ◑ partial — `osascript key code` map |
@@ -87,7 +87,7 @@ The input rows were not re-run; they still date from 2026-08-06 on macOS
 |---|---|---|
 | Focus detection | machine-verified | `/diag` reports app + title |
 | Window enumeration | machine + human | 8 windows over a live `running_windows` frame; human confirms the switcher list renders |
-| Window row → deck match | unit-tested; **unverified on hardware** ([#140](https://github.com/jonocodes/deckd/issues/140)) | was broken (`Firefox` row never matched the `firefox` token; `icon: null` seen live 2026-08-06); matcher is now case-insensitive; re-read over a live `running_windows` frame on 2026-12-20 and the row carries the icon (above) |
+| Window row → deck match | unit-tested; **unverified on hardware** ([#140](https://github.com/jonocodes/deckd/issues/140)) | was broken (`Firefox` row never matched the `firefox` token; `icon: null` seen live 2026-08-06); matcher is now case-insensitive but nobody has re-read a `running_windows` frame on a Mac to confirm the row carries the icon (superseded 2026-12-20, see above) |
 | Raise window | machine-verified | raised Firefox, confirmed focus moved, restored |
 | Pointer / drag | machine-verified | exact deltas read back off the cursor; drag lock produced 1 `mousedown`, 5 held moves, 1 `mouseup` in a browser echo page |
 | Click (left / right) | machine-verified | `click` / `contextmenu` fired at the exact injected coordinates (#141) |

@@ -13,10 +13,13 @@ the code lacks, or a flag the doc marks ✗, fails here — so a capability
 change must update the table in the same PR, and dishonest advertisement
 (the #133 class) cannot merge.
 
-Scope: the capabilities gated by ``capabilities()`` — the
+Scope: the flags listed in ``_GATED_CAPABILITIES`` — the
 compositor-axis flags (``watch_active_app`` / ``watch_windows`` /
 ``raise_window``) plus the issue-#160 session-state pair
-(``session_lock`` / ``session_blank``). The input-injection rows below
+(``session_lock`` / ``session_blank``). ``raise_app`` is advertised by
+``capabilities()`` but not gated here (yet): its row label, "Raise app
+(`raise:`)", doesn't name the flag in backticks, so the row lookup
+can't find it. The input-injection rows below
 them are informational (no capability flag) and are not checked. See the
 issue's "Scope / decisions" for why. Live-bus verification of the rows is
 out of scope (that's the #129–#131 harness in ``docs/TESTING.md``); this
