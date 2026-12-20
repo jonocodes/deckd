@@ -1353,9 +1353,10 @@ A fresh session receives a snapshot frame on connect (right after
 the deck + per-row `media_state` frames), so a phone that joins
 while a track is already playing tints immediately rather than
 waiting for the next boundary transition. On platforms without an
-`MprisBackend` (macOS today) no frames are produced and the icon
-stays in the default outlined state — the same
-graceful-degradation stance the rest of the media surface takes.
+`MprisBackend` (macOS today, or any install without the `[dbus]`
+extra) the icon stays in the default outlined state; if a loaded deck
+uses `nowplaying`, the connect snapshot still arrives, carrying
+`supported: false` (see below), so the view can say why it's empty.
 
 #### What the view shows
 
@@ -1674,7 +1675,9 @@ can't run MPRIS at all: there the daemon sends `supported: false` on
 the `chrome_media` frame and the view says **"now playing: unsupported
 on this platform"** regardless of `empty_state`, because collapsing to
 a blank screen would answer the user's question with silence. macOS is
-the case today (no session bus — [#56](https://github.com/jonocodes/deckd/issues/56)).
+the case today (no session bus, and no `[dbus]` extra —
+[#56](https://github.com/jonocodes/deckd/issues/56)); so is Linux
+without the `[dbus]` extra.
 
 Row order is the order the session bus's `org.freedesktop.DBus.ListNames`
 reply reports the players — the same order GNOME Shell's quick-settings
