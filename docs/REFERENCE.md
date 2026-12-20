@@ -188,8 +188,8 @@ Primary development operations. Run `just` (no args) to list all available recip
 ### Working today
 
 - Automatic per-app decks driven by focus detection (GNOME Shell extension, KWin script, X11 `xdotool`).
-- Button widgets with `shell:`, `terminal:`, `key:`, `dbus:`, `url:`, and `text:` action primitives.
-- Macros — chain multiple steps (`key`, `shell`, `dbus`, `delay`, `url`, `text`) with optional `continue_on_error`.
+- Button widgets with `shell:`, `terminal:`, `key:`, `dbus:`, `applescript:` (macOS), `url:`, and `text:` action primitives.
+- Macros — chain multiple steps (`key`, `shell`, `dbus`, `applescript`, `delay`, `url`, `text`) with optional `continue_on_error`.
 - Client chrome: app badge, connection indicator, manual-control toggle, media icon, settings.
 - Scroll strip (persistent right-side jogstrip with release momentum, per-deck disable).
 - Manual control mode: combined trackpad + keyboard passthrough (IME → evdev).

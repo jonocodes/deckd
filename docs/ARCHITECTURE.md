@@ -86,7 +86,7 @@ graph TB
 
 1. **Deck push**: Client connects via WebSocket → daemon resolves focused app → pushes `DeckMessage` with widget grid, app badge, chrome settings. When focus changes (platform backend detects new `AppInfo`), daemon pushes a new `DeckMessage`.
 
-2. **Button press**: Client sends `press {id}` → daemon looks up widget by id in active deck → dispatches action (key, shell, dbus, terminal) via `actions.py`.
+2. **Button press**: Client sends `press {id}` → daemon looks up widget by id in active deck → dispatches action (key, shell, dbus, applescript, terminal) via `actions.py`.
 
 3. **Scroll strip**: Client sends `jog {id, delta}` on drag → daemon emits `REL_WHEEL_HI_RES` via `/dev/uinput`. On release, client sends `jog_end {id, velocity}` → daemon runs momentum decay loop.
 
@@ -136,6 +136,6 @@ Prose documentation describes intent, vocabulary, and decisions. It does not dup
 - **Flag names and defaults** — see `daemon/deckd/__main__.py` for argparse definitions; the running daemon is self-documenting via `--help`.
 - **Wire message shapes** — see `daemon/deckd/protocol.py` for the executable Pydantic models (`ServerMessage`, `ClientMessage`, and all their variants).
 - **Deck field validation** — see `daemon/deckd/decks.py` for the Pydantic models (`Deck`, `Widget`, `Action`). Valid YAML is whatever passes `Deck.model_validate()`.
-- **Action dispatch behavior** — see `daemon/deckd/actions.py`. Available primitives are `key`, `shell`, `dbus`, `terminal`, `url`, and `text`.
+- **Action dispatch behavior** — see `daemon/deckd/actions.py`. Available primitives are `key`, `shell`, `dbus`, `applescript`, `terminal`, `url`, and `text`.
 
 When in doubt, read the code. Tests (`tests/`) are the next best source — they exercise the public interfaces at the agreed seams.
