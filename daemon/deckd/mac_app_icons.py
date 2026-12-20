@@ -18,9 +18,11 @@ same interface the server consumes (``apps()`` and ``icon_path(id)``), so
 2. **Render** (lazy, at icon-request time — never during the scan; the
    server already calls this off the event loop): the bundle's
    ``CFBundleIconFile`` ``.icns`` is converted with ``sips`` to a 256 px
-   PNG. Apps whose icon only lives in ``Assets.car`` (``CFBundleIconName``),
-   or whose ``sips`` run fails, fall back to AppKit's
-   ``NSWorkspace.iconForFile_`` rendered to PNG. Results are cached in
+   PNG. Apps with an asset catalog (``Assets.car``) render through AppKit's
+   ``NSWorkspace.iconForFile_`` instead — the catalog is what Finder shows,
+   and the ``.icns`` beside it can be a blank stub (macOS 26's Books) — with
+   ``sips`` as the fallback; apps whose ``sips`` run fails fall back to
+   AppKit too. Results are cached in
    ``~/Library/Caches/deckd/app-icons/<id>.png``; the PNG's mtime is set to
    the source's, and it is re-rendered whenever they differ (an updated app
    can carry an *older* build-time mtime than our cache, so "newer" is not
@@ -251,7 +253,12 @@ class MacAppIconIndex:
     def _render(self, app: MacApp) -> Path | None:
         icns = app.icns if app.icns is not None and app.icns.is_file() else None
         car = app.bundle / "Contents" / "Resources" / "Assets.car"
-        source = icns or (car if car.is_file() else app.bundle / "Contents" / "Info.plist")
+        has_car = car.is_file()
+        # An asset catalog is the icon macOS itself shows. Its sibling .icns
+        # may be a stub: macOS 26's Books ships a ~2 KB placeholder
+        # AppIcon.icns that sips renders blank. So AppKit goes first when
+        # there's a catalog, and sips first otherwise (faster, no AppKit lock).
+        source = car if has_car else (icns or app.bundle / "Contents" / "Info.plist")
         try:
             stamp = source.stat().st_mtime_ns
         except OSError:
@@ -270,9 +277,14 @@ class MacAppIconIndex:
             return None
         tmp = self._cache_dir / f".{app.id}.{os.getpid()}.{threading.get_ident()}.png"
         try:
-            ok = icns is not None and self._icns_to_png(icns, tmp)
-            if not ok:
+            if has_car:
                 ok = self._bundle_to_png(app.bundle, tmp)
+                if not ok and icns is not None:
+                    ok = self._icns_to_png(icns, tmp)
+            else:
+                ok = icns is not None and self._icns_to_png(icns, tmp)
+                if not ok:
+                    ok = self._bundle_to_png(app.bundle, tmp)
             if not ok or not tmp.is_file() or tmp.stat().st_size == 0:
                 log.debug("no icon rendered for %s (%s)", app.id, app.bundle)
                 return None

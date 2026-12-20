@@ -35,8 +35,9 @@ def _bundle(root: Path, stem: str, plist: dict | None, *, icns: str | None = Non
 class FakeConverters:
     """Records conversions; writes a recognisable payload instead of a PNG."""
 
-    def __init__(self, *, icns_ok: bool = True) -> None:
+    def __init__(self, *, icns_ok: bool = True, bundle_ok: bool = True) -> None:
         self.icns_ok = icns_ok
+        self.bundle_ok = bundle_ok
         self.icns_calls: list[tuple[Path, Path]] = []
         self.bundle_calls: list[tuple[Path, Path]] = []
 
@@ -49,6 +50,8 @@ class FakeConverters:
 
     def bundle(self, app: Path, dest: Path) -> bool:
         self.bundle_calls.append((app, dest))
+        if not self.bundle_ok:
+            return False
         dest.write_bytes(b"png-from-appkit:" + app.name.encode())
         return True
 
@@ -195,6 +198,42 @@ def test_assets_car_only_app_falls_back_to_appkit(tmp_path: Path) -> None:
     assert path is not None and path.read_bytes() == b"png-from-appkit:Calculator.app"
     assert conv.icns_calls == []
     assert [a for a, _ in conv.bundle_calls] == [app]
+
+
+def test_asset_catalog_beats_a_stub_icns(tmp_path: Path) -> None:
+    """macOS 26's Books ships a ~2 KB placeholder ``AppIcon.icns`` next to
+    the real icon in ``Assets.car``; ``sips`` renders the stub blank. When
+    the bundle has an asset catalog, AppKit (what Finder shows) wins."""
+    apps = tmp_path / "System" / "Applications"
+    app = _bundle(
+        apps,
+        "Books",
+        {"CFBundleIdentifier": "com.apple.iBooksX", "CFBundleIconFile": "AppIcon", "CFBundleIconName": "AppIcon"},
+        icns="AppIcon.icns",
+    )
+    (app / "Contents" / "Resources" / "Assets.car").write_bytes(b"car")
+    conv = FakeConverters()
+
+    path = _index([apps], tmp_path / "c", conv).icon_path("com.apple.iBooksX")
+
+    assert path is not None and path.read_bytes() == b"png-from-appkit:Books.app"
+    assert conv.icns_calls == []
+
+
+def test_asset_catalog_app_falls_back_to_icns_when_appkit_fails(tmp_path: Path) -> None:
+    apps = tmp_path / "Applications"
+    app = _bundle(
+        apps,
+        "Both",
+        {"CFBundleIdentifier": "com.example.both", "CFBundleIconFile": "AppIcon", "CFBundleIconName": "AppIcon"},
+        icns="AppIcon.icns",
+    )
+    (app / "Contents" / "Resources" / "Assets.car").write_bytes(b"car")
+    conv = FakeConverters(bundle_ok=False)
+
+    path = _index([apps], tmp_path / "c", conv).icon_path("com.example.both")
+
+    assert path is not None and path.read_bytes() == b"png-from-icns:icns:Both"
 
 
 def test_missing_icns_file_falls_back_to_appkit(tmp_path: Path) -> None:
