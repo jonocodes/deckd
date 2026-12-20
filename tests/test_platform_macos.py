@@ -403,7 +403,7 @@ def test_terminal_name_names_the_enclosing_app_bundle(monkeypatch) -> None:
 # raise_app (the ``raise:`` action) — fake AppKit, no real activation
 # ---------------------------------------------------------------------------
 
-_REGULAR, _ACCESSORY = 0, 1
+_POLICY_REG, _POLICY_ACC = 0, 1
 
 
 class _FakeURL:
@@ -421,7 +421,7 @@ class _FakeRunningApp:
         bundle_id,
         executable,
         *,
-        policy=_REGULAR,
+        policy=_POLICY_REG,
         hidden=False,
         terminated=False,
         activates=True,
@@ -476,7 +476,7 @@ def _fake_appkit(apps, *, main_thread=True):
     from types import SimpleNamespace
 
     appkit = SimpleNamespace(
-        NSApplicationActivationPolicyRegular=_REGULAR,
+        NSApplicationActivationPolicyRegular=_POLICY_REG,
         NSApplicationActivateIgnoringOtherApps=2,
         NSDefaultRunLoopMode="kCFRunLoopDefaultMode",
         pumps=[],
@@ -547,7 +547,7 @@ async def test_raise_app_returns_false_when_nothing_matches(monkeypatch) -> None
 async def test_raise_app_skips_helpers_and_terminated_apps(monkeypatch) -> None:
     import deckd.platform_macos as mac
 
-    helper = _thunderbird(policy=_ACCESSORY)
+    helper = _thunderbird(policy=_POLICY_ACC)
     dead = _thunderbird(terminated=True)
     live = _thunderbird()
     monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([helper, dead, live]))
@@ -559,7 +559,7 @@ async def test_raise_app_skips_helpers_and_terminated_apps(monkeypatch) -> None:
 async def test_raise_app_only_helpers_counts_as_not_found(monkeypatch) -> None:
     import deckd.platform_macos as mac
 
-    helper = _thunderbird(policy=_ACCESSORY)
+    helper = _thunderbird(policy=_POLICY_ACC)
     monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([helper]))
 
     assert await MacFocusBackend().raise_app("thunderbird") is False
