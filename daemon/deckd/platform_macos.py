@@ -9,8 +9,9 @@ moves -- Quartz's ``LeftMouseDragged`` is.
 
 Window enumeration + raise (switcher parity, #135) happen in-process
 too: ``Quartz.CGWindowListCopyWindowInfo`` yields on-screen windows
-(front-to-back = MRU proxy) and AppKit ``NSRunningApplication`` +
-``ApplicationServices`` Accessibility raise the chosen one. Window
+(front-to-back = MRU proxy), kept only when the owning app's
+``NSRunningApplication`` activation policy marks it a user app, and
+AppKit + ``ApplicationServices`` Accessibility raise the chosen one. Window
 numbers are stable for a window's lifetime and serve as the opaque
 ``window_id`` sent to the client. Accessibility consent is gated by
 ``MacKeySink._check_system_events`` at keysink startup.
@@ -52,6 +53,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from types import ModuleType
 from typing import Any
 
@@ -526,7 +528,10 @@ class MacFocusBackend(PlatformBackend):
     async def watch_windows(
         self, *, interval_s: float = 0.1
     ) -> AsyncIterator[Sequence[WindowInfo]]:
-        """Poll on-screen standard windows in front-to-back order.
+        """Poll on-screen app windows in front-to-back order.
+
+        System agents (the TCC prompt, notification and login UI, Control
+        Center…) are filtered out — see :func:`_is_user_app_window`.
 
         CGWindowList's order is front-to-back, which is the closest native
         macOS equivalent to the MRU ordering used by the Linux backends.
@@ -551,11 +556,7 @@ class MacFocusBackend(PlatformBackend):
         payloads = quartz.CGWindowListCopyWindowInfo(
             options, quartz.kCGNullWindowID
         ) or []
-        return [
-            _window_info_from_cg_payload(payload)
-            for payload in payloads
-            if _is_standard_cg_window(payload)
-        ]
+        return _user_windows_from_cg_payloads(payloads, _running_app_lookup())
 
     async def raise_window(self, window_id: str) -> None:
         """Activate the owning app and raise the matching AX window."""
@@ -870,6 +871,131 @@ def _is_standard_cg_window(payload: dict[str, Any]) -> bool:
     )
 
 
+# NSApplicationActivationPolicy values (AppKit). Spelled out so the
+# filter below stays pure and importable off macOS.
+_POLICY_REGULAR = 0
+_POLICY_ACCESSORY = 1
+
+# Owners never listed when their app can't be looked up (AppKit missing,
+# or the process exited between the window list and the lookup). With a
+# working lookup, the activation-policy rule in ``_is_user_app_window``
+# already drops all of them.
+_SYSTEM_OWNER_DENYLIST: frozenset[str] = frozenset(
+    {
+        "universalAccessAuthWarn",  # TCC "Accessibility Access" prompt
+        "UserNotificationCenter",
+        "loginwindow",
+        "CoreServicesUIAgent",
+        "SecurityAgent",
+        "coreautha",
+        "Control Center",
+        "Notification Center",
+        "Window Server",
+        "Dock",
+        "SystemUIServer",
+        "Spotlight",
+    }
+)
+
+
+@dataclass(frozen=True)
+class _OwnerApp:
+    """What AppKit knows about a window's owning process."""
+
+    policy: int
+    bundle_id: str | None = None
+    bundle_path: str | None = None
+
+    @property
+    def is_system(self) -> bool:
+        """Ships with macOS: lives on the sealed system volume, or is Apple's."""
+        return bool(
+            (self.bundle_path and self.bundle_path.startswith("/System/"))
+            or (self.bundle_id and self.bundle_id.startswith("com.apple."))
+        )
+
+
+OwnerLookup = Callable[[int], "_OwnerApp | None"]
+
+
+def _is_user_app_window(payload: dict[str, Any], lookup: OwnerLookup) -> bool:
+    """Is this a window the switcher should list?
+
+    Standard (layer-0, real pid) windows only, then by the owning app's
+    activation policy:
+
+    - **Regular** (has a Dock icon) — listed, Apple's own apps included.
+    - **Accessory** (no Dock icon) — listed unless it ships with macOS.
+      System agents such as the TCC prompt ``universalAccessAuthWarn``,
+      ``UserNotificationCenter`` or ``CoreServicesUIAgent`` are accessory
+      apps under ``/System/``; a third-party app with its Dock icon hidden
+      (TickTick's menu-bar mode) is accessory too and must stay.
+    - **Prohibited** (background-only) — never listed.
+
+    When the owner can't be looked up, fall back to an owner-name denylist.
+    """
+    if not _is_standard_cg_window(payload):
+        return False
+    owner = payload.get("kCGWindowOwnerName")
+    app = lookup(payload["kCGWindowOwnerPID"])
+    if app is None:
+        return owner not in _SYSTEM_OWNER_DENYLIST
+    if app.policy == _POLICY_REGULAR:
+        return True
+    if app.policy == _POLICY_ACCESSORY:
+        return not app.is_system
+    return False
+
+
+def _user_windows_from_cg_payloads(
+    payloads: Sequence[dict[str, Any]], lookup: OwnerLookup
+) -> list[WindowInfo]:
+    """CGWindowList payloads (front-to-back) → the switcher's window rows."""
+    cached: dict[int, _OwnerApp | None] = {}
+
+    def memo(pid: int) -> _OwnerApp | None:
+        if pid not in cached:
+            cached[pid] = lookup(pid)
+        return cached[pid]
+
+    return [
+        _window_info_from_cg_payload(payload)
+        for payload in payloads
+        if _is_user_app_window(payload, memo)
+    ]
+
+
+def _running_app_lookup() -> OwnerLookup:
+    """An :data:`OwnerLookup` over AppKit's ``NSRunningApplication``.
+
+    Returns ``None`` for every pid when AppKit can't be imported, and for
+    a pid AppKit doesn't know (exited, or not an app — e.g. Window Server).
+    """
+    try:
+        import AppKit  # type: ignore[import-not-found]
+    except ImportError:
+        return lambda _pid: None
+
+    def lookup(pid: int) -> _OwnerApp | None:
+        try:
+            app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)  # pyright: ignore[reportAttributeAccessIssue]
+            if app is None:
+                return None
+            url = app.bundleURL()
+            path = url.path() if url is not None else None
+            bundle_id = app.bundleIdentifier()
+            return _OwnerApp(
+                policy=int(app.activationPolicy()),
+                bundle_id=str(bundle_id) if bundle_id else None,
+                bundle_path=str(path) if path else None,
+            )
+        except Exception as exc:  # pragma: no cover - defensive, PyObjC only
+            log.debug("NSRunningApplication lookup for pid %s: %s", pid, exc)
+            return None
+
+    return lookup
+
+
 def _cg_window_list_options(quartz: Any) -> int:
     return (
         quartz.kCGWindowListOptionOnScreenOnly
@@ -881,6 +1007,7 @@ def _window_info_from_cg_payload(payload: dict[str, Any]) -> WindowInfo:
     """Map a CGWindowList dictionary to deckd's platform-neutral shape."""
     owner = payload.get("kCGWindowOwnerName")
     title = payload.get("kCGWindowName")
+    pid = payload.get("kCGWindowOwnerPID")
     return WindowInfo(
         window_id=str(payload["kCGWindowNumber"]),
         wm_class=owner if isinstance(owner, str) else None,
@@ -890,6 +1017,7 @@ def _window_info_from_cg_payload(payload: dict[str, Any]) -> WindowInfo:
         title=title if isinstance(title, str) and title else None,
         workspace=None,
         minimized=False,
+        pid=pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None,
     )
 
 

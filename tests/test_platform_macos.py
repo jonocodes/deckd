@@ -19,6 +19,9 @@ from deckd.platform_macos import (
     MacFocusBackend,
     _build_keystroke_script,
     _is_standard_cg_window,
+    _is_user_app_window,
+    _OwnerApp,
+    _user_windows_from_cg_payloads,
     _window_info_from_cg_payload,
 )
 
@@ -185,6 +188,7 @@ def test_cg_window_payload_maps_to_window_info() -> None:
         workspace=None,
         minimized=False,
         app_name="Firefox",
+        pid=4242,
     )
 
 
@@ -240,6 +244,112 @@ def test_is_standard_cg_window_accepts_normal_window() -> None:
 )
 def test_is_standard_cg_window_rejects_noise(payload, reason) -> None:
     assert not _is_standard_cg_window(payload)
+
+
+# ---------------------------------------------------------------------------
+# System-agent filter (owner activation policy + denylist fallback)
+# ---------------------------------------------------------------------------
+
+# Shapes taken from a live probe (macOS 26.6.2): the TCC prompt and
+# TickTick (Dock icon hidden) are both *accessory* apps; only the bundle
+# location tells them apart.
+_REGULAR = _OwnerApp(0, "org.mozilla.firefox", "/Applications/Firefox.app")
+_FINDER = _OwnerApp(0, "com.apple.finder", "/System/Library/CoreServices/Finder.app")
+_ACCESSORY_THIRD_PARTY = _OwnerApp(1, "com.TickTick.task.mac", "/Applications/TickTick.app")
+_TCC_PROMPT = _OwnerApp(
+    1,
+    "com.apple.accessibility.universalAccessAuthWarn",
+    "/System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/"
+    "Resources/universalAccessAuthWarn.app",
+)
+_CRYPTEX_AGENT = _OwnerApp(
+    1, "com.example.helper", "/System/Volumes/Preboot/Cryptexes/OS/System/Library/x.xpc"
+)
+_APPLE_NO_PATH = _OwnerApp(1, "com.apple.WebKit.WebContent", None)
+_PROHIBITED = _OwnerApp(2, None, "/usr/sbin/universalaccessd")
+
+
+def _lookup(table):
+    return lambda pid: table.get(pid)
+
+
+@pytest.mark.parametrize(
+    "app,listed",
+    [
+        (_REGULAR, True),
+        (_FINDER, True),  # regular wins even for Apple's own apps
+        (_ACCESSORY_THIRD_PARTY, True),
+        (_TCC_PROMPT, False),
+        (_CRYPTEX_AGENT, False),
+        (_APPLE_NO_PATH, False),
+        (_PROHIBITED, False),
+    ],
+)
+def test_user_app_window_by_activation_policy(app, listed) -> None:
+    payload = _cg_window(1, 100, owner="whatever")
+    assert _is_user_app_window(payload, _lookup({100: app})) is listed
+
+
+@pytest.mark.parametrize(
+    "owner",
+    [
+        "universalAccessAuthWarn",
+        "UserNotificationCenter",
+        "loginwindow",
+        "CoreServicesUIAgent",
+        "SecurityAgent",
+        "Control Center",
+        "Window Server",
+        "Dock",
+        "Notification Center",
+        "coreautha",
+    ],
+)
+def test_denylist_applies_when_lookup_fails(owner) -> None:
+    assert not _is_user_app_window(_cg_window(1, 100, owner=owner), _lookup({}))
+
+
+def test_unknown_owner_listed_when_lookup_fails() -> None:
+    """No AppKit answer and not a known system agent: keep the window, so
+    a lookup outage never empties the switcher."""
+    assert _is_user_app_window(_cg_window(1, 100, owner="Firefox"), _lookup({}))
+
+
+def test_policy_filter_still_requires_a_standard_window() -> None:
+    payload = _cg_window(1, 100, layer=25, owner="Firefox")
+    assert not _is_user_app_window(payload, _lookup({100: _REGULAR}))
+
+
+def test_user_windows_from_payloads_keeps_order_and_drops_agents() -> None:
+    """The live regression: the TCC prompt sat on top of the window list."""
+    payloads = [
+        _cg_window(13957, 5639, owner="universalAccessAuthWarn", title=""),
+        _cg_window(9755, 29413, owner="Firefox"),
+        _cg_window(13944, 92278, owner="TickTick"),
+        _cg_window(77, 20330, layer=8, owner="UserNotificationCenter"),
+        _cg_window(579, 92278, owner="TickTick"),
+    ]
+    calls: list[int] = []
+    table = {5639: _TCC_PROMPT, 29413: _REGULAR, 92278: _ACCESSORY_THIRD_PARTY}
+
+    def lookup(pid):
+        calls.append(pid)
+        return table.get(pid)
+
+    rows = _user_windows_from_cg_payloads(payloads, lookup)
+    assert [(r.window_id, r.app_name, r.pid) for r in rows] == [
+        ("9755", "Firefox", 29413),
+        ("13944", "TickTick", 92278),
+        ("579", "TickTick", 92278),
+    ]
+    # One lookup per owner per snapshot, not per window.
+    assert sorted(calls) == [5639, 29413, 92278]
+
+
+@pytest.mark.parametrize("pid", [None, 0, True, "42"])
+def test_window_info_pid_only_when_a_real_pid(pid) -> None:
+    payload = {"kCGWindowNumber": 1, "kCGWindowOwnerPID": pid, "kCGWindowOwnerName": "X"}
+    assert _window_info_from_cg_payload(payload).pid is None
 
 
 # ---------------------------------------------------------------------------
