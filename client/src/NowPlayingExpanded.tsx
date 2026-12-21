@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { ChevronLeft, Monitor } from "lucide-react";
 import type { MediaReading } from "./media-store";
 import { ArtSlot } from "./NowPlayingArt";
@@ -85,36 +85,56 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
           This player is view-only: it doesn't accept remote control.
         </p>
       ) : null}
-      <div className="nowplaying-xart" aria-hidden>
-        <ArtSlot id={id} reading={reading} />
+      <div className="nowplaying-xlayout">
+        <div className="nowplaying-xart-column">
+          <ExpandedArt key={JSON.stringify([id, reading.art_token])} id={id} reading={reading} />
+        </div>
+        <div className="nowplaying-xcontrols">
+          <ExpandedMeta reading={reading} />
+          {/* #228: scrubber + elapsed / remaining; LIVE when there's no mpris:length. */}
+          <NowPlayingScrubber
+            reading={reading}
+            onSeek={(seconds) => onValueCommand?.(id, "seek", seconds)}
+          />
+          <NowPlayingTransport
+            id={id}
+            reading={reading}
+            onCommand={onCommand}
+            withSeek
+            className="nowplaying-xtransport"
+          />
+          {/* #229: per-player volume. Hidden when the daemon sends none: the
+              player reports no Volume, or it is a browser (firefox.* / chromium.*). */}
+          <NowPlayingVolume
+            id={id}
+            reading={reading}
+            onVolume={(row, value) => onValueCommand?.(row, "volume", value)}
+          />
+          {/* Speed chips (#230): only when MinimumRate < MaximumRate. */}
+          <NowPlayingSpeed
+            id={id}
+            reading={reading}
+            onRate={(row, rate) => onValueCommand?.(row, "rate", rate)}
+          />
+        </div>
       </div>
-      <ExpandedMeta reading={reading} />
-      {/* #228: scrubber + elapsed / remaining; LIVE when there's no mpris:length. */}
-      <NowPlayingScrubber
-        reading={reading}
-        onSeek={(seconds) => onValueCommand?.(id, "seek", seconds)}
-      />
-      <NowPlayingTransport
-        id={id}
-        reading={reading}
-        onCommand={onCommand}
-        withSeek
-        className="nowplaying-xtransport"
-      />
-      {/* #229: per-player volume. Hidden when the daemon sends none: the
-          player reports no Volume, or it is a browser (firefox.* / chromium.*). */}
-      <NowPlayingVolume
-        id={id}
-        reading={reading}
-        onVolume={(row, value) => onValueCommand?.(row, "volume", value)}
-      />
-      {/* Speed chips (#230): only when MinimumRate < MaximumRate. */}
-      <NowPlayingSpeed
-        id={id}
-        reading={reading}
-        onRate={(row, rate) => onValueCommand?.(row, "rate", rate)}
-      />
     </section>
+  );
+}
+
+/** Keyed by track art so a new image or fallback starts square. This
+ * keeps list-row art fixed while the expanded view follows loaded art. */
+function ExpandedArt({ id, reading }: { id: string; reading: MediaReading }) {
+  const [ratio, setRatio] = useState(1);
+  return (
+    <div
+      className="nowplaying-xart"
+      data-wide={ratio > 1 ? "" : undefined}
+      style={{ "--art-ratio": ratio } as CSSProperties}
+      aria-hidden
+    >
+      <ArtSlot id={id} reading={reading} onAspectRatio={(value) => setRatio(Math.min(16 / 9, Math.max(1, value)))} />
+    </div>
   );
 }
 
