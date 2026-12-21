@@ -12,7 +12,13 @@ import { DESKTOP_ICONS } from "./nowplaying-icons";
  * network / 404 error falls back through the ``desktop_entry`` brand icon to
  * the Lucide ``Disc`` glyph so the slot never reads as broken. The caller's
  * container sets the size; the image fills it. */
-export function ArtSlot({ id, reading }: { id: string; reading: MediaReading }) {
+type ArtProps = {
+  id: string;
+  reading: MediaReading;
+  onAspectRatio?: (ratio: number) => void;
+};
+
+export function ArtSlot({ id, reading, onAspectRatio }: ArtProps) {
   const [failedToken, setFailedToken] = useState<string | null>(null);
   const rowSuffix = id.startsWith("mpris.") ? id.slice("mpris.".length) : id;
   if (reading.art_token && failedToken !== reading.art_token) {
@@ -21,7 +27,15 @@ export function ArtSlot({ id, reading }: { id: string; reading: MediaReading }) 
         className="nowplaying-art-img"
         alt=""
         src={`/mpris/${encodeURIComponent(rowSuffix)}/art?token=${encodeURIComponent(reading.art_token)}`}
-        onError={() => setFailedToken(reading.art_token ?? null)}
+        onLoad={({ currentTarget: image }) => {
+          if (image.naturalHeight > 0) {
+            onAspectRatio?.(image.naturalWidth / image.naturalHeight);
+          }
+        }}
+        onError={() => {
+          setFailedToken(reading.art_token ?? null);
+          onAspectRatio?.(1);
+        }}
       />
     );
   }
