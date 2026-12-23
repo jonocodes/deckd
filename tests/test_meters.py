@@ -362,3 +362,203 @@ async def test_stats_widget_pumps_all_its_sources(stats_deck: Path) -> None:
     finally:
         await server.stop()
         await test_server.close()
+
+
+# ---------------------------------------------------------------------------
+# Pinned decks (issue #279): the pump follows every deck on screen
+# ---------------------------------------------------------------------------
+#
+# A ``?deck=`` pin (or a chrome view pin) renders a deck other than the
+# focus-driven one. Before #279 the pump only looked at the focus-driven
+# deck, so a pinned deck's meters were never polled or pushed.
+
+
+@pytest.fixture
+def pinned_meter_decks(tmp_path: Path) -> Path:
+    """A meter-less default deck plus a ``sysmon`` deck with a cpu meter
+    and a ``memmon`` deck whose meter reuses the id ``cpu`` for memory."""
+    (tmp_path / "default.yaml").write_text(
+        """
+match:
+  - default
+widgets:
+  - id: hello
+    kind: button
+    label: Hi
+    action:
+      shell: "true"
+"""
+    )
+    (tmp_path / "sysmon.yaml").write_text(
+        """
+match:
+  - sysmon
+widgets:
+  - id: cpu
+    kind: meter
+    source: cpu_percent
+    min: 0
+    max: 100
+"""
+    )
+    (tmp_path / "memmon.yaml").write_text(
+        """
+match:
+  - memmon
+widgets:
+  - id: cpu
+    kind: meter
+    source: mem_percent
+    min: 0
+    max: 100
+"""
+    )
+    return tmp_path
+
+
+async def _start_pump_server(decks_dir: Path, *sources: SensorSource):
+    server, _, _, _ = make_test_server(decks_dir=decks_dir, password=None)
+    server.sensors = SensorManager(list(sources))
+    server.start_sensor_pump()
+    test_server = TestServer(server.app, host="127.0.0.1")
+    await test_server.start_server()
+    return server, test_server
+
+
+async def _pin_ws(ws, deck: str) -> dict:
+    await ws.send(json.dumps({"type": "hello", "client": "web", "deck": deck}))
+    while True:
+        msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
+        if msg.get("type") == "deck":
+            return msg
+
+
+async def _widget_updates(ws, *, window: float) -> list[dict]:
+    """Collect every ``widget_update`` frame that arrives within ``window``."""
+    updates: list[dict] = []
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + window
+    while (remaining := deadline - loop.time()) > 0:
+        try:
+            raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+        except asyncio.TimeoutError:
+            break
+        msg = json.loads(raw)
+        if msg.get("type") == "widget_update":
+            updates.append(msg)
+    return updates
+
+
+async def test_pinned_deck_meter_is_pumped(pinned_meter_decks: Path) -> None:
+    """The focus-driven deck has no meters; a session pinned to a meter deck
+    still gets widget_update frames for it."""
+    server, test_server = await _start_pump_server(
+        pinned_meter_decks, _CpuSource(initial=42.0)
+    )
+    try:
+        async with ws_connected_no_auth(test_server.port) as ws:
+            initial = json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
+            assert initial["app"] == "default"
+            pinned = await _pin_ws(ws, "sysmon")
+            assert pinned["app"] == "sysmon"
+            updates = await _widget_updates(ws, window=1.0)
+        assert updates, "pinned deck's meter never received a widget_update"
+        assert updates[0]["id"] == "cpu"
+        assert updates[0]["value"] == pytest.approx(42.0)
+        assert server.current_app_id == "default"
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+async def test_meter_updates_only_reach_sessions_showing_the_widget(
+    pinned_meter_decks: Path,
+) -> None:
+    """An unpinned session on the meter-less deck gets no widget_update
+    frames for a meter only a pinned session shows."""
+    server, test_server = await _start_pump_server(
+        pinned_meter_decks, _CpuSource(initial=42.0)
+    )
+    try:
+        async with ws_connected_no_auth(test_server.port) as plain, \
+                ws_connected_no_auth(test_server.port) as pinned_ws:
+            await asyncio.wait_for(plain.recv(), timeout=2)
+            await asyncio.wait_for(pinned_ws.recv(), timeout=2)
+            await _pin_ws(pinned_ws, "sysmon")
+            pinned_updates, plain_updates = await asyncio.gather(
+                _widget_updates(pinned_ws, window=1.0),
+                _widget_updates(plain, window=1.0),
+            )
+        assert pinned_updates
+        assert plain_updates == []
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+async def test_same_widget_id_on_two_pinned_decks_gets_its_own_source(
+    pinned_meter_decks: Path,
+) -> None:
+    """``sysmon`` and ``memmon`` both have a widget ``cpu`` bound to
+    different sources; each session only sees its own deck's source."""
+    server, test_server = await _start_pump_server(
+        pinned_meter_decks, _CpuSource(initial=42.0), _MemSource(initial=17.0)
+    )
+    try:
+        async with ws_connected_no_auth(test_server.port) as cpu_ws, \
+                ws_connected_no_auth(test_server.port) as mem_ws:
+            await asyncio.wait_for(cpu_ws.recv(), timeout=2)
+            await asyncio.wait_for(mem_ws.recv(), timeout=2)
+            await _pin_ws(cpu_ws, "sysmon")
+            await _pin_ws(mem_ws, "memmon")
+            cpu_updates, mem_updates = await asyncio.gather(
+                _widget_updates(cpu_ws, window=1.0),
+                _widget_updates(mem_ws, window=1.0),
+            )
+        assert {u["source"] for u in cpu_updates} == {"cpu_percent"}
+        assert {u["source"] for u in mem_updates} == {"mem_percent"}
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+async def test_late_session_gets_current_meter_value(meter_deck: Path) -> None:
+    """A session that connects after a value was already pushed to another
+    session gets that value at once, not only when it next changes."""
+    server, test_server = await _start_pump_server(meter_deck, _CpuSource(initial=42.0))
+    try:
+        async with ws_connected_no_auth(test_server.port) as first:
+            await asyncio.wait_for(first.recv(), timeout=2)
+            assert await _widget_updates(first, window=0.6)
+            async with ws_connected_no_auth(test_server.port) as late:
+                initial = json.loads(await asyncio.wait_for(late.recv(), timeout=2))
+                assert initial["type"] == "deck"
+                updates = await _widget_updates(late, window=0.6)
+        assert [u["id"] for u in updates] == ["cpu"]
+        assert updates[0]["value"] == pytest.approx(42.0)
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+async def test_pinned_source_unsubscribed_when_session_leaves(
+    pinned_meter_decks: Path,
+) -> None:
+    """Closing the only session that shows a meter stops polling its source."""
+    server, test_server = await _start_pump_server(
+        pinned_meter_decks, _CpuSource(initial=42.0)
+    )
+    try:
+        async with ws_connected_no_auth(test_server.port) as ws:
+            await asyncio.wait_for(ws.recv(), timeout=2)
+            await _pin_ws(ws, "sysmon")
+            await _widget_updates(ws, window=0.4)
+            assert server._subscribed_sources == {"cpu_percent"}  # type: ignore[attr-defined]
+        for _ in range(50):
+            if not server._subscribed_sources:  # type: ignore[attr-defined]
+                break
+            await asyncio.sleep(0.02)
+        assert server._subscribed_sources == set()  # type: ignore[attr-defined]
+    finally:
+        await server.stop()
+        await test_server.close()
