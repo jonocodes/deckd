@@ -1,10 +1,3 @@
-"""Unit tests for the macOS ``desktop`` icon source (``MacAppIconIndex``).
-
-The macOS analogue of ``test_desktop_icons.py``: every test builds fake
-``*.app`` bundles (just ``Contents/Info.plist`` and maybe an ``.icns``)
-under ``tmp_path`` and injects fake converters, so nothing calls ``sips``
-or AppKit and nothing reads the host's real ``/Applications``.
-"""
 from __future__ import annotations
 
 import os
@@ -33,8 +26,6 @@ def _bundle(root: Path, stem: str, plist: dict | None, *, icns: str | None = Non
 
 
 class FakeConverters:
-    """Records conversions; writes a recognisable payload instead of a PNG."""
-
     def __init__(self, *, icns_ok: bool = True, bundle_ok: bool = True) -> None:
         self.icns_ok = icns_ok
         self.bundle_ok = bundle_ok
@@ -202,8 +193,7 @@ def test_assets_car_only_app_falls_back_to_appkit(tmp_path: Path) -> None:
 
 def test_asset_catalog_beats_a_stub_icns(tmp_path: Path) -> None:
     """macOS 26's Books ships a ~2 KB placeholder ``AppIcon.icns`` next to
-    the real icon in ``Assets.car``; ``sips`` renders the stub blank. When
-    the bundle has an asset catalog, AppKit (what Finder shows) wins."""
+    the real icon in ``Assets.car``; ``sips`` renders the stub blank."""
     apps = tmp_path / "System" / "Applications"
     app = _bundle(
         apps,

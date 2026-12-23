@@ -1,15 +1,5 @@
-"""macOS Automation + action-time permission failures (issue #196).
-
-Key buttons on macOS go through ``osascript`` -> System Events, which needs
-two grants: Automation (System Events) and Accessibility. Either one
-missing used to fail silently. These tests pin:
-
-* osascript stderr -> health-issue classification (no false positives),
-* the ledger that remembers what an action saw, and clears on success,
-* the proactive Automation check's status mapping,
-* the backend folding both into ``health_issues()``,
-* the key sink raising :class:`PermissionDenied` so the server can toast.
-"""
+"""Key buttons go through ``osascript`` -> System Events, which needs both
+the Automation and the Accessibility grant."""
 from __future__ import annotations
 
 import sys
@@ -39,11 +29,6 @@ def _isolated(monkeypatch):
     already stubs the Automation probe and gives each test a fresh ledger.)"""
     monkeypatch.setattr(mac, "_ax_trusted", lambda: True)
     monkeypatch.setattr(mac, "_responsible_app_name", lambda: "deckd.app")
-
-
-# ---------------------------------------------------------------------------
-# stderr classification
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -77,11 +62,6 @@ def test_classifies_permission_errors(stderr: str, expected: str) -> None:
 )
 def test_unrelated_errors_are_not_permission_errors(stderr: str) -> None:
     assert mac.classify_osascript_error(stderr) is None
-
-
-# ---------------------------------------------------------------------------
-# Ledger
-# ---------------------------------------------------------------------------
 
 
 def test_ledger_records_a_denial() -> None:
@@ -123,11 +103,6 @@ def test_ledger_keystroke_success_clears_both() -> None:
     assert ledger.denied() == frozenset()
 
 
-# ---------------------------------------------------------------------------
-# Proactive Automation check
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
@@ -153,11 +128,6 @@ def test_automation_probe_is_unknown_off_macos(monkeypatch) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(sys, "platform", "linux")
     assert mac._automation_permission() is None
-
-
-# ---------------------------------------------------------------------------
-# Backend -> health issues
-# ---------------------------------------------------------------------------
 
 
 def _ids(backend: mac.MacFocusBackend) -> list[str]:
@@ -246,11 +216,6 @@ def test_reactive_accessibility_is_not_listed_twice(monkeypatch) -> None:
     assert _ids(backend) == [ACCESSIBILITY]
 
 
-# ---------------------------------------------------------------------------
-# Focus query feeds the ledger
-# ---------------------------------------------------------------------------
-
-
 async def test_focus_query_denial_is_recorded(monkeypatch) -> None:
     async def denied(*_args: str) -> str:
         raise RuntimeError(f"osascript -e ... failed: {STDERR_1743}")
@@ -274,13 +239,7 @@ async def test_focus_query_success_clears_automation(monkeypatch) -> None:
     assert ledger.denied() == frozenset()
 
 
-# ---------------------------------------------------------------------------
-# Key sink -> PermissionDenied
-# ---------------------------------------------------------------------------
-
-
 class _FakePopen:
-    """Stands in for ``subprocess.Popen`` in ``MacKeySink.emit_key``."""
 
     def __init__(self, returncode: int, stderr: str) -> None:
         self.returncode = returncode
@@ -355,13 +314,7 @@ def test_startup_probe_feeds_the_ledger(monkeypatch) -> None:
     assert ledger.denied() == {AUTOMATION}
 
 
-# ---------------------------------------------------------------------------
-# Accessibility prompt + menu item (first-run friction)
-# ---------------------------------------------------------------------------
-
-
 class _FakeAX:
-    """Stand-in for PyObjC's ``ApplicationServices`` module."""
 
     def __init__(self, trusted: bool, *, export_constant: bool = True) -> None:
         self.trusted = trusted

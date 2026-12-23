@@ -1,10 +1,5 @@
-/** Site-name suggestions for the editor's "deck for this site" option.
- *
- *  The browser branch of the creation form used to offer the *whole* tab
- *  title as the match (``title:*Watch Dark Matter - Apple TV*``), which only
- *  ever matches that one page. These pin the replacement: split the title
- *  into its parts and offer each as a pattern, site name first.
- *  Titles are the real ones from the streaming decks' tests. */
+// A whole tab title only ever matches that one page, so each part is offered
+// as a pattern, site name first. Titles are real ones from the streaming decks' tests.
 import { describe, expect, it } from "vitest";
 import { siteOptions } from "./siteTitle";
 

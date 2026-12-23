@@ -1,4 +1,3 @@
-"""HTTP-level test for the unauthenticated album-art proxy route."""
 from __future__ import annotations
 
 import sys
@@ -19,8 +18,6 @@ from conftest import FakeScrollSink, DECKS_DIR
 
 
 class _FakeMedia:
-    """Stands in for MediaManager: returns fixed art, or None to force 404."""
-
     def __init__(self, art: tuple[str, bytes] | None) -> None:
         self._art = art
         self.calls: list[str] = []

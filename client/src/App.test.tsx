@@ -1,36 +1,11 @@
-/** Chrome media icon + nowplaying view (issue #51).
- *
- * Covers the three observable contracts:
- *  1. The icon renders in the bottom chrome strip next to settings.
- *  2. A first click opens the view (active class + ``select_view: "mpris"``
- *     on the wire); a second click closes it (active class gone +
- *     ``clear_view`` on the wire). Mirrors the settings button exactly.
- *  3. While the view is open, the surface renders the browser area with
- *     the "Nothing playing" placeholder instead of the
- *     focused-app deck. The placeholder is unconditional for v1
- *     (real rows arrive via the NowPlayingCell ticket #53).
- *
- * The socket is mocked so the test owns the wire surface — we can assert
- * exactly which client message landed in ``send`` without spinning up a
- * daemon.
- */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientMessage, MediaStateMessage, ServerChromeMedia, ServerDeck, ServerMediaError, ServerActionError, ServerState } from "./protocol";
 
-/** Replace the real socket hook with a controllable fake. The chrome
- * icon's job is to call ``send`` with the right message; the test
- * asserts on what was sent, not on daemon-side behaviour. */
 const send = vi.fn<(message: ClientMessage) => void>();
-/** Captured ``onChromeMedia`` callback the App registers with the socket
- * hook (issue #47). Tests invoke it directly to push synthetic
- * ``chrome_media`` frames and assert on the icon's class. */
 let chromeMediaHandler: ((m: ServerChromeMedia) => void) | null = null;
 const onDeck = vi.fn<(m: ServerDeck) => void>();
-/** Per-test socket status override. The default mock returns ``open``
- * (matches the demo path), but tests that exercise the password
- * gate / focus restoration flow can set ``mockStatus`` to drive
- * ``status`` through ``"unauthorized"`` → ``"open"`` transitions. */
+// Read through getters in the mock, so a test can change these between renders.
 let mockStatus: "connecting" | "open" | "closed" | "unauthorized" = "open";
 let mockAttempt = 0;
 let mockLastError = "";
@@ -43,8 +18,6 @@ const retryNow = vi.fn();
 let sessionStateHandler: ((m: ServerState) => void) | null = null;
 let mediaErrorHandler: ((m: ServerMediaError) => void) | null = null;
 let actionErrorHandler: ((m: ServerActionError) => void) | null = null;
-/** Captured ``onMediaState`` callback — the same path a daemon
- * ``media_state`` frame takes into the media store. */
 let mediaStateHandler: ((m: MediaStateMessage) => void) | null = null;
 vi.mock("./socket", () => ({
   useDeckdSocket: (
@@ -94,9 +67,8 @@ vi.mock("./socket", () => ({
 
 import { App } from "./App";
 
-// Reconnect telemetry is module-level state shared by every describe block;
-// reset it before each test so a drop simulated in one test can't leak a
-// connection overlay into the next. Inner blocks still override as needed.
+// Module-level mock state is shared by every describe; reset it so a drop
+// simulated in one test can't leak a connection overlay into the next.
 beforeEach(() => {
   mockStatus = "open";
   mockAttempt = 0;
@@ -109,8 +81,7 @@ describe("App — chrome media icon", () => {
   afterEach(cleanup);
   beforeEach(() => {
     send.mockReset();
-    // Each test sets a fresh demo URL so the App's initial deck is
-    // deterministic and the socket stays disabled.
+    // A demo URL makes the initial deck deterministic and keeps the socket disabled.
     window.history.replaceState(null, "", "/?demo=default");
   });
 
@@ -153,8 +124,7 @@ describe("App — chrome media icon", () => {
   });
 
   it("no longer renders an editor button in the bottom chrome", () => {
-    // The editor's launch point moved into Settings (declutter, portrait
-    // phones) — the always-on bottom chrome no longer carries it.
+    // Settings carries the editor launcher, keeping the chrome uncluttered on portrait phones.
     render(<App />);
     expect(screen.queryByRole("button", { name: "deck editor" })).toBeNull();
   });
@@ -171,23 +141,11 @@ describe("App — chrome media icon", () => {
     render(<App />);
     const button = screen.getByRole("button", { name: /now playing/i });
     fireEvent.pointerDown(button);
-    // The default demo has no nowplaying widget, so the chrome view
-    // falls back to the "no players" placeholder (issue #51; #53 added
-    // the real per-row cell that takes over once a nowplaying
-    // widget is in the active deck).
+    // The default demo seeds no players, so the view shows the placeholder.
     expect(screen.getByText("Nothing playing")).toBeTruthy();
   });
 });
 
-/** Chrome media icon + nowplaying view with the per-row cell (issue #53).
- *
- * The mpris demo seeds the active nowplaying widget with four MPRIS
- * rows, so opening the chrome view renders the real per-row cell
- * (not the placeholder). Clicks on the per-row transport buttons
- * fire the wire ``media_command`` with the row's ``mpris.<suffix>``
- * id and the right command — that's the bridge to the server-side
- * dispatch in #54.
- */
 describe("App — nowplaying per-row cell", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -197,16 +155,11 @@ describe("App — nowplaying per-row cell", () => {
 
   it("renders the per-row browser with seeded MPRIS rows", () => {
     render(<App />);
-    // ``?demo=mpris`` opens straight into the nowplaying view, so
-    // the rows are visible without clicking the chrome icon. The
-    // demo seeds the media store from a mount-time ``useEffect`` —
-    // wrap the render in ``act`` so the seeded states have
-    // propagated by the time the assertion runs.
+    // ``?demo=mpris`` opens straight into the now-playing view; no click needed.
     const rows = screen.getAllByRole("listitem");
     expect(rows.length).toBeGreaterThan(0);
-    // Issue #58: the browser no longer re-sorts by playback state;
-    // rows appear in the media-store's insertion order, which the
-    // demo seeds with ``mpris.vlc`` first.
+    // Rows keep the media store's insertion order (not sorted by playback
+    // state); the demo seeds ``mpris.vlc`` first.
     expect(rows[0].getAttribute("data-row-id")).toBe("mpris.vlc");
     expect(screen.getByText("One More Time")).toBeTruthy();
   });
@@ -216,9 +169,7 @@ describe("App — nowplaying per-row cell", () => {
     act(() => {
       view = render(<App />);
     });
-    // The button only exists once the seeded ``media_state`` rows
-    // have propagated through the store; click the first Pause in
-    // the rendered list. The first row is ``mpris.vlc`` (issue #58).
+    // The first row is ``mpris.vlc``, the demo's first seed.
     const pause = screen.getAllByRole("button", { name: "Pause" })[0];
     fireEvent.click(pause);
     expect(send).toHaveBeenCalledWith({
@@ -229,9 +180,9 @@ describe("App — nowplaying per-row cell", () => {
     void view;
   });
 
-  // Issue #227: the expanded player pushes a same-URL history entry. In
-  // ``?demo=mpris`` the URL path is "/" while the view is now-playing, so a
-  // popstate must not be read as "the URL says deck".
+  // The expanded player pushes a same-URL history entry. In ``?demo=mpris``
+  // the path is "/" while the view is now-playing, so a popstate must not be
+  // read as "the URL says deck".
   it("‹ Players returns to the list without leaving the now-playing view", async () => {
     render(<App />);
     fireEvent.click(screen.getAllByRole("button", { name: /^Open / })[0]);
@@ -248,9 +199,7 @@ describe("App — nowplaying per-row cell", () => {
     render(<App />);
     fireEvent.pointerDown(screen.getByRole("button", { name: /now playing/i }));
     expect(window.location.pathname).toBe("/now-playing");
-    // The default demo has no MPRIS rows; the per-row assertions live in the
-    // ``?demo=mpris`` tests. Here we only pin the routing: a same-path
-    // popstate (the expanded player's entry) keeps the view.
+    // Routing only: a same-path popstate (the expanded player's entry) keeps the view.
     act(() => {
       window.history.pushState({ nowPlayingPlayer: "mpris.vlc" }, "");
     });
@@ -266,10 +215,8 @@ describe("App — nowplaying per-row cell", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "now playing" })).toBeNull());
   });
 
-  // The daemon's removal frame for a player that left the bus is a
-  // ``media_state`` with ``available: false``. Fed through the real
-  // ``onMediaState`` → media store path (not a re-render with a trimmed
-  // ``states``), it must drop the row and close its open expanded player.
+  // A player leaving the bus arrives as ``media_state`` with ``available: false``;
+  // feed it through the real ``onMediaState`` path, not a trimmed re-render.
   it("a player quitting while its expanded view is open drops back to the list", async () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /^Open VLC media player/ }));
@@ -282,8 +229,7 @@ describe("App — nowplaying per-row cell", () => {
     const ids = screen.getAllByRole("listitem").map((li) => li.getAttribute("data-row-id"));
     expect(ids.length).toBeGreaterThan(0);
     expect(ids).not.toContain("mpris.vlc");
-    // The dead player's history entry is popped, so the next back gesture
-    // leaves the view instead of landing on a stale player entry.
+    // The dead player's history entry is popped, so the next back leaves the view.
     await waitFor(() => expect(window.history.state).toBeNull());
   });
 
@@ -301,19 +247,6 @@ describe("App — nowplaying per-row cell", () => {
   });
 });
 
-/** Chrome media icon passive playback indicator (issue #47).
- *
- * The media icon was a static glyph in v1; issue #47 turns it into a
- * passive playback-state indicator. The icon tints (filled / accent
- * colour) when at least one MPRIS player is ``Playing`` and stays
- * outlined otherwise. The wire surface is a new ``chrome_media``
- * frame the daemon pushes on ``NameOwnerChanged`` registration
- * transitions and on ``PlaybackStatus`` boundary crossings.
- *
- * The socket hook mock captures the ``onChromeMedia`` callback the App
- * registers, so these tests can push synthetic frames and assert on
- * the icon's class without standing up a real daemon.
- */
 describe("App — demo sensor readings", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -323,8 +256,7 @@ describe("App — demo sensor readings", () => {
 
   it("seeds the meter demo's CPU/MEM readings so cells aren't blank", () => {
     render(<App />);
-    // METER_DEMO_SEEDS: cpu_percent 58, mem_percent 41. The stats cell
-    // shows both; without seeding it renders "—".
+    // METER_DEMO_SEEDS: cpu_percent 58, mem_percent 41; unseeded cells render "—".
     const values = [...document.querySelectorAll(".stats-row-value")].map((el) => el.textContent);
     expect(values).toEqual(["58%", "41%"]);
   });
@@ -353,9 +285,6 @@ describe("App — chrome media icon passive indicator", () => {
   it("starts outlined when no chrome_media frame has arrived", () => {
     render(<App />);
     const button = screen.getByRole("button", { name: /now playing/i });
-    // Default outlined state: no playing-class, regardless of any other
-    // chrome-btn classes the icon might carry (active when the view
-    // is open is the orthogonal concern).
     expect(button.className).not.toContain("chrome-btn-playing");
   });
 
@@ -382,16 +311,6 @@ describe("App — chrome media icon passive indicator", () => {
   });
 });
 
-/** Structurally-unsupported now-playing surface.
- *
- * A host with no session bus (macOS) can never produce an MPRIS row, so
- * "no media players detected" — which reads as "go press play" — is the
- * wrong empty state. The daemon says so explicitly with
- * ``supported: false`` and the view borrows the running-windows list's
- * wording (issue #120, decision 8). The button itself stays put: it's
- * global chrome, and hiding it per-platform would make the chrome strip
- * differ between a user's Linux box and their Mac.
- */
 describe("App — now playing button visibility", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -416,9 +335,7 @@ describe("App — now playing button visibility", () => {
     screen.queryByRole("button", { name: /now playing/i });
 
   it("hides the button when the host has no media support", () => {
-    // macOS has no session bus: ``supported: false`` (and ``available:
-    // false``) means the button would only ever say "unsupported". A
-    // control that can never do anything is pure clutter — drop it.
+    // macOS has no session bus, so the button could never do anything.
     render(<App />);
     pushChromeMedia({
       available: false,
@@ -430,38 +347,27 @@ describe("App — now playing button visibility", () => {
   });
 
   it("hides the button when no player is present", () => {
-    // ``available: false`` on a supported host means nothing is playing
-    // and nothing is paused — there's no media to control, so the button
-    // gets out of the way (declutter, portrait phones).
+    // Nothing playing or paused means nothing to control; frees chrome on portrait phones.
     render(<App />);
     pushChromeMedia({ available: false, playing: false, playing_count: 0 });
     expect(mediaButton()).toBeNull();
   });
 
   it("shows the button when a player is present but paused", () => {
-    // Gate on a media *session* existing, not on active playback: a paused
-    // player is still worth opening to resume, and hiding the button the
-    // instant media pauses would be jarring layout churn.
+    // Gate on a session existing, not on playback: a paused player is worth
+    // opening to resume, and hiding on pause would churn the layout.
     render(<App />);
     pushChromeMedia({ available: true, playing: false, playing_count: 0 });
     expect(mediaButton()).toBeTruthy();
   });
 
   it("shows the button before any chrome_media frame arrives", () => {
-    // No frame yet — or a daemon predating the ``available`` field —
-    // reads as "present", preserving the old always-visible behaviour so
-    // pre-upgrade daemons don't silently lose the button.
+    // No frame yet, or a daemon predating ``available``, reads as present
+    // so older daemons don't silently lose the button.
     render(<App />);
     expect(mediaButton()).toBeTruthy();
   });
 });
-
-/* ---------------------------------------------------------------------
-   Chrome tooltip integration (issue #59).
-   The unit-level Tooltip behaviour is covered in Tooltip.test.tsx.
-   Here we assert that every icon-only chrome control is wrapped:
-   hover / focus surfaces a tooltip whose text matches the aria-label.
-   --------------------------------------------------------------------- */
 
 describe("App — chrome button tooltips", () => {
   afterEach(cleanup);
@@ -474,9 +380,7 @@ describe("App — chrome button tooltips", () => {
     render(<App />);
     const cases: Array<{ name: RegExp | string; tipId: string }> = [
       { name: "manual control", tipId: "manual control" },
-      // The media button's aria-label changes with playback state
-      // (issue #62, AC #3). A regex keeps the tooltip test
-      // independent of that detail.
+      // The media button's aria-label changes with playback state.
       { name: /now playing/i, tipId: "now playing" },
       { name: "fullscreen", tipId: "fullscreen" },
       { name: "settings", tipId: "settings" },
@@ -484,7 +388,6 @@ describe("App — chrome button tooltips", () => {
     for (const c of cases) {
       const button = screen.getByRole("button", { name: c.name });
       fireEvent.focus(button);
-      // The tooltip text matches the button's accessible name (AC #2).
       const tooltip = await screen.findByRole("tooltip");
       expect(tooltip.textContent).toBe(c.tipId);
       expect(button.getAttribute("aria-describedby")).toBe(tooltip.id);
@@ -496,8 +399,6 @@ describe("App — chrome button tooltips", () => {
 
   it("chrome buttons without a visible label get a tooltip; buttons with a label do not", () => {
     render(<App />);
-    // The chrome buttons are icon-only (a single <svg> child) and carry
-    // aria-label only — they get the tooltip wrapper.
     const iconOnly = [
       screen.getByRole("button", { name: "manual control" }),
       screen.getByRole("button", { name: /now playing/i }),
@@ -505,14 +406,9 @@ describe("App — chrome button tooltips", () => {
       screen.getByRole("button", { name: "settings" }),
     ];
     for (const b of iconOnly) {
-      // The tooltip wrapper only adds aria-describedby when the
-      // tooltip is open; absent focus, the attribute is omitted.
+      // aria-describedby is only set while the tooltip is open.
       expect(b.getAttribute("aria-describedby")).toBeNull();
-      // The now-playing button now also carries a screen-reader-only
-      // state label ("now playing" / "idle", issue #62, AC #3). The
-      // clipped text is still empty in the rendered tree (the clip
-      // path hides it visually) — assert it isn't visible by
-      // checking the element exists with the expected class.
+      // The now-playing button also carries a visually hidden state label.
       if (b.getAttribute("aria-label")?.startsWith("now playing")) {
         expect(b.querySelector(".chrome-btn-sr-status")).not.toBeNull();
       }
@@ -520,15 +416,8 @@ describe("App — chrome button tooltips", () => {
   });
 });
 
-/* ---------------------------------------------------------------------
-   Keyboard activation (issue #60, AC #3).
-
-   The chrome buttons use ``onPointerDown`` for fast touch response;
-   a native ``<button>`` with only ``onPointerDown`` does not fire
-   on Enter / Space. Each chrome button now also wires ``onKeyDown``
-   for Enter + Space so a keyboard user can reach every chrome mode
-   without a mouse.
-   --------------------------------------------------------------------- */
+// Chrome buttons act on pointerdown for touch latency, which Enter/Space
+// never fire, so they wire onKeyDown separately.
 
 describe("App — chrome keyboard activation", () => {
   afterEach(cleanup);
@@ -587,16 +476,6 @@ describe("App — chrome keyboard activation", () => {
   });
 });
 
-/* ---------------------------------------------------------------------
-   Global keyboard shortcuts (issue #60, AC #4).
-
-   Number keys open the matching chrome view; Escape returns to the
-   deck view. The handler must ignore keystrokes while a text
-   input is focused (the password gate / IME input own character
-   keys). The shortcuts are bound at the window level so a user can
-   press them without first focusing the chrome.
-   --------------------------------------------------------------------- */
-
 describe("App — keyboard shortcuts", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -608,7 +487,6 @@ describe("App — keyboard shortcuts", () => {
     render(<App />);
     fireEvent.keyDown(window, { key: "1" });
     expect(screen.getByRole("button", { name: "manual control" }).className).toContain("chrome-btn-active");
-    // Press again — toggles back.
     fireEvent.keyDown(window, { key: "1" });
     expect(screen.getByRole("button", { name: "manual control" }).className).not.toContain("chrome-btn-active");
   });
@@ -627,8 +505,7 @@ describe("App — keyboard shortcuts", () => {
   });
 
   it("pressing 4 opens the editor view and sends select_view", () => {
-    // The editor button left the bottom chrome (it lives in Settings now),
-    // but the ``4`` power-user shortcut still opens the editor directly.
+    // The editor has no chrome button, but the ``4`` shortcut still opens it.
     render(<App />);
     fireEvent.keyDown(window, { key: "4" });
     expect(screen.getByRole("region", { name: "deck editor" })).toBeTruthy();
@@ -655,9 +532,7 @@ describe("App — keyboard shortcuts", () => {
 
   it("shortcuts are suppressed when an input is focused", () => {
     render(<App />);
-    // Switch to the trackpad view (via the keyboard shortcut) so the
-    // IME input is mounted; then refocus it and verify a second
-    // ``1`` keystroke doesn't toggle the view off.
+    // Open the trackpad so the IME input mounts, then type ``1`` into it.
     fireEvent.keyDown(window, { key: "1" });
     const ime = screen.getByLabelText("Remote keyboard");
     ime.focus();
@@ -665,19 +540,6 @@ describe("App — keyboard shortcuts", () => {
     expect(screen.getByRole("button", { name: "manual control" }).className).toContain("chrome-btn-active");
   });
 });
-
-/* ---------------------------------------------------------------------
-   Focus restoration (issue #60, AC #5).
-
-   When the password gate opens, the user is on the body — no
-   element is focused. When the gate closes (auth success), focus
-   must move to a sensible element inside the surface so a keyboard
-   user can Tab into the deck without clicking anywhere.
-
-   Also covered: opening a chrome view via keyboard shortcut / button
-   keeps the originating chrome button in scope, so closing the view
-   returns focus to it (rather than to the body).
-   --------------------------------------------------------------------- */
 
 describe("App — focus restoration", () => {
   afterEach(cleanup);
@@ -692,16 +554,10 @@ describe("App — focus restoration", () => {
   it("moves focus to the surface when the password gate closes", async () => {
     mockStatus = "unauthorized";
     const { rerender } = render(<App />);
-    // The gate is up. Submit to call ``authenticate`` (a mock), then
-    // flip the socket status and re-render to flip the App past the
-    // gate. ``mockStatus`` is read on every render thanks to the
-    // getter on the socket mock.
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     mockStatus = "open";
     rerender(<App />);
-    // The surface has tabindex=-1; it should be the active element
-    // after the gate closes. Allow the focus setTimeout (0ms) to
-    // run.
+    // Let the 0ms focus timeout run.
     await new Promise((r) => setTimeout(r, 10));
     const surface = document.querySelector(".surface");
     expect(surface).not.toBeNull();
@@ -731,8 +587,7 @@ describe("App — focus restoration", () => {
 
   it("moves focus without scrolling, so an embedded client can't scroll its host page", async () => {
     // The homepage embeds the client in iframes; a plain focus() there
-    // scrolls the parent page to the iframe. Every view-switch focus must
-    // pass ``preventScroll``.
+    // scrolls the parent page to the iframe.
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     try {
       render(<App />);
@@ -759,9 +614,7 @@ describe("App — focus restoration", () => {
   });
 
   it("shows the focus ring only when the view was reached by keyboard", async () => {
-    // A view that is open on load (a deep link, a demo page) or opened by
-    // tapping must not paint a focus ring on its first control; a keyboard
-    // shortcut must, so keyboard users can see where they are.
+    // Open on load (deep link, demo) or by tap: no ring. By keyboard: ring.
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     try {
       window.history.replaceState(null, "", "/?demo=mpris");
@@ -782,8 +635,7 @@ describe("App — focus restoration", () => {
   });
 
   it("returns focus to the settings button after closing the editor view", async () => {
-    // The editor button moved into Settings, so its keyboard focus origin
-    // is now the settings chrome button — focus lands there on close.
+    // The editor is launched from Settings, so that is its focus origin.
     render(<App />);
     fireEvent.keyDown(window, { key: "4" });
     await act(async () => {
@@ -793,15 +645,6 @@ describe("App — focus restoration", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "settings" }));
   });
 });
-
-/* ---------------------------------------------------------------------
-   Screen-reader headings (issue #63, AC #2).
-
-   Every surface must have a single top-level heading so screen reader
-   users can jump by heading. The h1 lives inside <main> and changes
-   content per active view. Only one surface is rendered at a time,
-   so there is always exactly one h1 in the DOM.
-   --------------------------------------------------------------------- */
 
 describe("App — screen-reader headings", () => {
   afterEach(cleanup);
@@ -819,8 +662,7 @@ describe("App — screen-reader headings", () => {
 
   it("shows the app name as the heading in deck view", () => {
     render(<App />);
-    // "demo=default" deck has app: "default (demo)" with no display_name,
-    // so the heading falls back to the raw app token.
+    // The default demo deck has no display_name, so the raw app token shows.
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       "default (demo)",
     );
@@ -879,19 +721,6 @@ describe("App — screen-reader headings", () => {
     );
   });
 });
-
-/* ---------------------------------------------------------------------
-   Stage 1 fallback header (issue #123).
-
-   When the daemon reports ``is_default: true`` on a deck push, the
-   client appends the live program's identity (``wm_class || app_id``)
-   to the deck name in both the screen-reader heading and the visible
-   chrome badge. Suppressed on identity/title matches, pinned views,
-   and when the daemon sends ``focused_app: null``.
-
-   The wire is the source of truth here; tests push synthetic frames
-   through the mocked socket hook rather than going through the daemon.
-   --------------------------------------------------------------------- */
 
 describe("App — stage 1 fallback header suffix", () => {
   afterEach(cleanup);
@@ -1036,15 +865,6 @@ describe("App — stage 1 fallback header suffix", () => {
   });
 });
 
-/* ---------------------------------------------------------------------
-   aria-live announcements (issue #63, AC #4).
-
-   Connection state, locked state, and deck switches must be
-   announced via live regions so the user hears what changed without
-   losing context. A hidden <span role="status"> in the bottom chrome
-   carries the announcement text.
-   --------------------------------------------------------------------- */
-
 describe("App — aria-live announcements", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -1078,8 +898,7 @@ describe("App — aria-live announcements", () => {
     const { rerender } = render(<App />);
     mockStatus = "unauthorized";
     rerender(<App />);
-    // Issue #160: "locked" now belongs to the desktop session; the
-    // deckd-password gate is "sign-in needed".
+    // "Locked" means the desktop session; the deckd password gate is "sign-in needed".
     expect(screen.getByRole("status").textContent).toBe("Sign-in needed");
   });
 
@@ -1124,15 +943,6 @@ describe("App — aria-live announcements", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 });
-
-/* ---------------------------------------------------------------------
-   Accessibility CSS classes (issue #65).
-
-   When the larger-controls, high-contrast, or reduce-motion toggles
-   are on, the root .app element carries a corresponding CSS class
-   so the stylesheet can apply the visual treatment independent of
-   the OS-level media queries.
-   --------------------------------------------------------------------- */
 
 describe("App — accessibility CSS classes", () => {
   afterEach(cleanup);
@@ -1180,11 +990,6 @@ describe("App — accessibility CSS classes", () => {
   });
 });
 
-/* -------------------------------------------------------------------------
- * Session lock / blank awareness (issue #160): the ``state`` frames drive
- * the takeover; presses stay enabled under a blank (wake from the phone).
- * --------------------------------------------------------------------- */
-
 describe("App — session lock takeover", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -1199,7 +1004,6 @@ describe("App — session lock takeover", () => {
     expect(screen.getByRole("button", { name: /open/i })).toBeTruthy();
     act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
     expect(screen.getAllByText("Screen locked").length).toBeGreaterThan(0);
-    // Issue #64: the takeover names the cause and that input is held.
     expect(screen.getByText(/Screensaver or lock screen/)).toBeTruthy();
     expect(screen.getByText(/Input is held until you unlock/)).toBeTruthy();
   });
@@ -1245,35 +1049,28 @@ describe("App — session lock takeover", () => {
     render(<App />);
     act(() => sessionStateHandler?.({ type: "state", locked: false, blanked: true }));
     expect(screen.getByText(/Screen asleep — press anything to wake/)).toBeTruthy();
-    // Grid buttons are still rendered (they can press-awake the host).
+    // Grid buttons stay so a press can wake the host.
     expect(screen.getByRole("button", { name: /open/i })).toBeTruthy();
   });
 
   it("appends the lock state into the aria-live stream", () => {
     render(<App />);
     act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
-    // The sr-only live region shares its text with the visible lock card;
-    // assert the announcement landed through the second status region.
+    // The sr-only live region shares its text with the visible lock card.
     expect(screen.getAllByText("Screen locked").length).toBeGreaterThan(0);
   });
 
   it('renders the running-windows lock empty state naming the host', () => {
     render(<App />);
     act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
-    // The windows view itself is replaced by the takeover; drive the
-    // component contract through its props instead (lockedHost).
-    // Covered indirectly here by asserting the disabled button; the list
-    // slot itself is covered in RunningWindowsList.test.tsx.
+    // The takeover replaces the windows view, so only the disabled button is
+    // checkable here; the list's locked empty state is in RunningWindowsList.test.tsx.
     expect(screen.getByRole("button", { name: /running programs/i }).getAttribute("disabled")).toBe("");
   });
 });
 
-/* ---------------------------------------------------------------------
-   Fullscreen chrome toggle (phone-friendly full-surface mode).
-   jsdom implements no Fullscreen API, so we stub the three members the
-   hook touches and drive state through the DOM's "fullscreenchange"
-   event, exactly as a real browser would.
-   --------------------------------------------------------------------- */
+// jsdom has no Fullscreen API: stub what the hook touches and drive state
+// through "fullscreenchange", as a browser would.
 describe("App — fullscreen toggle", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -1328,11 +1125,6 @@ describe("App — fullscreen toggle", () => {
   });
 });
 
-/* -------------------------------------------------------------------------
- * Reconnect / disconnected overlay (issue #64): attempt count, last error,
- * and a single Cancel/Retry affordance.
- * --------------------------------------------------------------------- */
-
 describe("App — reconnect overlay", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -1384,10 +1176,6 @@ describe("App — reconnect overlay", () => {
   });
 });
 
-/* -------------------------------------------------------------------------
- * Deck load-error surface naming the deck and offender (issue #64).
- * --------------------------------------------------------------------- */
-
 describe("App — deck error feedback", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -1432,11 +1220,6 @@ describe("App — deck error feedback", () => {
   });
 });
 
-/* -------------------------------------------------------------------------
- * Media-command failure toast (issue #64): names the player and offers
- * Retry (re-sends the last command) / Dismiss.
- * --------------------------------------------------------------------- */
-
 describe("App — media error toast", () => {
   afterEach(cleanup);
   beforeEach(() => {
@@ -1465,7 +1248,7 @@ describe("App — media error toast", () => {
 
   it("retries by re-sending the last command for that id", () => {
     render(<App />);
-    // Issue a command through the real cell, so the App records it.
+    // Send through the real cell so the App records it as the last command.
     fireEvent.click(screen.getAllByLabelText("Next")[0]);
     const sent = send.mock.calls[send.mock.calls.length - 1][0];
     if (sent.type !== "media_command") throw new Error("expected media_command");
@@ -1500,11 +1283,6 @@ describe("App — media error toast", () => {
     expect(send.mock.calls.length).toBe(before);
   });
 });
-
-/* -------------------------------------------------------------------------
- * Action refused by the OS (issue #196): a key press macOS blocked for want
- * of a permission toasts at once; a media failure after it takes its place.
- * --------------------------------------------------------------------- */
 
 describe("App — action error toast", () => {
   afterEach(cleanup);

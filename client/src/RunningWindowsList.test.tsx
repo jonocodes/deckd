@@ -1,12 +1,3 @@
-/** Direct tests for :component:`RunningWindowsList`.
- *
- * The chrome-view integration tests in :file:`App.windows.test.tsx`
- * cover the wire surface (the App dispatches the right
- * ``select_view`` / ``clear_view`` frames and reacts to the daemon's
- * ``running_windows`` push). This file exercises the component's own
- * rendering rules in isolation — empty states, label rendering, the
- * interactive-when-onTap shape.
- */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunningWindowsList } from "./RunningWindowsList";
@@ -42,11 +33,7 @@ describe("RunningWindowsList", () => {
   });
 
   it("renders a muted placeholder glyph in the icon slot on default-fallback rows", () => {
-    // Supersedes decision 6 ("render nothing"): an empty icon slot left
-    // the label as the first grid child, so it fell into the 32px icon
-    // column and got truncated. Unbranded programs now get a muted
-    // generic window glyph so the label stays in the wide column and the
-    // row has a visual anchor.
+    // An empty icon slot would drop the label into the 32px icon column and truncate it.
     const { container } = render(
       <RunningWindowsList
         windows={[{ window_id: "1", label: "xterm", icon: null }]}

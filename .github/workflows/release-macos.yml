@@ -1,36 +1,17 @@
 name: Release macOS app
 
-# Phase 2 of #165: build the self-contained deckd.app on a macOS runner,
-# wrap it in a DMG, and attach it to the GitHub release.
+# The build is the same `just build-macos-dmg` a contributor runs locally
+# (docs/RELEASING.md), so CI and the documented path can't drift.
 #
-# The build itself is `just build-macos-dmg` — the same recipe a contributor
-# runs locally (docs/RELEASING.md § "macOS app (DMG)") — so CI and the documented
-# path can't drift. This job only supplies the runner, the toolchain, and the
-# publish step.
+# arm64 only: macos-15 runners are Apple Silicon.
 #
-# Between build and publish, `test-app` installs the DMG on a fresh macos-15
-# runner and drives the real menu-bar item through Accessibility
-# (packaging/macos/test/test-app.sh): menu items, LAN toggle, restart, open
-# decks folder / surface, quit, upgrade-in-place, and a screenshot of the
-# first-run permission prompt. A release only publishes if that passes.
-# Pull requests touching the app run build + test (never publish).
+# Signing uses the project's long-lived self-signed certificate so the
+# designated requirement is the certificate rather than the build's hash, and
+# users' Accessibility / System Events grants survive upgrades. Without the
+# secrets (forks, fork PRs) it falls back to ad-hoc and warns.
 #
-# arm64 only: macos-15 runners are Apple Silicon, so the DMG targets Apple
-# Silicon Macs. An Intel / universal2 build is a documented follow-up
-# (issue #165, "Open questions").
-#
-# Signing (#194): when the DECKD_CODESIGN_P12_BASE64 / DECKD_CODESIGN_P12_PASSWORD
-# secrets are set, the bundle is signed with the project's long-lived
-# self-signed certificate (packaging/macos/signing/), so its designated
-# requirement is the certificate rather than the build's hash, and users'
-# Accessibility / System Events grants survive upgrades. Without them (forks,
-# fork PRs) it falls back to ad-hoc and warns. test-app then asserts the
-# installed app's requirement names the certificate leaf.
-#
-# Either way it is NOT notarized (no paid Apple Developer Program), so a
-# browser-downloaded DMG is quarantined — first launch needs System Settings →
-# Privacy & Security → Open Anyway (macOS 15+; right-click → Open on 14 and
-# earlier) or `xattr -dr com.apple.quarantine /Applications/deckd.app`.
+# Not notarized (no paid Apple Developer Program), so a browser-downloaded DMG
+# is quarantined on first launch.
 
 on:
   push:
@@ -61,8 +42,8 @@ permissions:
   contents: read
 
 # Serialise publishes per tag: a second run must not `--clobber` a DMG the
-# first is still uploading. In-flight runs are not cancelled (a release
-# publish is not safely interruptible).
+# first is still uploading. Release runs are not cancelled (a publish is not
+# safely interruptible); a newer push to the same PR supersedes its older build.
 concurrency:
   group: release-macos-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -151,7 +132,7 @@ jobs:
           path: dmg
 
       # A signed build must keep a certificate-based designated requirement
-      # all the way to the installed app (#194).
+      # all the way to the installed app.
       - name: Install + drive the app
         env:
           EXPECT_SIGNED: ${{ needs.dmg.outputs.signed == 'true' && '--expect-signed' || '' }}
@@ -163,8 +144,6 @@ jobs:
           name: deckd-macos-test-app
           path: test-app-out/
 
-  # Tag pushes always publish; a manual run can opt out to get a tested,
-  # downloadable build without creating a release. PRs never publish.
   publish:
     needs: [dmg, test-app]
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)

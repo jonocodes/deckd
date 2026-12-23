@@ -1,17 +1,3 @@
-"""Album and track number for MPRIS rows (issue #231, epic #225).
-
-The expanded player shows ``Album · Track 3`` under the artist. The rules
-come from the issue and ``docs/research/mpris-capabilities.md``:
-
-* ``xesam:album`` is forwarded as ``album``, but ``""`` means "none":
-  Firefox and VLC send an empty album for anything without one.
-* The track number is ``xesam:trackNumber`` (an int, ``> 0``). VLC instead
-  publishes a lower-case **string** key, ``xesam:tracknumber``, as ``"3"``
-  or ``"3/12"``. Rhythmbox sends ``0`` for unknown. Anything that isn't a
-  positive whole number is ``None``, which hides that part of the line.
-* A track change replaces both, so one track's album never sticks to the
-  next (a podcast after an album track, say).
-"""
 from __future__ import annotations
 
 import asyncio
@@ -44,11 +30,6 @@ def _state(metadata: dict[str, Any]) -> MediaState:
     return state
 
 
-# ---------------------------------------------------------------------------
-# Album
-# ---------------------------------------------------------------------------
-
-
 def test_album_is_forwarded() -> None:
     assert _state({"xesam:album": "Highway Songs"}).album == "Highway Songs"
 
@@ -64,11 +45,6 @@ def test_album_is_forwarded() -> None:
 )
 def test_empty_or_bogus_album_is_none(metadata: dict[str, Any]) -> None:
     assert _state(metadata).album is None
-
-
-# ---------------------------------------------------------------------------
-# Track number
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -115,11 +91,6 @@ def test_unusable_track_number_is_none(metadata: dict[str, Any]) -> None:
     assert _state(metadata).track_number is None
 
 
-# ---------------------------------------------------------------------------
-# PropertiesChanged merges
-# ---------------------------------------------------------------------------
-
-
 def test_track_change_replaces_album_and_track_number() -> None:
     previous = _state({"xesam:album": "Highway Songs", "xesam:trackNumber": 3})
     nxt = _apply_properties_changed(
@@ -128,8 +99,7 @@ def test_track_change_replaces_album_and_track_number() -> None:
         now=1.0,
     )
     assert (nxt.album, nxt.track_number) == ("Night Drive", 4)
-    # The next item has neither (a podcast episode): the old album and
-    # number must not survive it.
+    # A podcast episode after an album track has neither.
     podcast = _apply_properties_changed(
         nxt, {"Metadata": {"xesam:title": "Episode 12", "xesam:album": ""}}, now=2.0
     )
@@ -140,11 +110,6 @@ def test_change_without_metadata_keeps_album_and_track_number() -> None:
     previous = _state({"xesam:album": "Highway Songs", "xesam:trackNumber": 3})
     paused = _apply_properties_changed(previous, {"PlaybackStatus": "Paused"}, now=1.0)
     assert (paused.album, paused.track_number) == ("Highway Songs", 3)
-
-
-# ---------------------------------------------------------------------------
-# Real bus shapes (Variant-wrapped) and the wire
-# ---------------------------------------------------------------------------
 
 
 def _variant(signature: str, value: Any) -> Any:

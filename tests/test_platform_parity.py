@@ -1,31 +1,6 @@
-"""Doc ↔ ``capabilities()`` drift guard (issue #136).
-
-``docs/PLATFORM-PARITY.md`` is the manually reconciled view of what
-works where, and it states its own invariant: *if a row disagrees with*
-``capabilities()``\\ *, the code wins — and that disagreement is a bug*
-(it's how #133 and #135 were found, by a human reading the doc against
-the code).
-
-This test automates that read. It treats the doc's ``## Capability
-matrix`` as the spec and asserts every backend's ``capabilities()``
-advertises a gated flag **iff** the doc row marks it ✓. A ✓
-the code lacks, or a flag the doc marks ✗, fails here — so a capability
-change must update the table in the same PR, and dishonest advertisement
-(the #133 class) cannot merge.
-
-Scope: the flags listed in ``_GATED_CAPABILITIES`` — the
-compositor-axis flags (``watch_active_app`` / ``watch_windows`` /
-``raise_window`` / ``raise_app``) plus the issue-#160 session-state pair
-(``session_lock`` / ``session_blank``). The input-injection rows below
-them are informational (no capability flag) and are not checked. See the
-issue's "Scope / decisions" for why. Live-bus verification of the rows is
-out of scope (that's the #129–#131 harness in ``docs/TESTING.md``); this
-check is pure and fast.
-
-macOS is enumerated by advertised flags only — ``MacFocusBackend()``
-constructs without PyObjC and ``capabilities()`` never touches Quartz —
-so this runs on non-Darwin CI unchanged.
-"""
+"""docs/PLATFORM-PARITY.md's capability matrix is the spec: a backend advertises a
+gated flag iff its row says ✓. The input-injection rows have no flag and aren't
+checked."""
 from __future__ import annotations
 
 import re
@@ -42,10 +17,6 @@ from deckd.platform_macos import MacFocusBackend
 
 _DOC = Path(__file__).resolve().parents[1] / "docs" / "PLATFORM-PARITY.md"
 
-# The capabilities the daemon gates on ``capabilities()``: the
-# compositor-axis flags plus the #160 session-state pair. Keyed by the
-# substring the doc's leading table cell uses to name each row (the
-# ``(`flag`)`` in the "Capability" column).
 _GATED_CAPABILITIES = (
     "watch_active_app",
     "watch_windows",
@@ -55,13 +26,8 @@ _GATED_CAPABILITIES = (
     "session_blank",
 )
 
-# Map each matrix column to the backend that column describes. The value
-# is a substring that uniquely identifies the column header; the backend
-# is constructed with no arguments (the flags are static, so no live
-# mechanism — GNOME extension, KWin bus, xdotool, Quartz — is touched).
-# NB: the needles must be unambiguous against every header cell — the
-# GNOME column was once headed "GNOME (Wayland/X11)", and a bare "X11"
-# needle would have matched it before the real "X11 (generic)" column.
+# Keys are header substrings and must match exactly one column: a bare "X11"
+# would also match a "GNOME (Wayland/X11)" header.
 _COLUMN_BACKENDS = {
     "GNOME (Wayland": GnomeShellFocusBackend,
     "KDE": KdeFocusBackend,
@@ -71,10 +37,7 @@ _COLUMN_BACKENDS = {
 
 
 def _matrix_rows() -> list[list[str]]:
-    """Return the ``## Capability matrix`` table as a list of cell rows
-    (header + separator + data), each already split on ``|`` and
-    stripped. Fails loudly if the section or table can't be found so a
-    doc reformat surfaces as a test failure rather than a silent skip."""
+    """Fails loudly so a doc reformat can't turn into a silent skip."""
     text = _DOC.read_text(encoding="utf-8")
     section = re.search(
         r"^## Capability matrix\s*$(.*?)^## ", text, re.MULTILINE | re.DOTALL
@@ -99,8 +62,7 @@ def _column_index(header: list[str], needle: str) -> int:
 
 
 def _cell_says_supported(cell: str) -> bool:
-    """A matrix cell advertises the capability iff it starts with ✓.
-    ✗ (not available) and ◑ (partial) are both "not gated on"."""
+    """◑ (partial) counts as not supported."""
     assert cell, "empty matrix cell"
     marker = cell[0]
     assert marker in "✓✗◑", f"unexpected cell marker in {cell!r}"
@@ -108,8 +70,6 @@ def _cell_says_supported(cell: str) -> bool:
 
 
 def _doc_expectations() -> dict[str, dict[str, bool]]:
-    """Parse the matrix into ``{column_name: {capability: supported}}``
-    for the gated capabilities."""
     rows = _matrix_rows()
     header = rows[0]
     col_idx = {name: _column_index(header, name) for name in _COLUMN_BACKENDS}
@@ -131,7 +91,6 @@ _EXPECTATIONS = _doc_expectations()
 
 @pytest.mark.parametrize("column, backend_cls", list(_COLUMN_BACKENDS.items()))
 def test_backend_capabilities_match_doc_matrix(column, backend_cls) -> None:
-    """Each backend advertises a gated capability iff the doc row is ✓."""
     advertised = backend_cls().capabilities()
     doc = _EXPECTATIONS[column]
     for cap in _GATED_CAPABILITIES:

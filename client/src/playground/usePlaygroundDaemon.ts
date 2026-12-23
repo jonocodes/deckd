@@ -1,10 +1,4 @@
-/* Playground spike (#149): a drop-in sibling of ``useDeckdSocket``.
- *
- * Same signature, same return shape — but instead of a WebSocket it drives
- * an in-browser ``MockDaemon``. ``App`` picks between the two hooks on a
- * ``?playground`` flag; both are always called (rules of hooks), and only
- * the enabled one does any work.
- */
+/* Drop-in sibling of ``useDeckdSocket`` backed by the in-browser ``MockDaemon``. */
 import { useCallback, useEffect, useRef } from "react";
 import type {
   ClientMessage,
@@ -31,9 +25,7 @@ export function usePlaygroundDaemon(
   const { enabled = true } = options;
   const daemonRef = useRef<MockDaemon | null>(null);
 
-  // Hold the latest callbacks in refs so the daemon effect keys only on
-  // ``enabled`` — a fresh callback identity must not tear down and restart
-  // the clock (that would reset playback on every render).
+  // Callbacks via refs so a new identity doesn't restart the daemon (and reset playback).
   const onDeckRef = useRef(onDeck);
   const onWidgetUpdateRef = useRef(onWidgetUpdate);
   const onMediaStateRef = useRef(onMediaState);
@@ -66,9 +58,6 @@ export function usePlaygroundDaemon(
     daemonRef.current?.send(msg);
   }, []);
 
-  // Report "open" so the chrome connection indicator reads "live", matching
-  // how demo mode presents a fixture as a live surface. The reconnect
-  // telemetry (issue #64) is inert — the MockDaemon can't disconnect.
   return {
     status: "open" as const,
     send,

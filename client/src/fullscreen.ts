@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-/** Track document fullscreen state and expose a toggle. The "enter" side
- * must be called from a user gesture (tap / keydown) — the browser enforces
- * that, so the hook only forwards the request. The ``fullscreenchange``
- * sync means external exits (system back gesture, Esc) update the state
- * without extra wiring. All calls are guarded: jsdom and older browsers
- * lack the API, in which case the state is permanently false and the
- * toggle is a no-op. */
+/** The toggle must be called from a user gesture; browsers refuse fullscreen otherwise. */
 export function useFullscreen(): [boolean, () => void] {
   const [isFullscreen, setFullscreen] = useState(
     () => typeof document !== "undefined" && document.fullscreenElement != null,

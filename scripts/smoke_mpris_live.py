@@ -1,56 +1,36 @@
 #!/usr/bin/env python3
-"""Live-bus MPRIS smoke test (issue #52) — NOT run in CI.
-
-Answers the question the hermetic e2e can't: does the *real*
-``DbusMprisBackend`` pick up a *real* MPRIS player over a *real* session
-bus? It publishes a minimal but conformant ``org.mpris.MediaPlayer2.*``
-service (the same surface a media player like VLC or a browser exports),
-then drives the production backend against the live bus and asserts the
-player shows up as a playing row with the right metadata.
-
-Why it lives here and not in ``tests/``: it needs a session bus
-(``DBUS_SESSION_BUS_ADDRESS``), which GitHub's Linux runners don't
-provide. The pytest suite mocks the bus (``tests/test_mpris_dbus.py``'s
-``FakeDbusBus``) and the Playwright e2e seeds a ``FakeMprisBackend``
-(``DECKD_FAKE_MPRIS``); this script is the third leg — real transport,
-run by hand on a desktop:
-
-    just smoke-mpris        # or: .venv/bin/python scripts/smoke_mpris_live.py
-
-Exit codes: 0 = passed (or skipped, no session bus), 1 = the backend
-failed to see / read the player. The skip path keeps the recipe green on
-a headless box without a bus rather than failing spuriously.
+"""Live-bus MPRIS smoke test: the real ``DbusMprisBackend`` against a
+synthetic player on a real session bus. Not in ``tests/`` because GitHub's
+Linux runners have no session bus; with none it skips and exits 0.
 """
 from __future__ import annotations
 
 import asyncio
 import os
 
-# The synthetic player advertises this bus-name suffix; the backend
-# surfaces MPRIS players keyed by the suffix after the well-known prefix.
 ROW_SUFFIX = "deckdsmoke"
 # A second synthetic player under a browser bus name, whose volume deckd
-# must hide and never write (#229).
+# must hide and never write.
 BROWSER_SUFFIX = "firefox.instance_deckdsmoke"
 # A third synthetic player that appears *after* the backend started and
 # signals before the first ``read_state`` — the order a real player that
 # starts playing straight away produces. Its row must still carry Volume.
 LATE_SUFFIX = "deckdsmokelate"
-# A fourth synthetic player in "drop length after seek" mode (#243): it
-# replays what Firefox + YouTube do after any seek — ``Seeked`` with the
-# right µs, then ~30 ms later ``Metadata`` for the same track without
-# ``mpris:length``, then ``Position`` reads 0 until a pause / play.
+# A fourth synthetic player replaying what Firefox + YouTube do after any
+# seek: ``Seeked`` with the right µs, then ~30 ms later ``Metadata`` for the
+# same track without ``mpris:length``, then ``Position`` reads 0 until a
+# pause / play.
 DROP_SUFFIX = "deckdsmokedrop"
 TRACK_TITLE = "Live Smoke Track"
 TRACK_ARTIST = "The Live Bus"
 TRACK_ALBUM = "Smoke Signals"
-# VLC's lower-case string key, the off-spec shape (#231): "3/12" -> 3.
+# VLC's off-spec string track number: "3/12" -> 3.
 TRACK_NUMBER_VLC = "3/12"
 TRACK_ID = "/org/deckd/smoke/track/1"
 TRACK_LENGTH_US = 200_000_000
 START_POSITION_US = 30_000_000
 SEEKED_TO_US = 95_250_000
-# The synthetic player's rate range (#230): VLC's real one.
+# VLC's real rate range.
 MIN_RATE = 0.032
 MAX_RATE = 32.0
 DESKTOP_ENTRY = "org.deckd.SmokePlayer"
@@ -58,29 +38,11 @@ START_VOLUME = 0.7
 
 
 def _build_player_interfaces():
-    """The two MPRIS interfaces the backend reads: the root's
-    ``Identity`` / ``DesktopEntry`` / ``CanRaise`` and recording ``Raise``
-    (#233), and the Player's ``PlaybackStatus`` / ``Metadata`` (incl.
-    album and VLC's string ``xesam:tracknumber``, #231) /
-    ``CanGoNext`` / ``CanGoPrevious`` / ``CanSeek`` / ``CanControl`` /
-    ``CanPlay`` / ``CanPause`` (#232) / ``Position`` /
-    ``Rate`` (writable, with ``MinimumRate`` / ``MaximumRate`` — #230),
-    the ``Seeked`` signal (#226), plus
-    ``Play`` / ``PlayPause`` / ``Seek`` / ``SetPosition`` methods that record
-    what they receive so the ±10 s skips, the scrubber (#228), play-pause
-    and the speed writes can be checked over the real wire. ``Volume`` is
-    read-write (#229) and records every write; ``honour_volume`` off
-    makes it reply OK and keep its old value, like Chrome.
-    ``trackid_type`` publishes the trackid as ``o`` or ``s``. ``position_known``
-    toggles whether Position / length / trackid are published, which
-    decides between deckd's SetPosition and Seek paths. ``drop_length_after_seek``
-    makes every ``Seek`` / ``SetPosition`` replay Firefox's post-seek
-    sequence (#243): ``Seeked`` with the target, then ~30 ms later a
-    ``Metadata`` change for the same track without ``mpris:length``, after
-    which ``Position`` reads 0; :meth:`restore_position_state` is the
-    pause / play that brings both back. dbus_fast serves the
-    ``org.freedesktop.DBus.Properties.GetAll`` the backend calls for
-    free once these are exported."""
+    """Methods record what they receive so commands can be checked over the
+    real wire. ``honour_volume`` off makes Volume writes reply OK and keep the
+    old value, like Chrome. ``position_known`` toggles whether Position /
+    length / trackid are published, which decides between deckd's
+    SetPosition and Seek paths."""
     from dbus_fast import PropertyAccess, Variant
     from dbus_fast.service import ServiceInterface, dbus_property, method, signal
 
@@ -115,27 +77,21 @@ def _build_player_interfaces():
             # The D-Bus type ``mpris:trackid`` is published as: ``o`` per
             # the spec, ``s`` like Rhythmbox and Spotify.
             self.trackid_type = "o"
-            # Old Spotify builds (#228 review): a ``spotify:track:`` URI
+            # Old Spotify builds: a ``spotify:track:`` URI
             # instead of an object path, and a Position stuck at 0. ``None``
             # publishes the normal trackid / Position.
             self.trackid_override: str | None = None
             self.position_override: int | None = None
-            # The payload the next ``Seeked`` emission carries.
             self.seeked_to_us = 0
-            # #232: distinct values so a mix-up between the three flags
-            # shows. ``can_control`` is flipped later and announced with
-            # a real ``PropertiesChanged``.
+            # CanControl / CanPlay / CanPause differ so a mix-up shows.
             self.can_control = True
-            # Flipped to "Paused" late in the run to drive the Play path.
             self.playback_status = "Playing"
-            # Transport methods the play-pause button reached (#232).
             self.transport_calls: list[str] = []
             self.rate = 1.0
             self.rate_writes: list[float] = []
             self.volume = START_VOLUME
             self.volume_writes: list[float] = []
             self.honour_volume = True
-            # #243: replay Firefox + YouTube's post-seek length loss.
             self.drop_length_after_seek = False
             self.length_dropped = False
             self.title = TRACK_TITLE
@@ -159,9 +115,6 @@ def _build_player_interfaces():
             return meta
 
         def _replay_seek(self, target_us: int) -> None:
-            """Firefox after a seek (#243): ``Seeked`` with the correct
-            position, then ~30 ms later the same track's ``Metadata``
-            without ``mpris:length``; ``Position`` reads 0 from then on."""
             self.true_position_us = target_us
             self.seeked_to_us = target_us
             self.Seeked()
@@ -277,7 +230,6 @@ def _build_player_interfaces():
 
 
 async def _wait_for_state(backend, row: str, done, tries: int = 50):
-    """Poll ``read_state`` (as the media pump does) until ``done(state)``."""
     state = None
     for _ in range(tries):
         await asyncio.sleep(0.02)
@@ -288,10 +240,6 @@ async def _wait_for_state(backend, row: str, done, tries: int = 50):
 
 
 async def _check_drop_length_after_seek(backend, failures: list[str]) -> None:
-    """#243 over the real bus: a player that drops ``mpris:length`` and
-    reads ``Position`` 0 after a seek (Firefox + YouTube) keeps its length
-    and its playhead follows ``Seeked``; ±10 s still aims ``SetPosition``;
-    the length coming back resumes normal reads; a new track clears it."""
     import time
 
     from dbus_fast import BusType
@@ -407,7 +355,6 @@ async def _run() -> int:
     from dbus_fast import BusType
     from dbus_fast.aio import MessageBus
 
-    # 1. Publish the synthetic player on the real session bus.
     try:
         player_bus = await MessageBus(bus_type=BusType.SESSION).connect()
     except Exception as exc:  # no session bus (headless / CI) -> skip, not fail
@@ -425,7 +372,6 @@ async def _run() -> int:
     await browser_bus.request_name(f"org.mpris.MediaPlayer2.{BROWSER_SUFFIX}")
     print(f"published synthetic player org.mpris.MediaPlayer2.{ROW_SUFFIX}")
 
-    # 2. Drive the *production* backend against the live bus.
     from deckd.mpris import DbusMprisBackend, MprisCommandError
 
     backend = DbusMprisBackend(bus_factory=lambda bt: MessageBus(bus_type=bt))
@@ -454,8 +400,6 @@ async def _run() -> int:
                     failures.append(
                         f"expected artist {TRACK_ARTIST!r}, got {state.artist!r}"
                     )
-                # Album / track number (#231): VLC's string key over the
-                # real wire still lands as an int.
                 album_track = (state.album, state.track_number)
                 if album_track != (TRACK_ALBUM, 3):
                     failures.append(
@@ -463,19 +407,15 @@ async def _run() -> int:
                     )
                 if state.can_seek is not True:
                     failures.append(f"expected can_seek=True, got {state.can_seek!r}")
-                # Control flags (#232), published as True / True / False.
                 flags = (state.can_control, state.can_play, state.can_pause)
                 if flags != (True, True, False):
                     failures.append(
                         f"expected can_control/can_play/can_pause (True, True, False), got {flags}"
                     )
-                # ``DesktopEntry`` is a root-interface property (#233).
                 if state.desktop_entry != DESKTOP_ENTRY:
                     failures.append(
                         f"expected desktop_entry {DESKTOP_ENTRY!r}, got {state.desktop_entry!r}"
                     )
-                # Playhead (#226): Position / mpris:length (µs) arrive as
-                # seconds, Rate as-is.
                 expected_playhead = (
                     START_POSITION_US / 1e6,
                     TRACK_LENGTH_US / 1e6,
@@ -491,8 +431,7 @@ async def _run() -> int:
                     failures.append(
                         f"expected minimum/maximum rate {(MIN_RATE, MAX_RATE)}, got {rate_range}"
                     )
-            # Bring to front (#233): the window-matching hints come from the
-            # root interface plus the bus owner's pid — this very process.
+            # The bus owner's pid is this very process.
             hints = await backend.window_hints(ROW_SUFFIX)
             print(f"window_hints({ROW_SUFFIX!r}) -> {hints}")
             expected_hints = (DESKTOP_ENTRY, "deckd smoke player", True, os.getpid())
@@ -503,7 +442,6 @@ async def _run() -> int:
             )
             if got_hints != expected_hints:
                 failures.append(f"expected window hints {expected_hints}, got {got_hints}")
-            # The MPRIS fallback: ``raise`` calls the root ``Raise``.
             await backend.send_command(ROW_SUFFIX, "raise")
             print(f"player received Raise x{root_iface.raises}")
             if root_iface.raises != 1:
@@ -527,8 +465,6 @@ async def _run() -> int:
                     f"expected position {SEEKED_TO_US / 1e6} after Seeked, got "
                     f"{getattr(seeked_state, 'position', None)}"
                 )
-            # A ``CanControl`` flip announced by a real PropertiesChanged
-            # reaches the cache (#232): the row goes view-only.
             player_iface.can_control = False
             player_iface.emit_properties_changed({"CanControl": False})
             control_state = None
@@ -571,10 +507,8 @@ async def _run() -> int:
                     f"expected re-read position {START_POSITION_US / 1e6}, got "
                     f"{getattr(reread, 'position', None)}"
                 )
-            # Speed (#230): ``rate`` writes the Rate property over a real
-            # Properties.Set, clamped into MinimumRate..MaximumRate — so a
-            # 0 becomes the minimum, never a pause — and the player's
-            # PropertiesChanged carries the new rate back into the cache.
+            # Rate is clamped into MinimumRate..MaximumRate, so 0 becomes the
+            # minimum, never a pause.
             await backend.send_command(ROW_SUFFIX, "rate", 1.5)
             await backend.send_command(ROW_SUFFIX, "rate", 0.0)
             await backend.send_command(ROW_SUFFIX, "rate", 1000.0)
@@ -597,9 +531,7 @@ async def _run() -> int:
                     f"expected cached rate 1.25 after the write, got "
                     f"{getattr(rate_state, 'rate', None)}"
                 )
-            # The scrubber (#228): ``seek`` with absolute seconds is one
-            # SetPosition, clamped to [0, length]. Then the same with the
-            # trackid published typed ``s`` (Rhythmbox, Spotify): the
+            # With the trackid published typed ``s`` (Rhythmbox, Spotify), the
             # player's SetPosition only accepts ``ox``, so a call that lands
             # proves deckd re-typed it as an object path.
             before = len(player_iface.set_positions)
@@ -658,8 +590,8 @@ async def _run() -> int:
                 failures.append(
                     f"expected Seek offsets [-10000000, 10000000], got {player_iface.seeks}"
                 )
-            # Paused + CanPause=false (#232): PlayPause would be refused
-            # per the spec, so the play-pause button must reach Play.
+            # Paused + CanPause=false: PlayPause would be refused per the
+            # spec, so the play-pause button must reach Play.
             player_iface.playback_status = "Paused"
             player_iface.emit_properties_changed({"PlaybackStatus": "Paused"})
             paused_state = None
@@ -679,8 +611,7 @@ async def _run() -> int:
                 failures.append(
                     f"expected play-pause to call Play, got {player_iface.transport_calls}"
                 )
-            # Volume (#229): read as 0..100, written as a clamped 0..1
-            # ``Properties.Set``, and re-read rather than trusted.
+            # Volume is re-read after a write rather than trusted.
             volume_state = await backend.read_state(ROW_SUFFIX)
             print(f"volume read -> {getattr(volume_state, 'volume', None)}")
             if volume_state is None or volume_state.volume != round(START_VOLUME * 100):
@@ -711,7 +642,6 @@ async def _run() -> int:
                     f"expected volume to stay 100 after an ignored write, got "
                     f"{getattr(ignored, 'volume', None)}"
                 )
-            # A change made in the app arrives as PropertiesChanged.
             player_iface.volume = 0.2
             player_iface.emit_properties_changed({"Volume": 0.2})
             followed = None
@@ -788,9 +718,8 @@ async def _run() -> int:
             finally:
                 late_bus.disconnect()
             await _check_drop_length_after_seek(backend, failures)
-            # The player quits: releasing the name must drop the row via a
-            # live NameOwnerChanged, which is what the server's removal
-            # frame (``available: false``) keys off (#227).
+            # The server's removal frame (``available: false``) keys off the
+            # live NameOwnerChanged this triggers.
             await player_bus.release_name(f"org.mpris.MediaPlayer2.{ROW_SUFFIX}")
             for _ in range(40):
                 if ROW_SUFFIX not in backend.row_ids():

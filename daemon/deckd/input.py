@@ -10,14 +10,11 @@ log = logging.getLogger("deckd.input")
 
 
 class PermissionDenied(Exception):
-    """The OS refused a synthetic input event for want of a permission (#196).
+    """The OS refused a synthetic input event for want of a permission.
 
-    Raised by a sink when it can tell the failure apart from any other
-    (macOS: osascript's ``-1743`` / ``(1002)``), so the server can tell the
-    requesting client right away instead of the press vanishing into a log.
-    ``issue_id`` matches the :class:`~deckd.protocol.HealthIssue` the
-    backend reports for the same cause; ``message`` is the user-facing
-    sentence the client shows as-is.
+    Lets the server tell the requesting client at once instead of the press
+    vanishing into a log. ``issue_id`` matches the backend's
+    :class:`~deckd.protocol.HealthIssue` for the same cause.
     """
 
     def __init__(self, issue_id: str, message: str) -> None:
@@ -28,39 +25,25 @@ class PermissionDenied(Exception):
 
 class ScrollSink(Protocol):
     def emit_scroll(self, delta: int) -> None:
-        """Emit one high-resolution vertical wheel delta."""
+        """One ``REL_WHEEL_HI_RES`` delta (1/120 of a detent)."""
 
     def close(self) -> None:
         """Release any OS resources held by the sink."""
 
 
 class KeySink(Protocol):
-    """Sink for synthetic input events emitted via uinput.
-
-    T2 introduced this for keystrokes; T8 widened it to cover the trackpad's
-    pointer motion and mouse buttons. In production a single ``UinputSink``
-    device backs all three methods; tests use a recording fake.
-    """
-
     def emit_key(self, keycodes: list[int]) -> None:
-        """Press and release the given evdev keycodes as a combo."""
+        """Press and release evdev keycodes as one combo."""
 
     def emit_pointer(self, dx: int, dy: int) -> None:
-        """Emit a relative pointer-motion event (REL_X / REL_Y)."""
+        """Relative pointer motion."""
 
     def emit_click(self, button: str, pressed: bool) -> None:
-        """Press (``pressed=True``) or release a mouse button.
-
-        ``button`` is one of ``"left"``, ``"right"``, ``"middle"``.
-        """
+        """``button`` is ``"left"``, ``"right"`` or ``"middle"``."""
 
     def close(self) -> None:
         """Release any OS resources held by the sink."""
 
-
-# ---------------------------------------------------------------------------
-# Key name → Linux input event code (evdev keycodes)
-# ---------------------------------------------------------------------------
 
 MODIFIER_MAP: dict[str, int] = {
     "ctrl":  29,  # KEY_LEFTCTRL
@@ -117,22 +100,15 @@ ALL_REGISTERED_KEYCODES: list[int] = list(
 
 
 def primary_modifier() -> str:
-    """The modifier ``primary`` stands for on this host (#251).
-
-    Like GTK's ``<Primary>``: Cmd (``super``) on macOS, Ctrl everywhere
-    else, so one deck says ``primary+z`` and undoes on both. Read at call
-    time so tests can pin ``sys.platform``.
-    """
+    """Like GTK's ``<Primary>``: Cmd on macOS, Ctrl elsewhere, so one deck's
+    ``primary+z`` undoes on both. Read at call time so tests can pin
+    ``sys.platform``."""
     return "super" if sys.platform == "darwin" else "ctrl"
 
 
 def parse_key_combo(key_string: str) -> list[int]:
-    """Parse a key-combo string like ``"ctrl+t"`` into evdev keycodes.
-
-    Modifiers come first; the final token is the main key.  All tokens are
-    case-insensitive.  ``primary`` resolves to :func:`primary_modifier`.
-    Unknown tokens are logged and dropped.
-    """
+    """``"ctrl+t"`` -> evdev keycodes, main key last. Unknown tokens are
+    logged and dropped."""
     tokens = [t.strip().lower() for t in key_string.split("+")]
     tokens = [primary_modifier() if t == "primary" else t for t in tokens]
     if not tokens:
@@ -185,17 +161,9 @@ def text_to_combos(text: str) -> list[list[int]]:
 
 
 def name_from_keycode(keycode: int) -> str | None:
-    """Reverse of :data:`MODIFIER_MAP` + :data:`_SINGLE_KEY_MAP`.
-
-    Returns the canonical (lowercase) name for an evdev keycode, or ``None``
-    if the code isn't in either table. Used by backends (e.g. macOS) that
-    receive a keycode list and need to translate to their own event names.
-
-    When a code has multiple names (e.g. ``[`` and ``leftbrace`` both map to
-    26), the single-character form is preferred — macOS's ``keystroke``
-    translates printable literals directly, so ``"["`` round-trips through
-    AppleScript without needing an HID-code lookup.
-    """
+    """Name for an evdev keycode, preferring the single-character alias
+    (``[`` over ``leftbrace``) because AppleScript's ``keystroke`` takes
+    printable literals directly."""
     candidates = _NAMES_BY_KEYCODE.get(keycode)
     if not candidates:
         return None
@@ -205,11 +173,6 @@ def name_from_keycode(keycode: int) -> str | None:
     return candidates[0]
 
 
-# Multiple names can share a keycode (``[`` and ``leftbrace`` both map
-# to 26, ``super`` and ``meta`` to 125). Preserve them all in insertion
-# order so callers can see every alias; ``name_from_keycode`` then
-# prefers the single-char form because AppleScript's ``keystroke "<x>"``
-# takes printable literals directly without an HID-code lookup.
 _NAMES_BY_KEYCODE: dict[int, list[str]] = {}
 for _name, _kc in (
     *MODIFIER_MAP.items(),
@@ -218,14 +181,7 @@ for _name, _kc in (
     _NAMES_BY_KEYCODE.setdefault(_kc, []).append(_name)
 
 
-# ---------------------------------------------------------------------------
-# Fallback / logging sinks
-# ---------------------------------------------------------------------------
-
-
 class LoggingScrollSink:
-    """Fallback sink used when python-evdev or /dev/uinput is unavailable."""
-
     def emit_scroll(self, delta: int) -> None:
         log.info("[scroll log] REL_WHEEL_HI_RES=%s", delta)
 
@@ -234,8 +190,6 @@ class LoggingScrollSink:
 
 
 class LoggingKeySink:
-    """Fallback sink that logs key + pointer events when uinput is unavailable."""
-
     def emit_key(self, keycodes: list[int]) -> None:
         log.info("[key log] keycodes=%s", keycodes)
 
@@ -249,15 +203,7 @@ class LoggingKeySink:
         pass
 
 
-# ---------------------------------------------------------------------------
-# Combined uinput sink (single device for scroll + key)
-# ---------------------------------------------------------------------------
-
-
 class UinputSink:
-    """Single write-only uinput device supporting EV_REL (scroll) and
-    EV_KEY (keyboard) events."""
-
     def __init__(self) -> None:
         try:
             # evdev is the Linux-only [uinput] extra; a macOS checkout
@@ -294,8 +240,6 @@ class UinputSink:
         self._wheel_remainder = 0
         log.info("created write-only uinput device at %s", self._device.devnode)
 
-    # -- scroll ---------------------------------------------------------------
-
     def emit_scroll(self, delta: int) -> None:
         if delta == 0:
             return
@@ -309,8 +253,6 @@ class UinputSink:
         self._device.syn()
         log.debug("[scroll] REL_WHEEL_HI_RES=%s", delta)
 
-    # -- key ------------------------------------------------------------------
-
     def emit_key(self, keycodes: list[int]) -> None:
         if not keycodes:
             return
@@ -321,8 +263,6 @@ class UinputSink:
             self._device.write(self._ecodes.EV_KEY, kc, 0)
         self._device.syn()
         log.debug("[key] keycodes=%s", keycodes)
-
-    # -- pointer / click ------------------------------------------------------
 
     def emit_pointer(self, dx: int, dy: int) -> None:
         if dx == 0 and dy == 0:
@@ -343,15 +283,8 @@ class UinputSink:
         self._device.syn()
         log.debug("[click] button=%s pressed=%s", button, pressed)
 
-    # -- close ----------------------------------------------------------------
-
     def close(self) -> None:
         self._device.close()
-
-
-# ---------------------------------------------------------------------------
-# Factory helpers
-# ---------------------------------------------------------------------------
 
 
 def make_scroll_sink() -> ScrollSink:
@@ -368,11 +301,6 @@ def make_key_sink() -> KeySink:
     except Exception as exc:
         log.warning("uinput key unavailable; falling back to logging only: %s", exc)
         return LoggingKeySink()
-
-
-# ---------------------------------------------------------------------------
-# ScrollController
-# ---------------------------------------------------------------------------
 
 
 class ScrollController:

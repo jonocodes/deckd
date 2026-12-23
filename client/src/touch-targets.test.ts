@@ -1,22 +1,11 @@
-/** Touch-target CSS guard (issue #61).
- *
- * The real proof is the browser measurement in
- * ``e2e/touch-targets.spec.ts``. This unit test locks the stylesheet
- * down so a later refactor can't silently drop a 44px hit-area floor
- * or collapse the inter-control spacing below the 8px minimum — the
- * exact regressions the ticket's acceptance criteria name.
- *
- * jsdom doesn't compute layout or apply the responsive sizing that
- * makes these floors necessary, so we assert against the CSS text
- * (same approach as ``a11y-css.test.ts``).
- */
+// jsdom computes no layout, so this guards the CSS text; the real
+// measurement is e2e/touch-targets.spec.ts.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const css = readFileSync(resolve(__dirname, "style.css"), "utf8");
 
-/** Body of the first rule whose selector starts with ``selector``. */
 function ruleBody(selector: string): string {
   const match = css.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`, "s"));
   if (!match) throw new Error(`CSS rule not found: ${selector}`);

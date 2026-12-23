@@ -1,12 +1,3 @@
-/** Tests for the JogStrip keyboard alternative (issue #60, AC #6).
- *
- * The pointer gestures (drag / flick) stay covered by the Ladle
- * stories. Here we lock down the keyboard surface: arrow keys
- * produce scroll deltas, Page Up / Page Down emit larger jumps,
- * Home / End emit huge jumps, and hold-to-repeat streams deltas
- * while the key is held. The wheel direction honours the ``invert``
- * prop, matching the touch surface's behaviour.
- */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JogStrip } from "./JogStrip";
@@ -14,11 +5,7 @@ import { JogStrip } from "./JogStrip";
 const WIDGET = { id: "test.jog", label: "jog" };
 
 function getStrip(): HTMLElement {
-  // The JogStrip is a keyboard-focusable ``<div>`` with an
-  // ``aria-label`` describing its purpose; query by label rather
-  // than by role since ARIA doesn't have a great fit for a control
-  // that emits scroll deltas (not actually a scrollbar — the value
-  // isn't a position).
+  // By label: no ARIA role fits a control that emits deltas rather than a position.
   return screen.getByLabelText(/scroll strip/i) as HTMLElement;
 }
 
@@ -59,8 +46,6 @@ describe("JogStrip — keyboard alternative", () => {
     const onJog = vi.fn();
     render(<JogStrip widget={WIDGET} scale={1} invert onJog={onJog} onJogEnd={() => {}} />);
     fireEvent.keyDown(getStrip(), { key: "ArrowDown" });
-    // With invert, an ArrowDown (intuitively "go down") should now
-    // produce a negative delta — the wheel direction is reversed.
     expect(onJog.mock.calls[0][1]).toBeLessThan(0);
   });
 

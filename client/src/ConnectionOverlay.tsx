@@ -1,16 +1,5 @@
-/** Full-surface reconnect / disconnected overlay (issue #64).
- *
- * The socket hook owns the facts — whether the retry loop is active, the
- * attempt count, and the last error — and this component turns them into
- * copy plus a single Cancel/Retry affordance. It renders *over* whatever
- * the surface was last showing, so a stale grid stays readable behind it.
- *
- * Deliberately ``aria-live="polite"`` without ``role="status"``: the app
- * already keeps one ``role="status"`` live region for announcements, and a
- * second implicit status role would make ``getByRole("status")`` ambiguous
- * for both users and tests. The spinner stops under the app's
- * ``a11y-reduce-motion`` class and the OS ``prefers-reduced-motion`` query.
- */
+/** No ``role="status"``: the app already has one live region, and a second
+ * would make ``getByRole("status")`` ambiguous. */
 export function ConnectionOverlay({
   reconnecting,
   attempt,
@@ -18,8 +7,7 @@ export function ConnectionOverlay({
   onCancel,
   onRetry,
 }: {
-  /** The auto-retry loop is active (dialing or waiting out the backoff).
-   *  False means the loop is paused/stopped, so offer Retry. */
+  /** Dialing or waiting out the backoff; false offers Retry instead. */
   reconnecting: boolean;
   attempt: number;
   lastError: string;

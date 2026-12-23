@@ -1,4 +1,3 @@
-"""Session lock/blank awareness: backend detection + daemon gate (issue #160)."""
 from __future__ import annotations
 
 import asyncio
@@ -19,17 +18,9 @@ from deckd.platform import (
 from conftest import DECKS_DIR, make_test_server
 
 
-# ---------------------------------------------------------------------------
-# Backend: session-state detection
-# ---------------------------------------------------------------------------
-
-
 class FakeGdbusBackend(GnomeShellFocusBackend):
-    """GnomeShellFocusBackend with the gdbus shell-out replaced.
-
-    ``scripted`` maps a canned reply to each probe; an unscripted probe
-    raises — the "not on the bus" failure the watcher has to survive.
-    """
+    """An unscripted probe raises: the "not on the bus" failure the watcher
+    has to survive."""
 
     def __init__(self) -> None:
         self.scripted: dict[str, str] = {}
@@ -68,11 +59,8 @@ async def test_gnome_session_state_once(fake_gdbus) -> None:
 
 
 async def test_gnome_blank_without_lock(fake_gdbus) -> None:
-    """Blank-but-not-locked: ScreenSaver says active, login1 says awake.
-
-    Everything about issue #160 hinges on this split — a single boolean
-    would gate input on every screen blank and forfeit wake-from-phone.
-    """
+    """A single boolean would gate input on every screen blank and forfeit
+    wake-from-phone."""
     fake_gdbus.scripted = {"GetActive": "(true,)", "LockedHint": "(false,)"}
     state = await fake_gdbus._session_state_once()
     assert state.blanked is True
@@ -88,9 +76,7 @@ async def test_gnome_locked(fake_gdbus) -> None:
 
 async def test_login_locked_hint_parses_real_variant_form(fake_gdbus) -> None:
     """``login1``'s ``LockedHint`` is a GVariant of type ``v``, and gdbus
-    prints it as ``(<true>,)`` — angle brackets and all. The parser must
-    strip them or every lock tick raises SyntaxError and nothing is ever
-    pushed (regression: issue #160, found reproducing #64)."""
+    prints it as ``(<true>,)``, angle brackets and all."""
     fake_gdbus.scripted = {"GetActive": "(<true>,)", "LockedHint": "(<true>,)"}
     state = await fake_gdbus._session_state_once()
     assert state.locked is True
@@ -144,11 +130,6 @@ def test_base_backend_does_not_advertise_session_flags() -> None:
     assert "session_blank" not in caps
 
 
-# ---------------------------------------------------------------------------
-# Server: connect snapshot
-# ---------------------------------------------------------------------------
-
-
 @asynccontextmanager
 async def _boot_server(locked_backend=True, **kwargs):
     server, _, _, _ = make_test_server(decks_dir=DECKS_DIR, **kwargs)
@@ -169,7 +150,6 @@ async def _boot_server(locked_backend=True, **kwargs):
 
 @asynccontextmanager
 async def _connect(port: int):
-    """Open a no-auth WS and yield (ws, deck, state) — the first three pushes."""
     import websockets as _ws
 
     async with _ws.connect(f"ws://127.0.0.1:{port}/ws") as ws:
@@ -180,7 +160,6 @@ async def _connect(port: int):
 
 @asynccontextmanager
 async def _ws_session(srv):
-    """Open a WS against the ``srv`` fixture; yield (ws, initial deck)."""
     import websockets as _ws
 
     async with _ws.connect(srv.ws_url) as ws:
@@ -189,7 +168,6 @@ async def _ws_session(srv):
 
 
 async def test_state_snapshot_on_connect() -> None:
-    """A phone connecting *during* a lock gets the state immediately."""
     async with _boot_server() as (server, port):
         server._session_locked = True
         async with _connect(port) as (_, deck, state):
@@ -199,11 +177,8 @@ async def test_state_snapshot_on_connect() -> None:
 
 
 async def test_no_capability_no_state_frame() -> None:
-    """A backend with no session-state caps pushes NOTHING at connect.
-
-    The absent frame is the wire-level signal; a client that never
-    receives ``state`` can never strand itself in a lock view.
-    """
+    """A client that never receives ``state`` can never strand itself in a
+    lock view."""
     async with _boot_server(locked_backend=False) as (server, port):
         import websockets as _ws
 
@@ -215,10 +190,6 @@ async def test_no_capability_no_state_frame() -> None:
                 return
             assert frame["type"] != "state"
 
-
-# ---------------------------------------------------------------------------
-# Server: press / injection gate at the WebSocket boundary
-# ---------------------------------------------------------------------------
 
 ORNAMENT_WAIT = 0.05
 
@@ -245,7 +216,6 @@ async def test_press_allowed_while_unlocked(srv) -> None:
 
 
 async def test_allow_while_locked_opt_out(srv) -> None:
-    """``--allow-while-locked`` restores today's ungated behaviour."""
     srv.server._allow_while_locked = True
     srv.server._session_locked = True
     async with _ws_session(srv) as (ws, _):
@@ -309,15 +279,9 @@ async def test_transition_broadcast_reaches_session(srv) -> None:
 
 
 async def test_watcher_broadcast_and_capability_refusal(srv) -> None:
-    """start_session_state_watcher is a silent no-op without the caps."""
     srv.server._last = None
     assert srv.server.start_session_state_watcher() is None
 
-
-
-# ---------------------------------------------------------------------------
-# macOS backend: CGSessionCopyCurrentDictionary + display sleep (issue #161)
-# ---------------------------------------------------------------------------
 
 from deckd.platform_macos import (  # noqa: E402
     MacFocusBackend,
@@ -336,7 +300,7 @@ _MAC_LOCKED = {**_MAC_UNLOCKED, "CGSSessionScreenIsLocked": True}
     [
         (_MAC_UNLOCKED, [False], SessionState(locked=False, blanked=False)),
         (_MAC_LOCKED, [False], SessionState(locked=True, blanked=False)),
-        # Captured live 2026-12-20: locked Mac, display asleep.
+        # Captured live: locked Mac, display asleep.
         (_MAC_LOCKED, [True], SessionState(locked=True, blanked=True)),
         # Display sleep with "require password" delayed: asleep, not locked.
         (_MAC_UNLOCKED, [True], SessionState(locked=False, blanked=True)),
@@ -356,7 +320,6 @@ def test_mac_session_state_from_cg(session, asleep, expected) -> None:
 
 
 class _FakeSessionQuartz:
-    """Just the three Quartz calls the session read makes."""
 
     def __init__(self) -> None:
         self.session: dict | None = dict(_MAC_UNLOCKED)

@@ -1,10 +1,3 @@
-"""Unit tests for the ``desktop`` icon source's resolver (issue #187).
-
-Every test builds a throwaway XDG data tree under ``tmp_path`` — a
-``applications/*.desktop`` entry plus a ``icons/hicolor/<size>/apps``
-theme — and points the index at it, so nothing reads the host's real
-icon theme.
-"""
 from __future__ import annotations
 
 import sys
@@ -98,8 +91,8 @@ def test_icon_name_with_extension_is_stripped(tmp_path: Path) -> None:
 
 
 def test_icon_found_in_a_different_data_dir(tmp_path: Path) -> None:
-    """The flatpak / Nix case: the .desktop file and its icon can live in
-    different XDG data dirs; the theme is searched across all of them."""
+    """Flatpak / Nix: the .desktop file and its icon can live in different XDG
+    data dirs."""
     apps_dir = tmp_path / "flatpak-exports"
     icons_dir = tmp_path / "system"
     _app(apps_dir, "com.spotify.Client", name="Spotify", icon="com.spotify.Client")
@@ -156,7 +149,6 @@ def test_apps_lists_only_entries_with_a_resolvable_icon(tmp_path: Path) -> None:
 
     apps = DesktopIconIndex([tmp_path]).apps()
 
-    # Case-insensitive sort by display name.
     assert [(a.id, a.name) for a in apps] == [("a.app", "alpha"), ("b.app", "Bravo")]
 
 

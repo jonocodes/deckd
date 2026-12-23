@@ -1,5 +1,3 @@
-"""Tests for the meter widget schema (issue #40), the
-``widget_update`` protocol message, and the server-side sensor pump."""
 from __future__ import annotations
 
 import asyncio
@@ -19,15 +17,6 @@ from deckd.protocol import WidgetUpdateMessage
 
 
 class _CpuSource(SensorSource):
-    """Test sensor: returns the value the test set.
-
-    Models ``cpu_percent`` — the daemon's primary live-stat source
-    after we dropped ``cpu_temp`` because Apple Silicon has no
-    stable unprivileged temperature API. The unit is ``%`` rather
-    than ``°C``; tests that don't care about the unit just assert
-    on the value.
-    """
-
     name = "cpu_percent"
     unit = "%"
     interval_s = 0.01
@@ -37,11 +26,6 @@ class _CpuSource(SensorSource):
 
     def read(self) -> SensorReading:
         return SensorReading(source=self.name, value=self.value, unit=self.unit)
-
-
-# ---------------------------------------------------------------------------
-# Protocol message shape
-# ---------------------------------------------------------------------------
 
 
 def test_widget_update_message_roundtrips() -> None:
@@ -65,11 +49,6 @@ def test_widget_update_message_rejects_unknown_type() -> None:
 def test_widget_update_message_default_stale_false() -> None:
     msg = WidgetUpdateMessage(type="widget_update", id="x", source="s", value=0, unit="")
     assert msg.stale is False
-
-
-# ---------------------------------------------------------------------------
-# Deck schema: meter widget
-# ---------------------------------------------------------------------------
 
 
 def test_meter_widget_loads_with_source() -> None:
@@ -139,11 +118,6 @@ widgets:
         p.unlink()
 
 
-# ---------------------------------------------------------------------------
-# Server pump: subscribe/unsubscribe + push
-# ---------------------------------------------------------------------------
-
-
 @asynccontextmanager
 async def ws_connected_no_auth(port: int) -> AsyncIterator[websockets.WebSocketClientProtocol]:
     async with websockets.connect(f"ws://127.0.0.1:{port}/ws") as ws:
@@ -152,7 +126,6 @@ async def ws_connected_no_auth(port: int) -> AsyncIterator[websockets.WebSocketC
 
 @pytest.fixture
 def meter_deck(tmp_path: Path) -> Path:
-    """A default deck with a meter bound to cpu_percent."""
     p = tmp_path / "default.yaml"
     p.write_text(
         """
@@ -182,9 +155,6 @@ async def test_server_pumps_widget_update_to_session(meter_deck: Path) -> None:
     test_server = TestServer(server.app, host="127.0.0.1")
     await test_server.start_server()
     try:
-        # Connect a client; the server's initial deck push should
-        # include the meter widget, and the sensor pump should send a
-        # widget_update frame shortly after.
         async with ws_connected_no_auth(test_server.port) as ws:
             initial = json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
             assert initial["type"] == "deck"
@@ -192,7 +162,6 @@ async def test_server_pumps_widget_update_to_session(meter_deck: Path) -> None:
                 w["kind"] == "meter" and w.get("source") == "cpu_percent"
                 for w in initial["widgets"]
             )
-            # Wait for the pump to push at least one update.
             update = None
             for _ in range(50):
                 try:
@@ -214,15 +183,12 @@ async def test_server_pumps_widget_update_to_session(meter_deck: Path) -> None:
 
 
 async def test_server_pump_skips_unknown_sources(meter_deck: Path) -> None:
-    """A meter bound to an unregistered source must not crash the pump."""
     src = _CpuSource(initial=10.0)
     mgr = SensorManager([src])
     server, _, _, _ = make_test_server(decks_dir=meter_deck, password=None)
     server.sensors = mgr
-    # Build a manager that does NOT have cpu_percent — the meter in the
-    # deck references it but the manager only carries an unrelated
-    # source. Subscriptions get filtered out by _active_sources; the
-    # pump should run idle.
+    # The deck's meter wants cpu_percent but the manager only has an
+    # unrelated source, so the pump has nothing to poll.
     unrelated = SensorSource()
     unrelated.name = "not_cpu"
     unrelated.unit = ""
@@ -236,9 +202,7 @@ async def test_server_pump_skips_unknown_sources(meter_deck: Path) -> None:
     try:
         async with ws_connected_no_auth(test_server.port) as ws:
             await asyncio.wait_for(ws.recv(), timeout=2)  # initial deck
-            # The pump polls at 100ms; wait three intervals then
-            # confirm the test is still alive (no exception in the
-            # pump loop) and no spam frames are pushed.
+            # Give the 100ms pump a few ticks to crash or spam.
             await asyncio.sleep(0.4)
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=0.1)
@@ -250,14 +214,7 @@ async def test_server_pump_skips_unknown_sources(meter_deck: Path) -> None:
         await test_server.close()
 
 
-# ---------------------------------------------------------------------------
-# stats widget (multi-source, bar-less)
-# ---------------------------------------------------------------------------
-
-
 class _MemSource(SensorSource):
-    """Test sensor modelling ``mem_percent``."""
-
     name = "mem_percent"
     unit = "%"
     interval_s = 0.01
@@ -310,7 +267,6 @@ widgets:
 
 @pytest.fixture
 def stats_deck(tmp_path: Path) -> Path:
-    """A default deck with a stats widget bound to two sources."""
     (tmp_path / "default.yaml").write_text(
         """
 match:
@@ -330,8 +286,6 @@ widgets:
 
 
 async def test_stats_widget_pumps_all_its_sources(stats_deck: Path) -> None:
-    """The pump subscribes to every source a stats widget references and
-    pushes a widget_update (carrying the source) for each."""
     mgr = SensorManager([_CpuSource(initial=58.0), _MemSource(initial=41.0)])
     server, _, _, _ = make_test_server(decks_dir=stats_deck, password=None)
     server.sensors = mgr
@@ -352,7 +306,6 @@ async def test_stats_widget_pumps_all_its_sources(stats_deck: Path) -> None:
                     continue
                 msg = json.loads(raw)
                 if msg.get("type") == "widget_update":
-                    # Frame carries the stats widget id + the specific source.
                     assert msg["id"] == "system"
                     by_source[msg["source"]] = msg["value"]
                 if {"cpu_percent", "mem_percent"} <= by_source.keys():
@@ -364,13 +317,8 @@ async def test_stats_widget_pumps_all_its_sources(stats_deck: Path) -> None:
         await test_server.close()
 
 
-# ---------------------------------------------------------------------------
-# Pinned decks (issue #279): the pump follows every deck on screen
-# ---------------------------------------------------------------------------
-#
-# A ``?deck=`` pin (or a chrome view pin) renders a deck other than the
-# focus-driven one. Before #279 the pump only looked at the focus-driven
-# deck, so a pinned deck's meters were never polled or pushed.
+# A ``?deck=`` or view pin renders a deck other than the focus-driven one,
+# so the pump must follow every deck on screen.
 
 
 @pytest.fixture
@@ -414,7 +362,6 @@ widgets:
     max: 100
 """
     )
-    # Twin of ``sysmon``: same widget id, same source, different deck.
     (tmp_path / "sysmon2.yaml").write_text(
         """
 match:
@@ -448,7 +395,6 @@ async def _pin_ws(ws, deck: str) -> dict:
 
 
 async def _widget_updates(ws, *, window: float) -> list[dict]:
-    """Collect every ``widget_update`` frame that arrives within ``window``."""
     updates: list[dict] = []
     loop = asyncio.get_running_loop()
     deadline = loop.time() + window
@@ -464,8 +410,6 @@ async def _widget_updates(ws, *, window: float) -> list[dict]:
 
 
 async def test_pinned_deck_meter_is_pumped(pinned_meter_decks: Path) -> None:
-    """The focus-driven deck has no meters; a session pinned to a meter deck
-    still gets widget_update frames for it."""
     server, test_server = await _start_pump_server(
         pinned_meter_decks, _CpuSource(initial=42.0)
     )
@@ -488,8 +432,6 @@ async def test_pinned_deck_meter_is_pumped(pinned_meter_decks: Path) -> None:
 async def test_meter_updates_only_reach_sessions_showing_the_widget(
     pinned_meter_decks: Path,
 ) -> None:
-    """An unpinned session on the meter-less deck gets no widget_update
-    frames for a meter only a pinned session shows."""
     server, test_server = await _start_pump_server(
         pinned_meter_decks, _CpuSource(initial=42.0)
     )
@@ -513,8 +455,6 @@ async def test_meter_updates_only_reach_sessions_showing_the_widget(
 async def test_same_widget_id_on_two_pinned_decks_gets_its_own_source(
     pinned_meter_decks: Path,
 ) -> None:
-    """``sysmon`` and ``memmon`` both have a widget ``cpu`` bound to
-    different sources; each session only sees its own deck's source."""
     server, test_server = await _start_pump_server(
         pinned_meter_decks, _CpuSource(initial=42.0), _MemSource(initial=17.0)
     )
@@ -537,8 +477,6 @@ async def test_same_widget_id_on_two_pinned_decks_gets_its_own_source(
 
 
 async def test_late_session_gets_current_meter_value(meter_deck: Path) -> None:
-    """A session that connects after a value was already pushed to another
-    session gets that value at once, not only when it next changes."""
     server, test_server = await _start_pump_server(meter_deck, _CpuSource(initial=42.0))
     try:
         async with ws_connected_no_auth(test_server.port) as first:
@@ -558,7 +496,6 @@ async def test_late_session_gets_current_meter_value(meter_deck: Path) -> None:
 async def test_pinned_source_unsubscribed_when_session_leaves(
     pinned_meter_decks: Path,
 ) -> None:
-    """Closing the only session that shows a meter stops polling its source."""
     server, test_server = await _start_pump_server(
         pinned_meter_decks, _CpuSource(initial=42.0)
     )
@@ -581,9 +518,8 @@ async def test_pinned_source_unsubscribed_when_session_leaves(
 async def test_twin_decks_sharing_widget_and_source_both_get_changes(
     pinned_meter_decks: Path,
 ) -> None:
-    """Two pinned decks with the same widget id on the same source each get
-    every value change: the pump's change cache is keyed per deck, so one
-    deck's push doesn't mark the other's as already sent."""
+    """The change cache is keyed per deck, so one deck's push must not mark
+    the other's as already sent."""
     src = _CpuSource(initial=42.0)
     server, test_server = await _start_pump_server(pinned_meter_decks, src)
     try:
@@ -610,9 +546,6 @@ async def test_twin_decks_sharing_widget_and_source_both_get_changes(
 async def test_view_pin_meter_is_pumped_and_unpin_stops_polling(
     pinned_meter_decks: Path,
 ) -> None:
-    """The chrome view pin (``select_view``, issue #50) gets its meter
-    pushed, and ``clear_view`` back to a meter-less deck stops polling while
-    the socket stays open."""
     server, test_server = await _start_pump_server(
         pinned_meter_decks, _CpuSource(initial=42.0)
     )

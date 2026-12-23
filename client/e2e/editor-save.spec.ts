@@ -1,7 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
 async function enterEditor(page: Page) {
-  // The editor launch point moved out of the bottom chrome into settings.
   await page.getByRole("button", { name: "settings" }).click();
   await page.getByRole("button", { name: /edit deck/i }).click();
   await page.locator(".editor-header").waitFor();
@@ -24,12 +23,11 @@ test.describe("editor save cycle (e2e)", () => {
   }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
 
-    // Open editor. The e2e daemon only has default.yaml + editor.yaml so
-    // the active deck is always "default" regardless of host focus.
+    // The e2e daemon only has default.yaml + editor.yaml, so the active deck
+    // is "default" regardless of host focus.
     await enterEditor(page);
     await page.locator(".editor-canvas-grid").waitFor();
 
-    // Click the first widget.
     const cell = page.locator(".editor-canvas-cell").first();
     await cell.waitFor();
     const widgetId = (await cell.getAttribute("data-widget-id")) ?? "";
@@ -41,7 +39,6 @@ test.describe("editor save cycle (e2e)", () => {
     await page.getByRole("button", { name: "save deck" }).click();
     await expect(page.getByText("Saved")).toBeVisible({ timeout: 10000 });
 
-    // Verify persistence via the daemon's GET /decks.
     await expect.poll(async () => {
       const res = await request.get("/decks");
       const body: DeckListResponse = await res.json();
@@ -49,7 +46,7 @@ test.describe("editor save cycle (e2e)", () => {
       return deck?.widgets.find((w) => w.id === widgetId)?.label;
     }).toBe("E2E test");
 
-    // Restore: clear the label (deletion = omission per #89).
+    // Restore: clearing the label omits it from the saved widget.
     await page.locator(`[data-widget-id="${widgetId}"]`).click();
     const labelInput = page.locator("text=Label").locator("..").locator("input");
     await labelInput.fill("");
@@ -70,12 +67,10 @@ test.describe("editor save cycle (e2e)", () => {
     await page.locator('[data-widget-id="button-1"]').waitFor();
     await expect(page.locator(".prop-field-input").first()).toHaveValue("button-1");
 
-    // Give it a label, then save.
     await page.locator("text=Label").locator("..").locator("input").fill("E2E added");
     await page.getByRole("button", { name: "save deck" }).click();
     await expect(page.getByText("Saved")).toBeVisible({ timeout: 10000 });
 
-    // Verify via the daemon's GET /decks that the widget was appended.
     await expect.poll(async () => {
       const res = await request.get("/decks");
       const body: DeckListResponse = await res.json();
@@ -83,7 +78,7 @@ test.describe("editor save cycle (e2e)", () => {
       return deck?.widgets.find((w) => w.id === "button-1")?.label;
     }).toBe("E2E added");
 
-    // Clean up: delete the widget and save again.
+    // Clean up so the fixture deck is unchanged for the next run.
     await page.locator('[data-widget-id="button-1"]').click();
     await page.getByText("Delete widget").click();
     await page.getByRole("button", { name: "save deck" }).click();

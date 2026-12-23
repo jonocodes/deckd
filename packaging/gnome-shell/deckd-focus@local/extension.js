@@ -33,23 +33,15 @@ const DBUS_XML = `
 
 export default class DeckdFocusExtension extends Extension {
   enable() {
-    // id (String(Meta.Window.get_id())) -> Meta.Window, populated on
-    // every ListWindows() enumeration (the daemon polls it at the focus
-    // cadence) and pruned when a window is unmanaged. RaiseWindow(id)
-    // resolves through this table; a retired id returns false (#122).
+    // window_id -> Meta.Window, filled by ListWindows() and pruned on
+    // unmanage; RaiseWindow resolves through it.
     this._windowMap = new Map();
-    // Per-window ``unmanaging`` handler ids so we can disconnect on
-    // disable() and when a window retires — no leaked signal handlers.
     this._unmanagingIds = new Map();
-    // Latches true after the first ListWindows() call that finds no
-    // enumeration API, so the warning lands once per enable() rather than
-    // every focus-cadence poll (#128).
+    // Warn once per enable(), not on every poll.
     this._enumerationApiWarned = false;
-    // Export the object FIRST (on the connection's unique name), then acquire the
-    // well-known name with the 6-arg standalone helper. The method-style
-    // Gio.DBus.session.own_name(...) used here previously was removed on GNOME 50
-    // ("At least 6 arguments required, but only 5 passed"), which killed enable().
-    // Callbacks make ownership observable instead of silently assumed.
+    // Export first, then own the name with the standalone 6-arg
+    // Gio.bus_own_name: the method-style Gio.DBus.session.own_name() fails
+    // on GNOME 50 ("At least 6 arguments required").
     this._dbus = Gio.DBusExportedObject.wrapJSObject(DBUS_XML, this);
     this._dbus.export(Gio.DBus.session, OBJECT_PATH);
 
@@ -103,33 +95,17 @@ export default class DeckdFocusExtension extends Extension {
     return this._activeWindowJson();
   }
 
-// Stage 2 (#120 / #126): JSON snapshot of every open window,
-// most-recently-used first: the focused window, then by last user
-// interaction (``mostRecentlyUsedFirst``, wire-shape.js). The daemon
-// polls this at the same ~100ms cadence as ``GetActiveWindow``;
-// ``window_id`` is the stringified ``Meta.Window.get_id()`` — stable
-// for the window's lifetime, opaque to the daemon and the client
-// (#119). No extension-side registry: the daemon derives labels from
-// the snapshot and the client echoes the id back on tap (stage 3,
-// #122); closing the window drops it from the snapshot on the next
-// enumeration tick.
 ListWindows() {
     return JSON.stringify(this._sortedWindowEntries());
   }
 
   _sortedWindowEntries() {
-    // Actor-source selection + loud-fail on a missing enumeration API lives
-    // in ``resolveWindowActors`` (wire-shape.js, tested without a compositor).
-    // The latch keeps the warning to once per ``enable()`` rather than every
-    // focus-cadence poll (#128).
     const actors = resolveWindowActors(global, () => {
       if (!this._enumerationApiWarned) {
         log("[deckd-focus] ListWindows: no get_window_actors() on global or global.display — enumeration API missing, returning empty list (see #128)");
         this._enumerationApiWarned = true;
       }
     });
-    // ``actors`` is stacking order (bottom first), not use order; the
-    // sort below makes it most-recently-used first.
     const rows = [];
     for (const actor of actors) {
       const metaWindow = actor.meta_window;
@@ -143,11 +119,7 @@ ListWindows() {
     return mostRecentlyUsedFirst(rows, this._focusedWindowId(global.display.focus_window));
   }
 
-  // Raise (activate) the window carrying ``window_id``. Returns true when
-  // the id resolves to a live window, false when it's unknown/retired —
-  // the daemon logs the false and emits a diagnostic ``raise_failed``
-  // event (#122). ``Main.activateWindow`` handles unminimize + workspace
-  // switch + focus in one call.
+  // Main.activateWindow also unminimizes and switches workspace.
   RaiseWindow(window_id) {
     const metaWindow = this._windowMap ? this._windowMap.get(window_id) : undefined;
     if (!metaWindow) return false;
@@ -155,8 +127,6 @@ ListWindows() {
     return true;
   }
 
-  // Raise the MRU window whose wm_class, GTK application id, or sandboxed
-  // application id exactly matches the configured identity.
   RaiseApp(identity) {
     if (!this._windowMap) return false;
     for (const entry of this._sortedWindowEntries()) {
@@ -169,9 +139,6 @@ ListWindows() {
     return false;
   }
 
-  // Record id -> Meta.Window and, once per window, wire its
-  // ``unmanaging`` signal so the entry is pruned the instant the window
-  // closes (rather than lingering until the next enumeration tick).
   _trackWindow(windowId, metaWindow) {
     if (!this._windowMap) return;
     this._windowMap.set(windowId, metaWindow);
@@ -215,11 +182,8 @@ ListWindows() {
   }
 
   _sandboxedAppId(metaWindow) {
-    // Flatpak / Snap apps expose a third identity key on MetaWindow
-    // via ``get_app()`` → ``Meta.App`` → ``get_id()`` (the
-    // sandboxed-app id, e.g. ``org.flathub.Firefox``). The getter is
-    // stable across GNOME 40-48 per #118. Falls back to ``null`` when
-    // the window doesn't expose an app object (legacy X11 windows).
+    // Flatpak / Snap app id (e.g. org.flathub.Firefox); null for windows
+    // with no app object.
     const app = this._callOrNull(metaWindow, "get_app");
     if (!app) return null;
     return this._callOrNull(app, "get_id");

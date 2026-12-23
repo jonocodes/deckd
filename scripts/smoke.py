@@ -1,11 +1,7 @@
 """Smoke test: boot server, hit /health, send WS press, verify shell + page.
 
-Run with: python smoke.py
-
-Uses a stable fixture deck (``scripts/smoke_fixtures/default.yaml``)
-rather than the shipping ``decks/`` directory (#77) — so a deck
-edit can't break CI and the smoke harness has a deterministic widget
-set to press. Override the directory with ``--decks-dir``.
+Uses ``scripts/smoke_fixtures/default.yaml`` rather than ``decks/`` so a deck
+edit can't break CI.
 """
 from __future__ import annotations
 
@@ -48,8 +44,7 @@ async def fake_url(url: str) -> None:
 
 
 # Stub every primitive that reaches the real desktop. url: actions go through
-# _dispatch_url (xdg-open), not _run_shell — without this stub every smoke run
-# (and so every `just test-all`) opened a real browser tab.
+# _dispatch_url, not _run_shell, so without that stub a real browser tab opens.
 actions_mod._run_shell = fake_shell
 actions_mod.run_terminal = fake_terminal
 actions_mod._dispatch_url = fake_url
@@ -64,10 +59,8 @@ class FakeScrollSink:
         pass
 
 
-# Port for the throwaway in-process server. Fixed high port by default so the
-# smoke run never touches a live daemon; overridable so two worktrees can run
-# `just smoke` (or `just test-all`) at once — see
-# docs/ONBOARDING.md#worktrees-git-worktree.
+# A fixed high port so the smoke run never touches a live daemon; overridable
+# so two worktrees can run it at once.
 PORT = int(os.environ.get("DECKD_SMOKE_PORT", "18765"))
 BASE = f"http://127.0.0.1:{PORT}"
 

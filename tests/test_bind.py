@@ -1,12 +1,3 @@
-"""Tests for :mod:`deckd.bind` (issue #66 LAN scope control).
-
-Covers:
-- Default bind list (``127.0.0.1`` + ``::1``)
-- ``iface:<name>`` expansion
-- Literal IPv4 / IPv6 validation
-- Hostile inputs (typos, empty iface, ambiguous addresses)
-- URL construction (v6 needs brackets)
-"""
 from __future__ import annotations
 
 import socket
@@ -25,19 +16,13 @@ from deckd.bind import (
 )
 
 
-# ---------------------------------------------------------------------------
-# parse_bind_specs — string-level validation only, no socket I/O
-# ---------------------------------------------------------------------------
-
-
 def test_parse_defaults_when_none() -> None:
     assert parse_bind_specs(None) == DEFAULT_BIND
     assert parse_bind_specs([]) == DEFAULT_BIND
 
 
 def test_parse_defaults_when_blank_string() -> None:
-    # An all-whitespace spec is treated as invalid (it's not a default
-    # fallback — defaults only kick in for the whole list being empty).
+    # Defaults apply only to an empty list; a blank spec is invalid.
     with pytest.raises(ValueError):
         parse_bind_specs(["   "])
 
@@ -53,12 +38,10 @@ def test_parse_literal_ipv6() -> None:
 
 
 def test_parse_strips_cidr_to_address() -> None:
-    """A user typing ``192.168.0.0/24`` gets the network address."""
     assert parse_bind_specs(["192.168.0.0/24"]) == ("192.168.0.0",)
 
 
 def test_parse_iface_spec_passes_through() -> None:
-    """``iface:<name>`` is kept as-is; resolution happens later."""
     assert parse_bind_specs(["iface:wlan0"]) == ("iface:wlan0",)
     assert parse_bind_specs(["iface:  eth0  "]) == ("iface:eth0",)
 
@@ -87,11 +70,6 @@ def test_parse_rejects_empty_spec() -> None:
         parse_bind_specs([""])
 
 
-# ---------------------------------------------------------------------------
-# resolve_bind — reads the host's interface table via psutil
-# ---------------------------------------------------------------------------
-
-
 def test_resolve_literal_loopback() -> None:
     out = resolve_bind(["127.0.0.1"])
     assert len(out) == 1
@@ -111,11 +89,8 @@ def test_resolve_literal_ipv6_loopback() -> None:
 def test_resolve_defaults_to_both_loopbacks() -> None:
     out = resolve_bind(None)
     hosts = {r.host for r in out}
-    # Don't assume the host has a working IPv6 stack; at minimum
-    # the IPv4 loopback must be present.
+    # ``::1`` may not resolve in a stripped container.
     assert "127.0.0.1" in hosts
-    # ``::1`` may or may not resolve on a stripped container — only
-    # assert family consistency on what's there.
     for r in out:
         assert r.family in (socket.AF_INET, socket.AF_INET6)
 
@@ -186,8 +161,7 @@ def test_resolve_iface_unknown_raises(monkeypatch) -> None:
 
 
 def test_resolve_iface_no_addresses_raises(monkeypatch) -> None:
-    """A real interface with no usable IPs is a hard error — silent
-    fallback would mask misconfiguration."""
+    """Silent fallback would mask misconfiguration."""
     _fake_ifaces(monkeypatch, {"lo": []})
     with pytest.raises(ValueError, match="no usable IPv4/IPv6 addresses"):
         resolve_bind(["iface:lo"])
@@ -214,17 +188,11 @@ def test_resolve_iface_skips_unspecified_and_link_local_ipv6(monkeypatch) -> Non
         resolve_bind(["iface:lo"])
 
 
-# ---------------------------------------------------------------------------
-# URL construction
-# ---------------------------------------------------------------------------
-
-
 def test_url_for_prefers_ipv4() -> None:
     binds = [
         ResolvedBind(host="::1", family=socket.AF_INET6, original="::1"),
         ResolvedBind(host="127.0.0.1", family=socket.AF_INET, original="127.0.0.1"),
     ]
-    # IPv4 sorts first → no brackets.
     assert url_for(binds, 8765) == "http://127.0.0.1:8765/"
 
 
@@ -242,11 +210,6 @@ def test_url_for_respects_scheme() -> None:
     assert url_for(binds, 443, scheme="https") == "https://127.0.0.1:443/"
 
 
-# ---------------------------------------------------------------------------
-# Wildcard binds → an address a phone can open (issue #206)
-# ---------------------------------------------------------------------------
-
-
 def _bind(host: str, original: str | None = None, iface: str | None = None) -> ResolvedBind:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     return ResolvedBind(host=host, family=family, original=original or host, iface=iface)
@@ -254,8 +217,6 @@ def _bind(host: str, original: str | None = None, iface: str | None = None) -> R
 
 @pytest.fixture
 def fake_lan(monkeypatch: pytest.MonkeyPatch) -> dict[int, str | None]:
-    """Replace :func:`deckd.bind.lan_address` with a per-family table
-    and record every lookup in ``table["calls"]``."""
     import deckd.bind as bind_mod
 
     table: dict = {
@@ -363,6 +324,5 @@ def test_lan_address_none_when_nothing_usable() -> None:
 
 
 def test_iface_prefix_constant_matches_documented_shape() -> None:
-    """The CLI / NixOS surface is documented as ``iface:<name>`` —
-    changing the prefix is a breaking change."""
+    """Documented CLI / NixOS surface: changing it is a breaking change."""
     assert IFACE_PREFIX == "iface:"

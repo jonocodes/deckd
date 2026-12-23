@@ -4,23 +4,11 @@ import type { MeterReading } from "./meter-store";
 
 type Props = {
   widget: Widget;
-  /** Live readings keyed by sensor source (the shared meter store map). */
   readings: Record<string, MeterReading>;
   style?: CSSProperties;
   labelScale?: number;
 };
 
-/**
- * Stats widget: a compact, bar-less cell that shows several sensor values
- * at once, one "LABEL value unit" row per metric. Deliberately simpler than
- * {@link MeterCell} — no bar, no colour grade — so it stays legible with 2–4
- * data points in a single grid cell, and takes new metrics without layout
- * churn (add another entry to the widget's ``metrics`` list).
- *
- * Each row reads its value from the shared store by the metric's ``source``.
- * A missing or stale reading renders "—" / dims the value, matching the
- * MeterCell freshness treatment so the two kinds feel consistent.
- */
 export function StatsCell({ widget, readings, style, labelScale = 1 }: Props) {
   const metrics = widget.metrics ?? [];
 
@@ -60,17 +48,14 @@ export function StatsCell({ widget, readings, style, labelScale = 1 }: Props) {
   );
 }
 
-/** Compact number format: integers above 10, one decimal below (mirrors
- * MeterCell so CPU/MEM percentages read the same in both cells). */
+/** Mirrors MeterCell's format so the same value reads the same in both. */
 function formatValue(v: number): string {
   if (!Number.isFinite(v)) return "—";
   if (Math.abs(v) >= 10) return Math.round(v).toString();
   return v.toFixed(1);
 }
 
-/** Derive a short caption from a source name when the metric omits ``label``:
- * ``cpu_percent`` → ``CPU``, ``mem_percent`` → ``MEM``. Falls back to the
- * whole source uppercased for single-word sources. */
+/** ``cpu_percent`` → ``CPU``. */
 function deriveLabel(source: string): string {
   const head = source.split("_")[0] || source;
   return head.toUpperCase();

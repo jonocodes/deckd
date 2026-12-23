@@ -1,12 +1,5 @@
-"""HTTP tests for the ``desktop`` icon source's routes (issue #187).
-
-``GET /desktop-apps`` lists installed apps for the editor's icon picker
-(authenticated, like the editor's other reads). ``GET
-/desktop-apps/<id>/icon`` serves one app's icon to an ``<img>`` tag
-(unauthenticated, like the album-art proxies: icons are low-value and
-an ``<img>`` can't carry the password header). The icon route only
-serves ids the resolver indexed — a client string never becomes a path.
-"""
+"""The icon route is unauthenticated, like the album-art proxies (an ``<img>``
+can't carry the password header), and only serves ids the resolver indexed."""
 from __future__ import annotations
 
 import sys
@@ -143,7 +136,6 @@ async def test_list_route_requires_password_when_set(
 
 @pytest.mark.asyncio
 async def test_list_route_empty_when_no_apps(tmp_path: Path) -> None:
-    """macOS / a bare host: no XDG data, so the picker's tab is just empty."""
     async with _client(tmp_path) as client:
         resp = await client.get("/desktop-apps")
         assert await resp.json() == {"ok": True, "apps": []}
@@ -151,7 +143,6 @@ async def test_list_route_empty_when_no_apps(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_macos_index_lists_bundle_ids_and_serves_converted_png(tmp_path: Path) -> None:
-    """The same routes backed by the macOS index: bundle ids in, PNG out."""
     import plistlib
 
     bundle = tmp_path / "Applications" / "Firefox.app"

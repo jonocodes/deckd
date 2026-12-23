@@ -1,15 +1,3 @@
-"""Bring a now-playing player's window to the front (issue #233).
-
-Seam under test: :mod:`deckd.player_raise` — the pure rules that pick
-*how* deckd raises an MPRIS player. Matching order, per the issue:
-
-1. deckd's own window raise (the running-windows backend, #122): find
-   the player's window by pid, then by ``DesktopEntry`` / bus name /
-   ``Identity`` against the window's identity keys;
-2. MPRIS ``Raise`` when no window matches and the player reports
-   ``CanRaise``;
-3. otherwise nothing — the client hides the button.
-"""
 from __future__ import annotations
 
 from deckd.platform import WindowInfo
@@ -55,11 +43,6 @@ def _hints(
     )
 
 
-# ---------------------------------------------------------------------------
-# match_player_window
-# ---------------------------------------------------------------------------
-
-
 def test_matches_desktop_entry_against_wm_class_case_insensitively() -> None:
     windows = [_window("1", wm_class="Gnome-terminal"), _window("2", wm_class="Spotify")]
     match = match_player_window(_hints("spotify", desktop_entry="spotify"), windows)
@@ -100,8 +83,7 @@ def test_matches_identity_against_the_window_app_name() -> None:
 
 
 def test_pid_beats_every_name_match() -> None:
-    """Two mpv instances: the pid picks the one that owns the bus name,
-    even though both windows carry the same wm_class."""
+    """Two mpv instances' windows carry the same wm_class."""
     windows = [_window("1", wm_class="mpv", pid=100), _window("2", wm_class="mpv", pid=200)]
     hints = _hints("mpv.instance200", desktop_entry="mpv", pid=200)
     match = match_player_window(hints, windows)
@@ -109,8 +91,7 @@ def test_pid_beats_every_name_match() -> None:
 
 
 def test_desktop_entry_beats_identity() -> None:
-    """A stronger key wins over a weaker one even when the weaker key's
-    window sorts first (MRU)."""
+    """Even when the weaker key's window sorts first (MRU)."""
     windows = [
         _window("1", wm_class="other", app_name="Firefox"),
         _window("2", wm_class="firefox"),
@@ -138,17 +119,11 @@ def test_unknown_pid_and_empty_keys_never_match_a_window_without_them() -> None:
     assert match_player_window(_hints("x", desktop_entry="", identity=None), windows) is None
 
 
-# ---------------------------------------------------------------------------
-# plan_player_raise — window → MPRIS → none
-# ---------------------------------------------------------------------------
-
-
 def test_plan_prefers_the_window_raise() -> None:
     windows = [_window("7", wm_class="vlc")]
     plan = plan_player_raise(_hints("vlc", desktop_entry="vlc", can_raise=True), windows)
     assert plan.via == "window"
     assert plan.window_id == "7"
-    # The MPRIS fallback stays available if the window raise fails.
     assert plan.mpris_fallback is True
 
 
@@ -160,15 +135,13 @@ def test_plan_falls_back_to_mpris_raise_when_no_window_matches() -> None:
 
 
 def test_plan_falls_back_to_mpris_raise_without_window_support() -> None:
-    """``windows=None``: the focus backend can't list / raise windows
-    (X11, macOS, headless)."""
+    """X11, macOS and headless backends can't list / raise windows."""
     plan = plan_player_raise(_hints("vlc", desktop_entry="vlc", can_raise=True), None)
     assert plan.via == "mpris"
 
 
 def test_plan_is_none_without_a_window_or_can_raise() -> None:
-    """VLC reports ``CanRaise=false``; with no window to match, deckd has
-    no way to bring it forward and the button is hidden."""
+    """VLC reports ``CanRaise=false``."""
     plan = plan_player_raise(_hints("vlc", desktop_entry="vlc", can_raise=False), [])
     assert plan.via == "none"
     assert plan.available is False

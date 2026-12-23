@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Assemble the GitHub Pages site: the homepage (site/) at the root, the client
-# under demo/client/ (it only exists to be embedded by the homepage and the
-# demo page), Ladle under ladle/. CI (.github/workflows/deploy-pages.yml) and
-# `just pages` both run this, so a local preview is exactly what deploys.
+# Assemble the GitHub Pages site. CI and `just pages` both run this, so a
+# local preview is exactly what deploys.
 #
 # Usage: scripts/build_pages.sh [OUT_DIR]    (default: _site)
 # Env:   PAGES_BASE  URL path the site is served from (default /deckd/)
@@ -20,7 +18,6 @@ mkdir -p "$out"
 cp -rL "$root/site/." "$out/"
 
 cd "$root/client"
-# `npm run build` type-checks first, so a type error fails the deploy.
 # VITE_DEMO_PAGE: with no daemon here, a visit with no demo to show forwards to
 # the demo page (client/src/demo-landing.ts) instead of "Reconnecting…".
 VITE_BASE_PATH="${base}demo/client/" VITE_DEMO_PAGE="${base}demo/" npm run build -- --outDir "$out/demo/client" --emptyOutDir

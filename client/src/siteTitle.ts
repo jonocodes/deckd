@@ -1,11 +1,6 @@
-/** Turn a browser tab title into candidate site patterns for a new deck.
- *
- *  Without the tab's URL (#90) the title is all deckd can see, and the
- *  site's name is only one part of it: "Watch Dark Matter - Apple TV",
- *  "Prime Video: Wildwood", "Frozen | Watch on Disney+". Matching the whole
- *  title would only ever match that one page, so this splits the title into
- *  its parts and offers each as a ``title:*part*`` pattern. Sites usually
- *  put their name last, so parts are returned last-first. */
+/** deckd can't see the tab's URL, and a whole-title match would only ever fit
+ *  one page, so each part of the title is offered as a ``title:*part*``
+ *  pattern. Sites usually put their name last, so parts come last-first. */
 
 export interface SiteOption {
   match: string;
@@ -23,7 +18,6 @@ const BROWSER_NAME =
 /** Invisible direction marks some sites (Apple) put in titles. */
 const BIDI_MARKS = /[‎‏‪-‮⁦-⁩]/g;
 
-/** Escape fnmatch's special characters so a part matches literally. */
 function escapeGlob(text: string): string {
   return text.replace(/[*?[]/g, "[$&]");
 }

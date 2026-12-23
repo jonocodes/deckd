@@ -30,8 +30,7 @@ type Props = {
   onChange: (icon: IconRef | null) => void;
   open: boolean;
   onClose: () => void;
-  /** Installed host apps for the Apps tab (``source: desktop``, issue #187).
-   * Defaults to asking the daemon; injectable for tests. */
+  /** Injectable for tests; defaults to asking the daemon. */
   loadDesktopApps?: () => Promise<DesktopApp[]>;
 };
 
@@ -103,9 +102,7 @@ export function IconPicker({ value, onChange, open, onClose, loadDesktopApps = f
 
   const rowCount = Math.ceil(filtered.length / COLS);
 
-  // TanStack Virtual's API returns non-memoizable functions (the virtualizer
-  // exposes .scrollToIndex etc. that capture mutable scroll state). The
-  // React Compiler can't memoize the returned object, so disable the lint.
+  // The virtualizer's methods capture mutable scroll state, so the React Compiler can't memoize it.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rowCount,

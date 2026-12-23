@@ -1,15 +1,3 @@
-"""Health issues: missing OS permissions surfaced to the client (issue #195).
-
-The daemon already knows when an OS permission it needs is missing (the
-macOS Accessibility probe); these tests pin the channel that carries that
-knowledge to the client:
-
-* backend -> issue mapping (``PlatformBackend.health_issues``),
-* the wire shape (``HealthMessage``),
-* change-only pushes plus the connect replay,
-* the poller that clears an issue without a restart,
-* ``/diag``'s ``health`` block.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -41,11 +29,6 @@ def _issue(issue_id: str = "accessibility_missing") -> p.HealthIssue:
     )
 
 
-# ---------------------------------------------------------------------------
-# Backend -> issue mapping
-# ---------------------------------------------------------------------------
-
-
 def test_base_backend_reports_no_issues() -> None:
     assert PlatformBackend().health_issues() == []
 
@@ -61,14 +44,12 @@ def test_mac_backend_reports_missing_accessibility(monkeypatch) -> None:
     assert [i.id for i in issues] == ["accessibility_missing"]
     issue = issues[0]
     assert issue.severity == "error"
-    # The fix names the exact app to grant and the Settings path.
     text = " ".join([issue.title, issue.detail, *issue.fix_steps])
     assert "deckd.app" in text
     assert "Privacy & Security" in text
     assert "Accessibility" in text
-    # An already-listed entry can be a stale grant for an older (ad-hoc)
-    # build. macOS 26 offers no reliable way to remove it in Settings, so
-    # the packaged app's steps give the command that clears it.
+    # A listed entry can be a stale grant for an older (ad-hoc) build, and
+    # macOS 26 offers no reliable way to remove it in Settings.
     assert any(
         "tccutil reset Accessibility com.deckd.daemon" in step for step in issue.fix_steps
     )
@@ -90,8 +71,7 @@ def test_mac_backend_from_a_checkout_names_the_terminal(monkeypatch) -> None:
 
 
 def test_input_monitoring_hint_names_the_bundle_when_frozen(monkeypatch, caplog) -> None:
-    """The startup hints named /sbin/launchd (the app's parent) instead of
-    deckd.app, found on real hardware during #194 / #195 verification."""
+    """The packaged app's parent process is /sbin/launchd."""
     import logging
 
     import deckd.platform_macos as mac
@@ -129,8 +109,6 @@ def test_mac_backend_rechecks_trust_on_every_call(monkeypatch) -> None:
 
 
 def test_responsible_app_is_the_bundle_when_frozen(monkeypatch) -> None:
-    """Inside the packaged app the grant belongs to ``deckd.app``, not
-    whatever launched it (launchd)."""
     import deckd.platform_macos as mac
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
@@ -143,11 +121,6 @@ def test_responsible_app_is_the_terminal_from_a_checkout(monkeypatch) -> None:
     monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(mac, "_terminal_name", lambda: "iTerm.app")
     assert mac._responsible_app_name() == "iTerm.app"
-
-
-# ---------------------------------------------------------------------------
-# Wire shape
-# ---------------------------------------------------------------------------
 
 
 def test_health_message_wire_shape() -> None:
@@ -180,11 +153,6 @@ def test_health_issue_rejects_unknown_fields() -> None:
 def test_health_issue_rejects_unknown_severity() -> None:
     with pytest.raises(ValidationError):
         p.HealthIssue.model_validate({**_issue().model_dump(), "severity": "meh"})
-
-
-# ---------------------------------------------------------------------------
-# Server: change-only pushes, connect replay, poller
-# ---------------------------------------------------------------------------
 
 
 @asynccontextmanager
@@ -224,11 +192,10 @@ async def test_change_only_broadcast() -> None:
             assert frame["type"] == "health"
             assert [i["id"] for i in frame["issues"]] == ["accessibility_missing"]
 
-            # The same list again is not news.
             await server._on_health_issues([_issue()])
             assert await _no_frame(ws)
 
-            # Clearing is: the empty list is what takes the banner down.
+            # The empty list is what takes the banner down.
             await server._on_health_issues([])
             assert await _recv(ws) == {"type": "health", "issues": []}
 
@@ -246,8 +213,8 @@ async def test_connect_replays_active_issues() -> None:
 
 
 async def test_connect_sends_no_health_frame_when_healthy() -> None:
-    """No issues -> no frame: the client's empty default already says it,
-    and every pre-#195 connect contract stays intact."""
+    """The client's empty default already says it, and older connect
+    contracts stay intact."""
     import websockets as _ws
 
     async with _boot() as (_server, port):
@@ -257,8 +224,6 @@ async def test_connect_sends_no_health_frame_when_healthy() -> None:
 
 
 async def test_watcher_clears_issue_without_restart() -> None:
-    """Grant the permission while the daemon runs -> the issue clears on
-    the next poll, no reconnect needed."""
     import websockets as _ws
 
     state = {"issues": [_issue()]}
@@ -302,11 +267,6 @@ async def test_watcher_survives_a_failing_probe() -> None:
 async def test_watcher_noop_without_backend() -> None:
     async with _boot(None) as (server, _port):
         assert server.start_health_watcher() is None
-
-
-# ---------------------------------------------------------------------------
-# /diag
-# ---------------------------------------------------------------------------
 
 
 async def test_diag_lists_active_issues() -> None:
