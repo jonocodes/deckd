@@ -394,6 +394,174 @@ async def test_demo_pin_unknown_name_is_ignored(srv: ServerHandle) -> None:
     assert pushed["app"] == "firefox"
 
 
+# Presses on a pinned session resolve against the deck that session renders,
+# not the focus-driven deck. Before this, every press on a ``?deck=`` pin
+# (or a chrome view pin) logged "press for unknown widget" and did nothing:
+# the pin tests above only ever checked what was *rendered*.
+
+
+async def _pin(ws, deck: str) -> dict:
+    """Send the ``?deck=`` hello and return the re-pushed pinned deck."""
+    await ws.send(json.dumps({"type": "hello", "client": "web", "deck": deck}))
+    return json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
+
+
+def _records(srv_server, widget_id: str) -> list:
+    return [r for r in srv_server.recent_actions.snapshot() if r.widget_id == widget_id]
+
+
+async def test_demo_pin_press_runs_pinned_deck_action(srv: ServerHandle) -> None:
+    async with websockets.connect(srv.ws_url) as ws:
+        await asyncio.wait_for(ws.recv(), timeout=2)  # initial default
+        assert (await _pin(ws, "firefox"))["app"] == "firefox"
+        await ws.send(json.dumps({"type": "press", "id": "back"}))
+        await asyncio.sleep(SIDE_EFFECT_WAIT)
+
+    assert [e for e in srv.key_sink.events if e["type"] == "key"], "alt+Left never sent"
+    (record,) = _records(srv.server, "back")
+    assert record.outcome == "ok"
+    assert record.deck_id == "firefox"
+
+
+async def test_demo_pin_leaves_unpinned_session_presses_alone(
+    srv: ServerHandle,
+) -> None:
+    """A pin on one client must not change what another client's press hits."""
+    async with websockets.connect(srv.ws_url) as pinned_ws:
+        await asyncio.wait_for(pinned_ws.recv(), timeout=2)
+        await _pin(pinned_ws, "firefox")
+        async with ws_connected(srv) as (ws, deck):
+            assert deck["app"] == "default"
+            # ``back`` lives only on the pinned deck: unknown here.
+            await ws.send(json.dumps({"type": "press", "id": "back"}))
+            await ws.send(json.dumps({"type": "press", "id": "open-url"}))
+            await asyncio.sleep(SIDE_EFFECT_WAIT)
+
+    assert not [e for e in srv.key_sink.events if e["type"] == "key"]
+    assert [r.outcome for r in _records(srv.server, "back")] == ["no_widget"]
+    assert any(kind == "shell" and "example.com" in val for kind, val in srv.called)
+    (record,) = _records(srv.server, "open-url")
+    assert record.deck_id == "default"
+
+
+async def test_view_pin_press_runs_view_deck_action(srv: ServerHandle) -> None:
+    """The chrome view pin (``select_view``, issue #50) has the same need."""
+    async with ws_connected(srv) as (ws, _):
+        await ws.send(json.dumps({"type": "select_view", "view": "firefox"}))
+        pushed = json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
+        assert pushed["view"] == "firefox"
+        await ws.send(json.dumps({"type": "press", "id": "back"}))
+        await asyncio.sleep(SIDE_EFFECT_WAIT)
+
+    assert [e for e in srv.key_sink.events if e["type"] == "key"], "alt+Left never sent"
+    (record,) = _records(srv.server, "back")
+    assert record.deck_id == "firefox"
+
+
+async def test_demo_pin_action_context_names_the_pinned_deck(
+    srv: ServerHandle, monkeypatch
+) -> None:
+    """The action sees the deck the client shows, not the focus deck."""
+    import deckd.server as server_mod
+
+    seen: list = []
+
+    async def fake_run_action(widget, ctx):
+        seen.append((ctx.current_app, ctx.get_current_deck().id))
+
+    monkeypatch.setattr(server_mod, "run_action", fake_run_action)
+    async with websockets.connect(srv.ws_url) as ws:
+        await asyncio.wait_for(ws.recv(), timeout=2)
+        await _pin(ws, "firefox")
+        await ws.send(json.dumps({"type": "press", "id": "back"}))
+        await asyncio.sleep(SIDE_EFFECT_WAIT)
+
+    assert seen == [("firefox", "firefox")]
+
+
+_SHARED_ID_DECKS = {
+    "default.yaml": """
+match: [default]
+widgets:
+  - id: go
+    kind: button
+    label: Go
+    action:
+      shell: "echo from-default"
+""",
+    "other.yaml": """
+match: [other]
+widgets:
+  - id: go
+    kind: button
+    label: Go
+    action:
+      shell: "echo from-other"
+""",
+}
+
+
+@asynccontextmanager
+async def _shared_id_server(
+    monkeypatch, tmp_path: Path
+) -> AsyncIterator[tuple[str, list[tuple[str, str]]]]:
+    """Two decks that both define widget ``go``; yields (http_url, shell calls)."""
+    import deckd.actions as actions_mod
+    from aiohttp.test_utils import TestServer
+    from conftest import make_test_server
+
+    called: list[tuple[str, str]] = []
+
+    async def fake_shell(cmd: str) -> None:
+        called.append(("shell", cmd))
+
+    monkeypatch.setattr(actions_mod, "_run_shell", fake_shell)
+    for name, text in _SHARED_ID_DECKS.items():
+        (tmp_path / name).write_text(text)
+    server, *_ = make_test_server(decks_dir=tmp_path)
+    ts = TestServer(server.app, host="127.0.0.1")
+    await ts.start_server()
+    try:
+        yield f"127.0.0.1:{ts.port}", called
+    finally:
+        await ts.close()
+        await server.scroll.close()
+
+
+async def test_demo_pin_press_prefers_pinned_deck_on_shared_id(
+    monkeypatch, tmp_path: Path
+) -> None:
+    async with _shared_id_server(monkeypatch, tmp_path) as (addr, called):
+        async with websockets.connect(f"ws://{addr}/ws") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=2)
+            assert (await _pin(ws, "other"))["app"] == "other"
+            await ws.send(json.dumps({"type": "press", "id": "go"}))
+            await asyncio.sleep(SIDE_EFFECT_WAIT)
+
+    assert called == [("shell", "echo from-other")]
+
+
+async def test_demo_pin_removed_on_reload_presses_follow_focus_deck(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """``push_current`` falls back to the focus deck when the pinned deck is
+    gone; presses must hit the deck the client now shows."""
+    async with _shared_id_server(monkeypatch, tmp_path) as (addr, called):
+        async with websockets.connect(f"ws://{addr}/ws") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=2)
+            await _pin(ws, "other")
+            (tmp_path / "other.yaml").unlink()
+            async with aiohttp.ClientSession() as http:
+                async with http.post(f"http://{addr}/reload") as r:
+                    assert (await r.json())["ok"] is True
+            pushed = json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
+            assert pushed["app"] == "default"
+            await ws.send(json.dumps({"type": "press", "id": "go"}))
+            await asyncio.sleep(SIDE_EFFECT_WAIT)
+
+    assert called == [("shell", "echo from-default")]
+
+
 # ---------------------------------------------------------------------------
 # Persistent jogstrip flag in DeckMessage (T6/issue #12)
 #

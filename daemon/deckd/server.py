@@ -419,9 +419,31 @@ class Session:
         # App-state snapshots (ADR-0015) go only to sessions showing that deck.
         self.deck: Deck | None = None
 
+    def _pinned_deck(self) -> Deck | None:
+        """The deck a pin forces on this session, or ``None`` to follow focus.
+
+        The chrome view pin (issue #50) wins over the ``?deck=`` demo pin.
+        Re-resolved from the store on every call, so a pin whose deck a
+        reload removed falls through to the focus-driven deck. This is the
+        single source of truth for "which deck does this client show":
+        ``push_current`` renders it and presses resolve against it.
+        """
+        decks = self.server.decks
+        for pin in (self.view, self.pinned_deck_id):
+            if pin is not None and pin in decks:
+                return decks[pin]
+        return None
+
+    @property
+    def current_deck(self) -> Deck:
+        """The deck this session renders, so its presses hit what it shows."""
+        pinned = self._pinned_deck()
+        return pinned if pinned is not None else self.server.current_deck
+
     @property
     def app_id(self) -> str:
-        return self.server.current_app_id
+        pinned = self._pinned_deck()
+        return pinned.id if pinned is not None else self.server.current_app_id
 
     async def send(self, message: p.ServerMessage) -> None:
         # Issue #73: when the message carries a ``trace_id`` (currently
@@ -468,42 +490,33 @@ class Session:
         # error carries no deck/widget identity of its own.
         error_deck = self.server.current_error_deck
         error_widget = self.server.current_error_widget
-        # Pinned demo session: render the named deck regardless of host focus.
-        # Re-resolved from the store each push, so a deck-file edit + reload
-        # refreshes the pinned view; if the deck was removed on reload, fall
-        # back to the focus-driven deck above.
+        # Pinned session — a chrome view (issue #50) or the ``?deck=`` demo
+        # pin: render that deck regardless of host focus (see
+        # ``_pinned_deck``; presses resolve against the same deck). A pin
+        # whose deck a reload removed falls back to the focus-driven deck.
         pin = self.pinned_deck_id
-        if pin is not None and pin in self.server.decks:
-            deck = self.server.decks[pin]
-            app_id = pin
+        pinned = self._pinned_deck()
+        if pinned is not None:
+            deck = pinned
+            app_id = pinned.id
             error = None
             error_deck = None
             error_widget = None
-        # Chrome view pin (issue #50): render the selected view's deck
-        # regardless of host focus, with ``view`` set so the client knows to
+        # Chrome view pin: ``view`` rides on the wire so the client knows to
         # stay on this chrome view. The view id is the synthetic token the
         # client sends in ``select_view``; for the shipping ``mpris.yaml``
         # the id and the first ``match`` token are the same string
         # (``"mpris"``), so the lookup is ``decks[view]``. If the view
         # id no longer resolves (a reload removed the deck file), keep
-        # rendering the focused-app deck and surface
-        # ``error: "view not found"`` so the chrome can show the failure
-        # without dropping the user out of their normal chrome.
-        view_id: str | None = None
+        # rendering the unpinned deck and surface ``error: "view not
+        # found"`` so the chrome can show the failure without dropping the
+        # user out of their normal chrome.
+        view_id = self.view
         view_error: str | None = None
-        if self.view is not None:
-            if self.view in self.server.decks:
-                deck = self.server.decks[self.view]
-                app_id = self.view
-                error = None
-                error_deck = None
-                error_widget = None
-                view_id = self.view
-            else:
-                view_id = self.view
-                view_error = "view not found"
-                error_deck = None
-                error_widget = None
+        if self.view is not None and self.view not in self.server.decks:
+            view_error = "view not found"
+            error_deck = None
+            error_widget = None
         # Chrome app badge fields are relayed from the active deck even in
         # the error path: the bottom chrome remains the chrome, and a branded
         # badge is more useful than a bare match token while the user fixes
@@ -1373,7 +1386,7 @@ class Server:
         self.recent_actions.add(
             ActionRecord(
                 ts=time.time(),
-                deck_id=self._current_app_id,
+                deck_id=session.app_id,
                 widget_id=(widget_id or primitive)[:64],
                 primitive=primitive,
                 outcome="permission_denied",
@@ -1715,12 +1728,17 @@ class Server:
         """Point the app-state watcher at every deck on screen.
 
         That is each session's last-rendered deck plus the focus-driven
-        deck (presses resolve against it). Cheap and idempotent, so it is
+        deck (an unpinned press resolves against it). Cheap and idempotent, so it is
         called after every deck push and session close.
         """
+        self.app_state.watch(self._on_screen_decks())
+
+    def _on_screen_decks(self) -> list[Deck]:
+        """The focus-driven deck, then each session's last-rendered deck
+        (which differs for a pinned session). May repeat a deck."""
         decks: list[Deck] = [self._current_deck]
         decks.extend(s.deck for s in self._sessions if s.deck is not None)
-        self.app_state.watch(decks)
+        return decks
 
     def widget_state_message(self, deck_id: str) -> p.WidgetStateMessage:
         faces = self.app_state.faces(deck_id)
@@ -1743,7 +1761,7 @@ class Server:
             except (ConnectionResetError, RuntimeError, ConnectionError):
                 self._sessions.discard(session)
 
-    def _face_widget(self, widget: Widget) -> Widget:
+    def _face_widget(self, widget: Widget, deck_id: str) -> Widget:
         """``widget`` with the action of the face the app shows right now.
 
         A press on a button whose variant is on screen runs that variant's
@@ -1752,14 +1770,27 @@ class Server:
         """
         if not widget.variants:
             return widget
-        state = self.app_state.faces(self._current_deck.id).get(widget.id)
+        state = self.app_state.faces(deck_id).get(widget.id)
         if state is None or state.face == 0:
             return widget
         variant = widget.variants[state.face - 1]
         return widget.model_copy(update={"action": variant.action})
 
     def _media_widgets(self) -> list[Widget]:
-        return [w for w in self._current_deck.widgets if w.kind == "media"]
+        """Media widgets on any deck on screen, one per id (focus deck wins),
+        so a pinned client's player is polled too."""
+        found: dict[str, Widget] = {}
+        for deck in self._on_screen_decks():
+            for w in deck.widgets:
+                if w.kind == "media":
+                    found.setdefault(w.id, w)
+        return list(found.values())
+
+    def _find_media_widget(self, widget_id: str) -> Widget | None:
+        for w in self._media_widgets():
+            if w.id == widget_id:
+                return w
+        return None
 
     def _has_nowplaying(self) -> bool:
         # Gate on *any* loaded deck, not the focus-driven current one:
@@ -2561,7 +2592,9 @@ class Server:
         )
 
     async def _media_art(self, req: web.Request) -> web.StreamResponse:
-        widget = self._find_widget(req.match_info["widget_id"])
+        # An HTTP request carries no session, so look across every deck on
+        # screen (a pinned client's media widget is not on the focus deck).
+        widget = self._find_media_widget(req.match_info["widget_id"])
         if widget is None or self.media is None or widget.media_http is None:
             raise web.HTTPNotFound()
         config = widget.media_http
@@ -3065,7 +3098,7 @@ class Server:
                 # Only an MPRIS row has a player window to raise (#233).
                 log.debug("ignoring raise for non-MPRIS id %r", media_command.id)
                 return
-            widget = self._find_widget(media_command.id)
+            widget = self._find_widget(session.current_deck, media_command.id)
             if widget is None or self.media is None or widget.media_http is None:
                 return
             config = widget.media_http
@@ -3213,11 +3246,15 @@ class Server:
         if self._lock_gate_active():
             await self._refuse_locked(session, press.id, "press")
             return
-        widget = self._find_widget(press.id)
+        # Resolve against the deck this client renders: a pinned session
+        # (``?deck=`` or a chrome view) shows a deck other than the focus one.
+        deck = session.current_deck
+        deck_id = session.app_id
+        widget = self._find_widget(deck, press.id)
         action_widget_id = press.id
         if widget is None and ":" in press.id:
             base_id, control = press.id.rsplit(":", 1)
-            widget = self._find_widget(base_id)
+            widget = self._find_widget(deck, base_id)
             if widget is not None and control in {"previous", "next", "volume_up", "volume_down"}:
                 action_widget_id = control
         if widget is None:
@@ -3226,7 +3263,7 @@ class Server:
             self.recent_actions.add(
                 ActionRecord(
                     ts=time.time(),
-                    deck_id=self._current_app_id,
+                    deck_id=deck_id,
                     widget_id=press.id,
                     primitive="press",
                     outcome="no_widget",
@@ -3237,8 +3274,8 @@ class Server:
             return
         ctx = ActionContext(
             send_deck=session.push_current,
-            get_current_deck=lambda: self._current_deck,
-            current_app=session.app_id,
+            get_current_deck=lambda: session.current_deck,
+            current_app=deck_id,
             key_sink=self.key_sink,
             dbus_bus_factory=self.dbus_bus_factory,
             focus_backend=self.focus_backend,
@@ -3276,7 +3313,7 @@ class Server:
         # ``ConfirmRequestMessage``, timeout) lives on
         # ``_handle_confirm_response`` and the timeout task; nothing
         # about the press is recorded here.
-        widget = self._face_widget(widget)
+        widget = self._face_widget(widget, deck.id)
         if widget.confirm:
             await self._begin_confirm(session, widget, ctx)
             return
@@ -3408,7 +3445,7 @@ class Server:
         self.recent_actions.add(
             ActionRecord(
                 ts=time.time(),
-                deck_id=self._current_app_id,
+                deck_id=pending.ctx.current_app,
                 widget_id=pending.widget_id,
                 primitive=pending.primitive,
                 outcome=outcome,
@@ -3435,7 +3472,7 @@ class Server:
                     data={
                         "outcome": outcome,
                         "widget_id": pending.widget_id,
-                        "deck_id": self._current_app_id,
+                        "deck_id": pending.ctx.current_app,
                         "confirm_id": pending.confirm_id,
                     },
                     correlation_id=current_correlation_id(),
@@ -3467,7 +3504,7 @@ class Server:
         self.recent_actions.add(
             ActionRecord(
                 ts=time.time(),
-                deck_id=self._current_app_id,
+                deck_id=ctx.current_app,
                 widget_id=widget.id,
                 primitive=primitive,
                 outcome="ok",
@@ -3477,7 +3514,7 @@ class Server:
         )
         action_event_data: dict[str, object] = {
             "widget_id": widget.id,
-            "deck_id": self._current_app_id,
+            "deck_id": ctx.current_app,
             "primitive": primitive,
         }
         if confirm_id is not None:
@@ -3505,7 +3542,7 @@ class Server:
             self.recent_actions.add(
                 ActionRecord(
                     ts=time.time(),
-                    deck_id=self._current_app_id,
+                    deck_id=ctx.current_app,
                     widget_id=widget.id,
                     primitive=primitive,
                     outcome=outcome.outcome,
@@ -3524,8 +3561,12 @@ class Server:
             with contextlib.suppress(ConnectionResetError, RuntimeError, ConnectionError):
                 await session.send(result_msg)
 
-    def _find_widget(self, widget_id: str) -> Widget | None:
-        for w in self._current_deck.widgets:
+    @staticmethod
+    def _find_widget(deck: Deck, widget_id: str) -> Widget | None:
+        """``deck``'s widget ``widget_id``. Callers serving a client pass
+        ``session.current_deck`` — the deck that client renders, which a pin
+        may make differ from the focus-driven one."""
+        for w in deck.widgets:
             if w.id == widget_id:
                 return w
         return None
