@@ -191,3 +191,26 @@ def test_generated_output_is_parseable_typescript() -> None:
         assert result.returncode == 0, (
             f"generated TS failed to typecheck:\n{result.stdout}\n{result.stderr}"
         )
+
+
+def test_check_defaults_to_the_generated_file() -> None:
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_check_drift_advice_regenerates_the_checked_file(tmp_path: Path) -> None:
+    stale = tmp_path / "protocol.generated.ts"
+    stale.write_text("// stale\n")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--check", "--out", str(stale)],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+    assert result.returncode == 1
+    assert f"--out {stale}" in result.stderr
