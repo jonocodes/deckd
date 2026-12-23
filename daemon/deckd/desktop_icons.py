@@ -1,26 +1,10 @@
-"""Resolver for the ``desktop`` icon source (issue #187).
+"""App icons for the opt-in ``desktop`` icon source, via the freedesktop specs.
 
-A deck author can pick ``icon: {source: desktop, name: <desktop-id>}`` to
-show an app's own full-colour icon — the one the host's dock/launcher
-shows — instead of a bundled Lucide / Simple Icons glyph. It is opt-in
-only: nothing in deckd applies a ``desktop`` icon automatically.
-
-Resolution follows the freedesktop specs, read-only and pure Python (no
-PyGObject / Gtk, which would weigh down the AppImage / tarball):
-
-1. Index ``applications/**/*.desktop`` across the XDG data dirs. The
-   desktop id is the path under ``applications/`` with ``/`` -> ``-``
-   (Desktop Entry spec); the first data dir to provide an id wins, and a
-   ``Hidden=true`` entry masks lower-precedence copies.
-2. Resolve the entry's ``Icon=`` key: an absolute path is used as-is;
-   a bare name is looked up in the ``hicolor`` theme (where apps install
-   their own icons) across *every* data dir — a flatpak's ``.desktop``
-   and its icon are exported side by side, but a Nix-installed app's
-   may not be — preferring ``scalable`` SVG, then the largest PNG, then
-   ``pixmaps/``. Symbolic icons are never chosen.
-
-The ``/desktop-apps/<id>/icon`` route serves only ids this index found,
-so a client-supplied string never becomes a filesystem path.
+Pure Python (no PyGObject, which would weigh down the AppImage). A bare
+``Icon=`` name is searched in ``hicolor`` across *every* data dir: a flatpak
+exports its ``.desktop`` and icon side by side, a Nix-installed app may not.
+The icon route serves only ids this index found, so a client-supplied string
+never becomes a filesystem path.
 """
 from __future__ import annotations
 
@@ -45,7 +29,6 @@ _PIXMAP_SCORE = 0
 
 @dataclass(frozen=True)
 class DesktopApp:
-    """One installed app with a resolvable icon."""
 
     id: str
     name: str
@@ -60,11 +43,7 @@ class AppEntry(Protocol):
 
 
 class AppIconIndex(Protocol):
-    """What the server needs from an icon index (Linux or macOS).
-
-    Both methods may block on filesystem work (and, on macOS, icon
-    conversion), so the server calls them off the event loop.
-    """
+    """Both methods may block (on macOS, icon conversion), so call them off the event loop."""
 
     def apps(self) -> Sequence[AppEntry]: ...
 
@@ -72,8 +51,6 @@ class AppIconIndex(Protocol):
 
 
 def default_icon_index(platform: str | None = None) -> AppIconIndex:
-    """The host's icon index: installed ``.app`` bundles on macOS, XDG
-    ``.desktop`` entries everywhere else."""
     platform = sys.platform if platform is None else platform
     if platform == "darwin":
         from .mac_app_icons import MacAppIconIndex
@@ -87,14 +64,9 @@ def default_data_dirs(
     home: Path | None = None,
     system_dirs: Sequence[Path] | None = None,
 ) -> list[Path]:
-    """The XDG data dirs to search, in precedence order.
-
-    ``XDG_DATA_HOME`` + ``XDG_DATA_DIRS`` first, then the flatpak export
-    and Nix profile dirs appended explicitly: a daemon started from a
-    systemd user unit, the AppImage, or a non-login shell often has a
-    trimmed ``XDG_DATA_DIRS`` that misses them. Only existing dirs are
-    returned, de-duplicated by resolved path (Nix profiles are symlinks).
-    """
+    """Flatpak and Nix dirs are appended because a systemd user unit, the
+    AppImage or a non-login shell often has a trimmed ``XDG_DATA_DIRS``.
+    De-duplicated by resolved path: Nix profiles are symlinks."""
     env = os.environ if env is None else env
     home = Path.home() if home is None else home
     data_home = env.get("XDG_DATA_HOME") or str(home / ".local/share")
@@ -144,7 +116,6 @@ def _listdir(path: Path) -> list[Path]:
 
 
 def _parse_desktop_entry(path: Path) -> dict[str, str] | None:
-    """The ``[Desktop Entry]`` group's unlocalised keys, or None if unreadable."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -169,12 +140,7 @@ def _parse_desktop_entry(path: Path) -> dict[str, str] | None:
 
 
 class DesktopIconIndex:
-    """Lazily-built, periodically refreshed desktop-id -> icon index.
-
-    Rebuilt on access once ``ttl`` seconds have passed, so an app
-    installed while the daemon runs shows up without a restart. ``clock``
-    is injectable for tests.
-    """
+    """Rebuilt after ``ttl`` so an app installed while the daemon runs shows up without a restart."""
 
     def __init__(
         self,
@@ -194,7 +160,6 @@ class DesktopIconIndex:
         return app.icon if app else None
 
     def apps(self) -> list[DesktopApp]:
-        """Installed, displayable apps with an icon, sorted by name."""
         return sorted(self._index().values(), key=lambda a: (a.name.casefold(), a.id))
 
     def _index(self) -> dict[str, DesktopApp]:
@@ -233,7 +198,6 @@ class DesktopIconIndex:
 
     @staticmethod
     def _scan_icons(dirs: Sequence[Path]) -> dict[str, Path]:
-        """Best icon file per icon name across every data dir's hicolor theme."""
         best: dict[str, tuple[int, int, int, Path]] = {}
 
         def offer(name: str, score: int, order: int, path: Path) -> None:

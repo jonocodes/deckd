@@ -1,5 +1,7 @@
 # Persistent chrome: bottom strip + right-side jogstrip
 
+> **Amended by** [ADR-0006](0006-widget-visual-styling.md), [ADR-0007](0007-chrome-app-identity-badge.md) and [ADR-0008](0008-chrome-view-carveout.md). The bottom strip now also switches the main area between views (manual control, now playing, running programs); see **Chrome** in [CONTEXT.md](../../CONTEXT.md).
+
 The client has a fixed chrome layer that is always visible regardless of which deck is active. It consists of:
 
 - **Right side**: a full-height jogstrip (always-on scroll; can be suppressed per-deck with `jogstrip: false`)

@@ -338,8 +338,8 @@ const INSTALL = {
   "From source": `<pre>git clone https://github.com/jonocodes/deckd && cd deckd
 uv venv --python 3.11 && uv pip install -e ".[uinput,dbus]"
 (cd client && npm install) && just build-client
-just run-daemon</pre><p class="note">Python 3.11+, Node 18+. Per-platform setup is in the <a href="https://github.com/jonocodes/deckd/blob/main/docs/GUIDE.md#running-deckd">guide</a>.</p>`,
-  Nix: `<pre>nix run github:jonocodes/deckd -- --bind 0.0.0.0</pre><p class="note">NixOS and home-manager modules are in the flake — see the <a href="https://github.com/jonocodes/deckd#nix">README</a>.</p>`,
+just run-daemon</pre><p class="note">Python 3.11+, Node 18+. Per-platform setup is in the <a href="https://github.com/jonocodes/deckd/blob/main/docs/GUIDE.md#install-and-run">guide</a>.</p>`,
+  Nix: `<pre>nix run github:jonocodes/deckd -- --bind 0.0.0.0</pre><p class="note">NixOS and home-manager modules are in the flake — see the <a href="https://github.com/jonocodes/deckd/blob/main/docs/GUIDE.md#nix-flake-nixos-and-home-manager">guide</a>.</p>`,
 };
 function install(root) {
   const guess = /Mac/.test(navigator.platform) ? "macOS" : "Linux";

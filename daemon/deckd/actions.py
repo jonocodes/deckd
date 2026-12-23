@@ -34,13 +34,7 @@ def _resolve_terminal() -> str | None:
 
 
 async def run_terminal(target: bool = True) -> None:
-    """Open the auto-detected terminal emulator.
-
-    Only ``terminal: true`` is meaningful; a specific program should be
-    launched with a ``shell:`` action instead (the deck schema rejects a
-    string ``terminal`` value at load time). ``target`` is anything other
-    than ``True`` is a no-op.
-    """
+    """Only ``terminal: true`` is meaningful; a specific program is a ``shell:`` action."""
     if target is not True:
         return
     cmd = _resolve_terminal()
@@ -52,8 +46,6 @@ async def run_terminal(target: bool = True) -> None:
 
 @dataclass
 class ActionContext:
-    """Per-connection helpers the dispatcher needs."""
-
     send_deck: "Callable[[], Awaitable[None]]"
     get_current_deck: "Callable[[], Deck]"
     current_app: str
@@ -109,16 +101,8 @@ async def _dispatch_raise(identity: str, ctx: ActionContext, *, widget_id: str) 
 
 
 async def _run_shell(command: str) -> None:
-    """Launch ``command`` via the shell, detached and fire-and-forget.
-
-    A button press must return immediately whether it launched a GUI app or
-    a one-shot command, so we do NOT wait for the child to exit. stdin/stdout/
-    stderr are discarded and the child runs in its own session (``setsid``) so
-    it outlives the daemon and isn't tied to the daemon's process group. The
-    trade-off is that a non-zero exit is not observable — that's inherent to
-    fire-and-forget; use it to launch things, not to run commands you need the
-    result of.
-    """
+    """Fire-and-forget so a press returns at once; its own session lets the child
+    outlive the daemon. The exit status is never seen."""
     log.info("[shell] %s", command)
     try:
         await asyncio.create_subprocess_shell(
@@ -146,11 +130,6 @@ async def _dispatch_key(key_string: str, ctx: ActionContext) -> None:
         log.info("[key] keycodes=%s", keycodes)
     else:
         log.info("[key log] keycodes=%s (no sink wired)", keycodes)
-
-
-# ---------------------------------------------------------------------------
-# D-Bus action dispatch
-# ---------------------------------------------------------------------------
 
 
 SYSTEM_BUS_INTERFACE_PREFIXES = (
@@ -185,13 +164,6 @@ def _infer_bus_type(interface: str) -> "BusTypeT":
 
 
 def _default_destination_and_path(interface: str) -> tuple[str, str]:
-    """Infer destination + path from a dotted interface name.
-
-    For ``org.freedesktop.login1.Manager`` the destination is
-    ``org.freedesktop.login1`` and the path is ``/org/freedesktop/login1``.
-    Falls back to the full interface for both if the name has fewer than three
-    segments.
-    """
     parts = interface.split(".")
     if len(parts) >= 3:
         destination = ".".join(parts[:2])
@@ -203,18 +175,10 @@ def _default_destination_and_path(interface: str) -> tuple[str, str]:
 
 
 def _parse_dbus_action(value: str) -> ParsedDbusCall:
-    """Parse a ``dbus:`` action string into a structured call.
+    """``"service:path org.Interface.Method args…"`` or ``"org.Interface.Method args…"``.
 
-    Accepted forms::
-
-        "service:path org.Interface.Method arg1 arg2"
-        "org.Interface.Method arg1 arg2"
-
-    When ``service:path`` is omitted, the destination and path are inferred
-    from the first segments of the interface name (first two segments form
-    the destination; the same two joined with ``/`` form the path). The bus
-    is inferred from the interface name (systemd-style interfaces map to the
-    system bus; everything else defaults to the session bus).
+    Without ``service:path``, destination and path come from the interface's
+    first two segments.
     """
     stripped = value.strip()
     if not stripped:
@@ -266,11 +230,7 @@ async def _dispatch_dbus(
     *,
     widget_id: str | None = None,
 ) -> None:
-    """Parse and dispatch a ``dbus:`` action.
-
-    All errors (parse failure, connection failure, reply error) are caught
-    and logged. They never propagate back to the client.
-    """
+    """Errors are logged, never propagated to the client."""
     factory = ctx.dbus_bus_factory
     if factory is None:
         log.warning("[dbus] no bus factory wired (widget=%s); skipping", widget_id)
@@ -282,10 +242,7 @@ async def _dispatch_dbus(
         log.warning("[dbus] %s (widget=%s)", exc, widget_id)
         return
     except ImportError as exc:
-        # ``dbus-fast`` is an optional extra (issue #27); ``_parse_dbus_action``
-        # imports ``BusType`` to infer the bus. On an install without the
-        # `[dbus]` extra that import fails — swallow it like any other dispatch
-        # error so a stray ``dbus:`` button just logs instead of crashing.
+        # ``dbus-fast`` is an optional extra; without it a stray ``dbus:`` button just logs.
         log.warning("[dbus] dbus-fast not installed; skipping (widget=%s): %s", widget_id, exc)
         return
 
@@ -340,19 +297,9 @@ async def _dispatch_dbus(
                 log.debug("[dbus] disconnect error: %s", exc)
 
 
-# ---------------------------------------------------------------------------
-# AppleScript action dispatch
-# ---------------------------------------------------------------------------
-
-
 async def _dispatch_applescript(script: str, *, widget_id: str) -> None:
-    """Run an ``applescript:`` action; failures are logged, refusals raised.
-
-    Off macOS this logs and does nothing, the way ``dbus:`` does on an
-    install without ``dbus-fast``, so a shared deck still loads on Linux.
-    :class:`~deckd.input.PermissionDenied` propagates so the server can
-    toast the presser (#196).
-    """
+    """Off macOS it only logs, so a shared deck still loads on Linux.
+    ``PermissionDenied`` propagates so the server can toast the presser."""
     if sys.platform != "darwin":
         log.warning("[applescript] only runs on macOS; skipping (widget=%s)", widget_id)
         return
@@ -363,10 +310,6 @@ async def _dispatch_applescript(script: str, *, widget_id: str) -> None:
     except AppleScriptFailed as exc:
         log.warning("[applescript] %s (widget=%s)", exc, widget_id)
 
-
-# ---------------------------------------------------------------------------
-# URL action dispatch
-# ---------------------------------------------------------------------------
 
 _URL_OPENERS_LINUX: list[tuple[str, ...]] = [
     ("xdg-open",),
@@ -403,11 +346,6 @@ async def _dispatch_url(url: str) -> None:
         )
     except OSError as exc:
         log.error("[url] failed to start %r %r: %s", cmd, url, exc)
-
-
-# ---------------------------------------------------------------------------
-# Text action dispatch
-# ---------------------------------------------------------------------------
 
 
 def _clipboard_read_args(tool: str) -> list[str]:
@@ -541,13 +479,12 @@ async def _text_paste(text: str, ctx: ActionContext, restore_clipboard: bool,
     if sink is not None:
         from .input import parse_key_combo
 
-        # Cmd+V on macOS, Ctrl+V elsewhere (#251).
+        # Cmd+V on macOS, Ctrl+V elsewhere.
         paste = parse_key_combo("primary+v")
         try:
             sink.emit_key(paste)
         except PermissionDenied:
-            # Refused (#196): nothing was pasted, so put the user's clipboard
-            # back now (no delay needed) before the refusal reaches the toast.
+            # Nothing was pasted, so restore the clipboard now, without the delay.
             await _restore_clipboard(previous, copy_tool, restore_clipboard, paste_tool, 0)
             raise
         log.info("[text paste] pasted %d chars via primary+v", len(text))
@@ -564,7 +501,6 @@ async def _restore_clipboard(
     paste_tool: str | None,
     delay_ms: int,
 ) -> None:
-    """Write ``previous`` back to the clipboard after ``delay_ms``, if asked to."""
     if restore_clipboard and previous is not None and paste_tool is not None:
         if delay_ms:
             await asyncio.sleep(delay_ms / 1000.0)
@@ -585,11 +521,6 @@ async def _restore_clipboard(
             log.warning("[text paste] failed to restore clipboard: %s", exc)
 
 
-# ---------------------------------------------------------------------------
-# Macro execution
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class MacroOutcome:
     outcome: Literal["ok", "failed-at-step"]
@@ -605,8 +536,7 @@ async def execute_macro(macro: Macro, ctx: ActionContext) -> MacroOutcome:
         try:
             await _run_step(step, ctx)
         except PermissionDenied:
-            # The OS refused a keystroke for want of a grant (#196). Every
-            # later key step would be refused the same way, even with
+            # Every later key step would be refused too, even with
             # ``continue_on_error``, so stop and let the server toast it.
             raise
         except Exception as exc:

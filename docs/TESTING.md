@@ -15,7 +15,7 @@ Bottom to top, fast to slow. Full commands live in the
 |---|---|---|---|
 | Unit / protocol | pydantic round-trips, reducers, label derivation | Pure logic and wire shapes | everything external |
 | Daemon integration | `tests/test_*_websocket.py` | Real in-process daemon over a real WebSocket | the focus backend (`FakeFocusBackend`); gdbus/xdotool monkeypatched to canned strings |
-| Client e2e (Playwright) | `client/e2e/kbd-mode.spec.ts`, `client/e2e/now-playing.spec.ts` | Real daemon + real browser | input sinks forced to logging (`DECKD_FAKE_INPUT=1`, plus the `PYTHONPATH=scripts/no-evdev` uinput shadow on Linux); focus watcher off (`--no-focus`); the MPRIS backend is a seeded `FakeMprisBackend` (`DECKD_FAKE_MPRIS`) |
+| Client e2e (Playwright) | `client/e2e/manual-control.spec.ts`, `client/e2e/now-playing.spec.ts` | Real daemon + real browser | input sinks forced to logging (`DECKD_FAKE_INPUT=1`, plus the `PYTHONPATH=scripts/no-evdev` uinput shadow on Linux); focus watcher off (`--no-focus`); the MPRIS backend is a seeded `FakeMprisBackend` (`DECKD_FAKE_MPRIS`) |
 | Smoke | `scripts/smoke.py` | Boots daemon, fires every action primitive | uinput (log-only) |
 | Live-bus smoke (opt-in) | `scripts/smoke_mpris_live.py` (`just smoke-mpris`), `scripts/smoke_focus_live.py` (`just smoke-focus`) | Real `DbusMprisBackend` picks up a real MPRIS player; real `GnomeShellFocusBackend` drives `org.deckd.Focus` (GetActiveWindow / ListWindows / RaiseWindow) over the real session bus (#129) | nothing — needs a desktop session bus (focus one needs the GNOME extension + a window open); skips (exit 0) when absent, so **not** in CI |
 
@@ -40,33 +40,15 @@ unmocked-untested.
 
 ## The motivating case
 
-The GNOME extension's `ListWindows()` called `global.display.get_window_actors()`
-— but that method lives on the Shell `global` (`Shell.Global`), not on
-`global.display` (`Meta.Display` has no such method). A `? :` guard swallowed the
-missing method and returned `[]`, so the running-windows list was silently empty
-on **every** real GNOME session from stage 2 (#126) onward. Every test was green
-because every test mocked gdbus daemon-side. It surfaced only when a human ran it
-on a live GNOME 50 session while verifying #127. Fixed in commit `e166242`.
-
-The `[]` fallback survives for the case where *neither* `get_window_actors`
-accessor exists (a future Shell moving the API) — the daemon polls at ~100ms and
-a thrown method every tick is worse than a degraded list — but that branch now
-logs once per `enable()` (#128), so "no windows open" and "the enumeration API
-moved" no longer look identical in the journal.
-
-The tiers below are the tests that would have caught it.
+The GNOME extension's `ListWindows()` called a method that doesn't exist on the object it used, a guard swallowed the error, and the running programs list was silently empty on every real GNOME session — while every test stayed green, because every test mocked the extension's replies. A human found it on a live GNOME 50 session. The tiers below are the tests that would have caught it.
 
 ## The missing tier: desktop integration
 
-Tracked as four tickets, cheapest → most expensive. Dig-in order: A tickets
-first (fast, no infra), then B (the real payoff), then C.
+Three tiers, cheapest first. A is done; B and C are open.
 
-| Ticket | Tier | Scope | Cost / cadence |
-|---|---|---|---|
-| [#129](https://github.com/jonocodes/deckd/issues/129) ✅ | A | Live-bus contract smoke: `ListWindows` / `GetActiveWindow` / `RaiseWindow` return well-formed responses over the session bus | cheap; skip when bus absent — **done: `scripts/smoke_focus_live.py` / `just smoke-focus`** |
-| [#130](https://github.com/jonocodes/deckd/issues/130) | A | Shared window-JSON shape contract between the extension producer and the daemon parser | cheap; pure |
-| [#131](https://github.com/jonocodes/deckd/issues/131) | B | Nested/headless compositor: open real windows, assert enumeration, close the loop on raise (`RaiseWindow` → `GetActiveWindow` reflects it) | medium; **nightly / opt-in, not the PR gate** |
-| [#132](https://github.com/jonocodes/deckd/issues/132) | C | Input closed-loop via an echo receiver app: injected event → app records it → assert it matches | high; **nightly / opt-in** |
+- **A — contract checks.** A live-bus smoke that `ListWindows` / `GetActiveWindow` / `RaiseWindow` answer well-formed over the real session bus (`just smoke-focus`, skips without a bus; [#129](https://github.com/jonocodes/deckd/issues/129)), and a pure check that the extension and the KWin script produce the window JSON the daemon parses (`scripts/test_focus_wire_shape.mjs`, `scripts/test_kwin_focus_bridge.mjs`, in the ladder; [#130](https://github.com/jonocodes/deckd/issues/130)).
+- **B — nested/headless compositor.** Open real windows, assert they're enumerated, and close the loop on raise ([#131](https://github.com/jonocodes/deckd/issues/131)). Nightly / opt-in, not the PR gate.
+- **C — input closed loop.** An echo app records injected events and the test asserts they match ([#132](https://github.com/jonocodes/deckd/issues/132)). Nightly / opt-in.
 
 ### Rule: keep the desktop tier off the blocking PR gate
 
@@ -82,30 +64,16 @@ gate; the desktop tier is the safety net.
 
 No — they sit on a spectrum:
 
-- **#132 (input echo loop)** is the least compositor-tied. Injection is
+- **C (input echo loop)** is the least compositor-tied. Injection is
   kernel-level `uinput` / evdev, identical under GNOME, KDE, and X11, with a
   separate Quartz path on macOS. It tests "did the event land," independent of
   the compositor.
-- **#129 / #130 (bus smoke + shape contract)** are GNOME-*first* but
+- **A (bus smoke + shape contract)** is GNOME-*first* but
   compositor-*agnostic by design*. The `org.deckd.Focus` interface and the
   window-JSON shape are deliberately byte-identical between GNOME (the extension
-  owns the bus name) and KDE (the daemon owns it, the KWin script pushes in — see
-  `KdeFocusBackend` in `daemon/deckd/platform.py`). The parser-side contract
-  already covers both; they extend to KDE as it grows the capabilities.
-- **#131 (nested compositor)** is written with a GNOME path and a later
-  sway / labwc / weston path for the KWin / generic backend (#31).
+  owns the bus name) and KDE (the daemon owns it, the KWin script pushes in), so
+  the parser-side contract already covers both.
+- **B (nested compositor)** would start with a GNOME path, with a
+  sway / labwc / weston path later for the KWin / generic backend.
 
-**Caveat:** enumeration + raise (`ListWindows` / `RaiseWindow`) exist on the GNOME
-*and* KDE backends now (#133 taught the KWin script to push a window list and the
-daemon to enqueue raises the script drains on a `QTimer` — see
-`daemon/deckd/platform.py` and `packaging/kwin-script/deckd-focus/`), but X11 /
-macOS still have no enumeration. The KDE producer is exercised without a
-compositor by `scripts/test_kwin_focus_bridge.mjs` (the KWin counterpart of the
-GNOME `scripts/test_focus_wire_shape.mjs`); a live KWin session is still needed to
-machine-verify it end-to-end. Per `docs/PLATFORM-PARITY.md`, a ✓ means "the code
-advertises and implements it" — the Linux columns (GNOME and now KDE) are
-code-and-CI truth with no dated hardware run behind them, so treat the KDE
-enumeration/raise rows as unverified until someone repeats a live-session check
-and dates it there. macOS focus
-(osascript / Quartz, no D-Bus) would need a different harness entirely, out of
-scope for these four.
+Enumeration and raise exist on GNOME, KDE and macOS but not X11; which rows have actually been seen working on hardware is tracked in [PLATFORM-PARITY.md](PLATFORM-PARITY.md#verification-status). macOS (osascript / Quartz, no D-Bus) would need a separate harness entirely.

@@ -33,30 +33,14 @@ async def serve(
     install_signal_handlers: bool = True,
     on_started: "Callable[[asyncio.Task[None]], None] | None" = None,
 ) -> None:
-    """Run ``server`` until cancelled, then stop it.
-
-    ``install_signal_handlers`` is the CLI path (Ctrl-C / SIGTERM cancel the
-    server). The packaged macOS app owns the main thread for AppKit and runs
-    this on a background thread, where ``loop.add_signal_handler`` is illegal
-    — it passes ``False`` and cancels via ``on_started``'s task handle
-    (issue #165).
-    """
+    """The macOS app runs this off the main thread, where ``add_signal_handler``
+    is illegal, so it disables signal handlers and cancels via ``on_started``'s task."""
     loop = asyncio.get_running_loop()
     server_task = asyncio.create_task(server.start())
     server.start_focus_watcher()
-    # Stage 2 (#120 / #126): start the windows watcher alongside the
-    # focus watcher. ``start_windows_watcher`` is a no-op when the
-    # backend lacks ``watch_windows`` (X11, headless), so the wiring
-    # stays unconditional at the call site. macOS gained the surface
-    # in #135 via Quartz CGWindowList.
     server.start_windows_watcher()
-    # Session lock/blank watcher (issue #160). No-op when the backend
-    # lacks the ``session_lock`` / ``session_blank`` capabilities (X11,
-    # headless, macOS until its follow-up) — same shape as the windows
-    # watcher above.
     server.start_session_state_watcher()
-    # Missing OS permissions (issue #195): polled so a grant made while
-    # the daemon runs clears the client's banner without a restart.
+    # Polled so a permission granted while running clears the banner without a restart.
     server.start_health_watcher()
 
     if on_started is not None:
@@ -75,23 +59,12 @@ async def serve(
 
 
 def _overlay_dir_for(decks_dir: Path) -> Path:
-    """Pick a per-platform overlay dir next to ``decks_dir``.
-
-    Convention: ``<name>.linux`` or ``<name>.macos``. The path is
-    always returned; whether it actually exists is the caller's
-    concern (``Server`` treats a missing overlay as a no-op).
-    """
     suffix = {"darwin": "macos"}.get(sys.platform, "linux")
     return decks_dir.parent / f"{decks_dir.name}.{suffix}"
 
 
 def _sink_failure_hint(exc: BaseException) -> str:
-    """One-line, copy-pasteable hint for the common Linux uinput failures.
-
-    The packaged AppImage's user has no checkout to read, so the permission
-    hint names the helper script they were given. Empty for anything else —
-    the bare exception is enough there.
-    """
+    """An AppImage user has no checkout, so the hint names the helper script they were given."""
     if isinstance(exc, PermissionError):
         return (
             " — /dev/uinput is not accessible: install the udev rule or run "
@@ -103,16 +76,9 @@ def _sink_failure_hint(exc: BaseException) -> str:
 
 
 def _build_sinks() -> tuple[object | None, ScrollSink, KeySink]:
-    """Pick the (device, scroll, key) sinks for this process.
-
-    ``DECKD_FAKE_INPUT`` forces the logging sinks on *every* platform.
-    The e2e suite needs a daemon that records injections instead of
-    performing them, and its Linux trick — shadowing ``evdev`` with
-    ``PYTHONPATH=scripts/no-evdev`` so ``UinputSink`` raises — has no
-    macOS analogue: ``MacKeySink`` imports nothing shadowable and would
-    type real keystrokes into whatever window happens to be focused on
-    the developer's desktop.
-    """
+    """``DECKD_FAKE_INPUT`` exists for e2e on macOS: unlike Linux's no-evdev shim,
+    nothing there can be shadowed, and ``MacKeySink`` would type into the
+    developer's focused window."""
     if os.environ.get("DECKD_FAKE_INPUT"):
         logging.getLogger("deckd").warning(
             "DECKD_FAKE_INPUT set; input is logged, not injected"
@@ -240,13 +206,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def build_server(args: argparse.Namespace) -> Server:
-    """Assemble a ``Server`` from parsed CLI args.
-
-    Split out of ``main`` so the packaged macOS app can construct a server
-    with its own args and run it on a background thread (issue #165). Raises
-    ``PasswordError`` when the password file is untrustworthy; ``main`` turns
-    that into a CLI refusal.
-    """
     from .bind import DEFAULT_BIND
 
     setup_logging(
@@ -254,12 +213,6 @@ def build_server(args: argparse.Namespace) -> Server:
         fmt=args.log_format,
     )
     if args.log_file is not None:
-        # Issue #70: the structured-log feed should be tee'd to a
-        # file so an AI agent tailing the daemon can correlate
-        # against the metrics / events endpoints without re-running
-        # the process. The handler is added on top of the stderr
-        # handler set up by ``setup_logging``; we copy the active
-        # formatter so file output matches stderr exactly.
         from .logging_setup import JsonFormatter
 
         file_handler = logging.FileHandler(args.log_file)
@@ -292,12 +245,8 @@ def build_server(args: argparse.Namespace) -> Server:
         password_path = args.password_file or default_password_path()
         password = load_or_create_password(password_path)
 
-    # ``dbus-fast`` is an optional extra (issue #27). It backs the ``dbus:``
-    # action primitive and MPRIS now-playing — both Linux-only in practice
-    # (org.mpris.*, login1, GNOME ScreenSaver), so ``setup-macos`` skips the
-    # `[dbus]` extra. Probe the import once here: when it is absent, wire
-    # ``None`` as the factory. Both the MPRIS auto-discovery and every
-    # ``dbus:`` dispatch already guard on ``factory is None`` and skip cleanly.
+    # ``dbus-fast`` is an optional extra (macOS skips it); every consumer skips
+    # cleanly on a ``None`` factory.
     dbus_bus_factory: "Callable[[Any], Any] | None" = None
     try:
         from dbus_fast.aio import MessageBus
@@ -312,24 +261,15 @@ def build_server(args: argparse.Namespace) -> Server:
 
         dbus_bus_factory = _make_dbus_bus
 
-    # App-state mirroring (ADR-0015) reads the AT-SPI accessibility bus, which
-    # only exists on Linux desktops. It connects lazily, only while a deck
-    # with ``control:`` buttons is on screen.
+    # The AT-SPI accessibility bus only exists on Linux desktops.
     app_state_source_factory = None
     if dbus_bus_factory is not None and sys.platform.startswith("linux"):
         from .a11y import AtspiToggleSource
 
         app_state_source_factory = AtspiToggleSource
 
-    # Test-only seam (analogous to the ``PYTHONPATH=scripts/no-evdev``
-    # input shim): when ``DECKD_FAKE_MPRIS`` names a JSON file, skip the
-    # real session-bus backend and inject a pre-seeded
-    # ``FakeMprisBackend``. This lets the Playwright e2e boot a real
-    # daemon that reports a "player is playing" now-playing surface
-    # without a session bus or a real MPRIS player on the runner. The
-    # JSON is ``{row_id: {field: value}}`` (see ``build_fake_mpris``).
-    # Never set in production; when absent the real backend path (the
-    # ``connect_mpris_backend`` auto-discovery in ``Server``) is used.
+    # Test-only: lets e2e boot a real daemon with a playing player but no
+    # session bus. The JSON is ``{row_id: {field: value}}``.
     fake_mpris_backend = None
     fake_mpris_path = os.environ.get("DECKD_FAKE_MPRIS")
     if fake_mpris_path:
@@ -371,15 +311,10 @@ def build_server(args: argparse.Namespace) -> Server:
         index_text = (args.client_dist / "index.html").read_text()
 
         async def spa(_req):
-            # SPA fallback: serve the built index.html for any path
-            # without a file extension that isn't a reserved route
-            # (``/ws``, ``/health``, ``/reload``, ``/deck/...``).
             return web.Response(text=index_text, content_type="text/html")
 
-        # Register the SPA routes BEFORE add_static so they win the
-        # match for ``/`` and other extension-less paths. ``add_static``
-        # would otherwise claim ``/`` first and return a directory
-        # listing, breaking ``/?demo=meter``-style entry points.
+        # Before add_static, which would otherwise claim ``/`` with a
+        # directory listing and break ``/?demo=meter``-style entry points.
         server.app.router.add_get("/", spa)
         server.app.router.add_get(
             "/{path:^(?!ws$|health$|reload$|deck($|/)).+}", spa
@@ -399,8 +334,7 @@ def main() -> None:
     try:
         asyncio.run(serve(server))
     except PortInUseError as exc:
-        # Fail fast with the actionable message instead of a raw asyncio
-        # traceback ending in OSError: [Errno 98].
+        # The actionable message, not a raw traceback ending in Errno 98.
         logging.getLogger("deckd").error("%s", exc)
         raise SystemExit(1) from None
 
