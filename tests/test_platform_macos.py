@@ -459,7 +459,7 @@ class _FakeAccessibility:
         return self.kAXErrorSuccess
 
 
-class _FakeRunningApp:
+class _FakeRaiseWindowApp:
     def activateWithOptions_(self, _options):
         return True
 
@@ -470,7 +470,7 @@ class _FakeAppKit:
     class NSRunningApplication:
         @staticmethod
         def runningApplicationWithProcessIdentifier_(_pid):
-            return _FakeRunningApp()
+            return _FakeRaiseWindowApp()
 
 
 class _FakeWindowQuartz:
