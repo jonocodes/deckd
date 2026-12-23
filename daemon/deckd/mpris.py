@@ -1514,15 +1514,8 @@ class DbusMprisBackend(MprisBackend):
         self._position_checked_at[row_id] = now
 
     def _handle_name_owner_changed(self, message: Any) -> None:
-        # ``NameOwnerChanged`` body is ``(name, old_owner, new_owner)``.
-        # ``old_owner`` empty + ``new_owner`` non-empty -> a name
-        # appeared; the reverse -> disappeared; both set -> a name was
-        # handed off (old owner left, new owner took it). Issue #52
-        # spec calls for treat-rename-as-remove-then-add: clear the
-        # row's owner and cache, then re-add it for the new owner. A
-        # brief row-blip between the two is the spec's intent — the
-        # the browser reflects what the bus is publishing, and the
-        # next ``read_state`` poll fills the new owner's cache.
+        # A handoff (both owners set) is handled as remove-then-add so the
+        # row's cached state is rebuilt for the new owner.
         body = message.body or []
         if len(body) < 3:
             return
@@ -1538,41 +1531,21 @@ class DbusMprisBackend(MprisBackend):
             old_owner or "<none>",
             new_owner or "<none>",
         )
-        # Phase 1: drop the old owner (always — issue #52 says even a
-        # pure-add goes through a remove-and-add so the row's metadata
-        # is rebuilt cleanly under the new owner).
+        was_owned = suffix in self._owned_names
         if old_owner:
-            if suffix in self._owned_names:
+            if was_owned:
                 self._owned_names.remove(suffix)
             self._forget_row(suffix)
-        # Phase 2: re-add the new owner (no-op on a pure removal
-        # where ``new_owner`` is the empty string). Append to the tail
-        # so the row's position in ``row_ids`` reflects when it last
-        # appeared on the bus — matching GNOME Shell's quick-settings
-        # widget (issue #58).
         if new_owner and suffix not in self._owned_names:
+            # Appending keeps rows in bus-appearance order, like GNOME Shell.
             self._owned_names.append(suffix)
             self._owners[suffix] = new_owner
-            self._emit_diagnostic("player_added", suffix, {"owner": new_owner})
-        elif old_owner and suffix in self._owned_names:
-            # Pure remove (no re-add); the else branch above only
-            # covers the re-add case, so a true removal still needs
-            # its event.
-            self._emit_diagnostic(
-                "player_removed", suffix, {"old_owner": old_owner}
-            )
-        elif new_owner and suffix in self._owned_names:
-            # Handoff: same suffix, new owner. Counts as a player
-            # change for the diagnostic timeline even though the
-            # chrome-media debounce is intentionally quiet on it.
-            self._emit_diagnostic(
-                "player_added",
-                suffix,
-                {"owner": new_owner, "handoff": True},
-            )
-        # Issue #47: every ``NameOwnerChanged`` registration transition
-        # (registration, unregistration, handoff) flips the chrome icon's
-        # ``available`` bit, so emit regardless of direction.
+            data: dict[str, Any] = {"owner": new_owner}
+            if old_owner and was_owned:
+                data["handoff"] = True
+            self._emit_diagnostic("player_added", suffix, data)
+        elif not new_owner and old_owner and was_owned:
+            self._emit_diagnostic("player_removed", suffix, {"old_owner": old_owner})
         self._emit_chrome_media()
 
     def _handle_properties_changed(self, message: Any) -> None:
