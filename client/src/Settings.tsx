@@ -45,17 +45,12 @@ type Props = {
   onMinCellChange: (n: number) => void;
   maxCell: number;
   onMaxCellChange: (n: number) => void;
-  /** The device's override of the deck's overflow policy; null follows the
-   * deck (ADR-0011). */
+  /** The device's override of the deck's overflow policy; null follows the deck. */
   overflow: OverflowPreference;
   onOverflowChange: (next: OverflowPreference) => void;
   /** What the active deck asks for, shown so "Follow deck" isn't opaque. */
   deckOverflow: "clip" | "shrink-to-fit";
-  /** Open the in-app explainer for the sizing controls below (ADR-0011). */
   onOpenHelp?: () => void;
-  /** Open the deck editor. The editor's launch point moved out of the
-   * always-on bottom chrome into Settings — editing is occasional, so the
-   * button doesn't need to occupy the crowded bottom bar full-time. */
   onOpenEditor?: () => void;
   jogWidth: number;
   onJogWidthChange: (n: number) => void;
@@ -63,9 +58,7 @@ type Props = {
   onBottomScaleChange: (n: number) => void;
   labelScale: number;
   onLabelScaleChange: (n: number) => void;
-  /** True when a password is stored, so the log-out control is worth showing. */
   canDeauthenticate?: boolean;
-  /** Forget the stored password and drop back to the gate. */
   onDeauthenticate?: () => void;
   largerControls: boolean;
   onLargerControlsChange: (v: boolean) => void;
@@ -84,9 +77,6 @@ type Health = {
   desktop?: string;
 };
 
-/** Editable client settings (scroll tuning) plus a read-only diagnostics
- * dump. State for the editable half lives one level up in ``App`` so the
- * jogstrip widgets and the settings UI see the same values live. */
 export function Settings({
   deck,
   status,
@@ -228,9 +218,7 @@ export function Settings({
 
       <h2 className="settings-title settings-title-sub">Display</h2>
       <div className="settings-controls">
-        {/* The cell-size band (ADR-0011). Cell size is derived from the
-            viewport, so these two don't set it — the floor decides how many
-            buttons are visible, the cap stops a sparse deck from ballooning. */}
+        {/* Cell size is derived from the viewport (ADR-0011); these only bound it. */}
         <div className="settings-control">
           <span className="settings-control-label">Min button size</span>
           <input
@@ -263,9 +251,7 @@ export function Settings({
             {maxCell}px
           </span>
         </div>
-        {/* The one sizing decision that is both a deck concern and a device
-            concern (ADR-0011), so both get a say: the deck ships a default
-            and this overrides it. "Follow deck" clears the override. */}
+        {/* Both deck and device get a say (ADR-0011): the deck sets a default, this overrides it. */}
         <div className="settings-control settings-control-choice">
           <span className="settings-control-label">When there&rsquo;s no room</span>
           <div className="settings-choice" role="group" aria-label="When there's no room">
@@ -430,9 +416,7 @@ function SettingToggle({
   );
 }
 
-/** ``true`` when the page is running as an installed PWA. Covers both the
- * standard ``display-mode: standalone`` media query (Chrome, Edge, modern
- * Safari) and iOS Safari's legacy ``navigator.standalone`` flag. */
+/** iOS Safari reports an installed PWA only via the legacy ``navigator.standalone``. */
 function useStandaloneMode(): boolean {
   return useMemo(() => {
     if (typeof window === "undefined") return false;
@@ -455,10 +439,6 @@ function useViewportSize(): [number, number] {
   return size;
 }
 
-/** One-shot fetch of the daemon's ``/health`` when the settings panel
- * mounts. The response carries hostname / OS / desktop-env identity that
- * the browser can't discover on its own. Failures fall through silently:
- * the settings panel just shows ``…`` for those rows. */
 function useDaemonHealth(): Health | null {
   const [health, setHealth] = useState<Health | null>(null);
   useEffect(() => {
@@ -470,7 +450,7 @@ function useDaemonHealth(): Health | null {
         const body = (await r.json()) as Health;
         if (!cancelled) setHealth(body);
       } catch {
-        // Network or CORS error — leave the placeholder rows blank.
+        // Unreachable daemon: the rows stay blank.
       }
     })();
     return () => {
@@ -480,11 +460,7 @@ function useDaemonHealth(): Health | null {
   return health;
 }
 
-/** Resolve an HTTP URL for a daemon endpoint. Same-origin by default —
- * ``vite.config.ts`` proxies ``/health`` to the daemon during dev, and the
- * daemon serves it directly when the built client is loaded via
- * --client-dist. The ``VITE_DECKD_WS`` env override lets a caller point
- * at an off-origin daemon; the http host is derived from the ws URL. */
+/** Same-origin unless ``VITE_DECKD_WS`` points at an off-origin daemon. */
 function daemonHttpUrl(path: string): string {
   const env = ((import.meta.env.VITE_DECKD_WS ?? "") as string).trim();
   if (env) {
@@ -493,7 +469,7 @@ function daemonHttpUrl(path: string): string {
       const proto = ws.protocol === "wss:" ? "https:" : "http:";
       return `${proto}//${ws.host}${path}`;
     } catch {
-      // fall through to same-origin resolution
+      // Malformed override: fall back to same-origin.
     }
   }
   return new URL(path, window.location.href).toString();

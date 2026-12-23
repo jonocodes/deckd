@@ -1,20 +1,9 @@
-// Contract test for the KWin focus/window bridge (#31, #133).
+// Contract test for the KWin focus/window bridge.
 //
-// The KWin script runs inside KWin's QJSEngine, which — unlike GNOME's GJS —
-// has NO ES module loader, so the script can't be split into an importable
-// pure module the way the GNOME extension factors out wire-shape.js. Instead
-// we test the REAL packaging/kwin-script/.../main.js by evaluating it in a
-// node:vm sandbox that supplies fakes for the KWin globals it touches
-// (workspace, callDBus, QTimer, console), then assert on:
-//   * the initial UpdateActiveWindow + UpdateWindowList pushes,
-//   * the per-window enumeration wire shape (matches the GNOME window shape),
-//   * the taskbar/resourceClass filter (panels excluded),
-//   * most-recently-used ordering (focused first, then topmost first),
-//   * the QTimer raise poll: a DrainPendingRaises reply activates the
-//     matching window via workspace.activeWindow.
-//
-// This is the KDE counterpart of scripts/test_focus_wire_shape.mjs and runs
-// in the same `just test` step — no compositor required.
+// KWin's QJSEngine has no ES module loader, so main.js can't be split into an
+// importable pure module the way the GNOME extension factors out
+// wire-shape.js. Instead the real script is evaluated in a node:vm sandbox
+// with fakes for the KWin globals it touches.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -24,8 +13,6 @@ const SOURCE = fs.readFileSync(
   new URL("../packaging/kwin-script/deckd-focus/contents/code/main.js", import.meta.url),
   "utf8",
 );
-
-// --- KWin global fakes ---------------------------------------------------
 
 function makeSignal() {
   const handlers = [];
@@ -53,8 +40,6 @@ function fakeWindow(id, resourceClass, caption, opts = {}) {
   };
 }
 
-// Build the sandbox and evaluate main.js in it. Returns handles for driving
-// signals and inspecting captured D-Bus traffic.
 function loadBridge(windows, activeIndex, stackingOrder = undefined) {
   const dbusPushes = []; // {method, payload}
   let pendingRaiseReply = "[]";
@@ -115,8 +100,6 @@ function loadBridge(windows, activeIndex, stackingOrder = undefined) {
     lastPush: (method) => [...dbusPushes].reverse().find((c) => c.method === method),
   };
 }
-
-// --- Fixtures ------------------------------------------------------------
 
 const dolphin = fakeWindow("w-dolphin", "dolphin", "Dolphin — Home", {
   desktopFileName: "org.kde.dolphin",
@@ -195,7 +178,7 @@ assert.deepEqual(
   "windowActivated re-pushes the list, now focused-first on dolphin",
 );
 
-// --- 4b. After the focused window, topmost first (#233) ------------------
+// --- 4b. After the focused window, topmost first --------------------------
 
 // Two Firefox windows: A stacked above B (used more recently), a terminal
 // focused. windowList() is creation order (B first), so only stacking

@@ -1,9 +1,6 @@
 import { BarChart3, Gauge, MousePointerClick, Square } from "lucide-react";
 
-/** Widget kinds the palette can insert (#89): the v1 field-editable kinds
- * plus ``blank`` (the ADR-0010 gap primitive). The media family is
- * deliberately excluded — media widgets are opaque placeholders,
- * reorder/delete only, never insertable. */
+/** Media kinds are excluded: the editor can only reorder or delete them. */
 export type PaletteKind = "button" | "meter" | "stats" | "blank";
 
 const ITEMS: {

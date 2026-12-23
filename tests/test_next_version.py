@@ -1,4 +1,3 @@
-"""Tests for scripts/next_version.py — the next CalVer release tag (ADR-0013)."""
 from __future__ import annotations
 
 import importlib.util

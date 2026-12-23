@@ -1,15 +1,7 @@
 import { useEffect, useRef } from "react";
 
-/** Hold a Screen Wake Lock sentinel while ``enabled`` is true and the tab
- * is visible. Browsers auto-release the sentinel when the tab is hidden,
- * so we watch ``visibilitychange`` and re-acquire on the way back to
- * visible. All failures (unsupported browser, permission denied, iOS
- * quirks) are logged and swallowed — the surface must still work; it
- * just may sleep.
- *
- * The caller combines its own signals into ``enabled`` (typical shape:
- * user setting × socket-open). The hook doesn't inspect socket state or
- * user preference on its own — one clean seam. */
+/** Browsers release the lock when the tab hides, so it is re-acquired on
+ * visibility. Failures are logged and swallowed: the screen may just sleep. */
 export function useWakeLock(enabled: boolean): void {
   const sentinelRef = useRef<WakeLockSentinel | null>(null);
 
@@ -19,8 +11,7 @@ export function useWakeLock(enabled: boolean): void {
       return;
     }
     if (typeof navigator === "undefined" || !navigator.wakeLock) {
-      // Feature unsupported (older Android WebView, non-secure context).
-      // Log once so it's discoverable from devtools without spamming.
+      // Older Android WebView, or a non-secure context.
       console.info("[wake lock] navigator.wakeLock unavailable; screen may sleep");
       return;
     }
@@ -29,7 +20,7 @@ export function useWakeLock(enabled: boolean): void {
 
     const acquire = async () => {
       if (cancelled) return;
-      if (document.hidden) return; // Sentinel request rejects while hidden.
+      if (document.hidden) return; // The request rejects while hidden.
       if (sentinelRef.current) return;
       try {
         const sentinel = await navigator.wakeLock.request("screen");
@@ -38,10 +29,8 @@ export function useWakeLock(enabled: boolean): void {
           return;
         }
         sentinelRef.current = sentinel;
-        // The sentinel emits "release" when the browser drops the lock
-        // (tab hidden, screen off, OS pressure). Clear our ref so a later
-        // visibility change re-acquires cleanly instead of thinking a
-        // stale sentinel is still live.
+        // The browser can drop the lock itself (screen off, OS pressure);
+        // forget it so the next visibility change re-acquires.
         sentinel.addEventListener("release", () => {
           if (sentinelRef.current === sentinel) sentinelRef.current = null;
         });
@@ -52,9 +41,7 @@ export function useWakeLock(enabled: boolean): void {
 
     const onVisibility = () => {
       if (document.hidden) {
-        // Browsers auto-release on hidden anyway, but call release()
-        // explicitly so the spec's "released on hidden" wording holds
-        // even on any non-conforming implementation.
+        // Browsers release on hidden anyway; this covers non-conforming ones.
         dropSentinel();
       } else {
         void acquire();

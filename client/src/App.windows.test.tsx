@@ -1,26 +1,3 @@
-/** Running-windows chrome view (issues #120 / #126).
- *
- * Covers the three observable contracts:
- *  1. The deck-grid icon renders in the bottom chrome strip next to
- *     the editor button, always rendered regardless of platform
- *     capability (decision 8 — affordance stays discoverable).
- *  2. A first click opens the view (active class + ``select_view:
- *     "windows"`` on the wire); a second click closes it (active
- *     class gone + ``clear_view`` on the wire). Mirrors the media
- *     browser / editor button handshake exactly.
- *  3. While the view is open, the surface renders the windows-list
- *     component instead of the focused-app deck. Three shapes:
- *     - No ``running_windows`` frame yet → "unsupported on this
- *       platform" empty state (decision 8).
- *     - Empty snapshot → "no running programs" message.
- *     - Non-empty snapshot → one row per window, label visible,
- *       ``icon`` riding when present, muted generic window glyph
- *       when ``icon`` is null (supersedes decision 6).
- *
- * The socket is mocked so the test owns the wire surface — we can
- * assert exactly which client message landed in ``send`` and push
- * synthetic ``running_windows`` frames without spinning up a daemon.
- */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -178,10 +155,6 @@ describe("App — running windows chrome view", () => {
   it("focus restoration returns to the running-programs button when the view closes", async () => {
     openRunningPrograms();
     const button = screen.getByRole("button", { name: "running programs" });
-    // Press Escape — the global handler should revert to the deck
-    // view and hand focus back to the chrome button that opened the
-    // overlay (issue #60, AC #5 — same pattern as the editor and
-    // now-playing view).
     fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => expect(button.className).not.toContain("chrome-btn-active"));
     expect(send).toHaveBeenCalledWith({ type: "clear_view" });

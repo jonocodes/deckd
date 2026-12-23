@@ -1,4 +1,3 @@
-"""Tests for the shared-password store (issue #16, daemon/deckd/auth.py)."""
 from __future__ import annotations
 
 import os
@@ -15,18 +14,12 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
-# ---------------------------------------------------------------------------
-# Generation on first start
-# ---------------------------------------------------------------------------
-
-
 def test_generates_password_file_when_absent(tmp_path: Path) -> None:
     path = tmp_path / "deckd" / "password"
     pw = auth.load_or_create_password(path)
 
     assert path.is_file()
     assert _mode(path) == 0o640
-    # 32 chars from [a-zA-Z0-9], and what we return matches the file.
     assert len(pw) == auth.PASSWORD_LENGTH
     assert all(c in (string.ascii_letters + string.digits) for c in pw)
     assert path.read_text(encoding="utf-8").strip() == pw
@@ -50,11 +43,6 @@ def test_generated_passwords_are_random(tmp_path: Path) -> None:
     assert a != b
 
 
-# ---------------------------------------------------------------------------
-# Pre-existing file is respected verbatim
-# ---------------------------------------------------------------------------
-
-
 def test_preexisting_password_respected_verbatim(tmp_path: Path) -> None:
     path = tmp_path / "password"
     path.write_text("hunter2trailing-newline-stripped\n", encoding="utf-8")
@@ -64,17 +52,11 @@ def test_preexisting_password_respected_verbatim(tmp_path: Path) -> None:
 
 
 def test_preexisting_stricter_perms_allowed(tmp_path: Path) -> None:
-    """0600 is stricter than 0640 — accepted, not rejected."""
     path = tmp_path / "password"
     path.write_text("secret\n", encoding="utf-8")
     os.chmod(path, 0o600)
 
     assert auth.load_or_create_password(path) == "secret"
-
-
-# ---------------------------------------------------------------------------
-# Refuse to start on bad files
-# ---------------------------------------------------------------------------
 
 
 def test_refuses_overpermissive_file(tmp_path: Path) -> None:

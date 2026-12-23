@@ -127,9 +127,8 @@ async def test_media_unavailable_state_crosses_websocket_boundary(tmp_path: Path
 
 
 async def test_pinned_deck_media_widget_gets_state_commands_and_art(tmp_path: Path) -> None:
-    """A ``?deck=`` pin to a deck with a media widget, while focus sits on a
-    deck without one: the widget must be polled, its commands must land, and
-    its art must be served — all resolved against the pinned deck."""
+    """Focus sits on a deck without a media widget; everything resolves against
+    the pinned deck."""
     import aiohttp
 
     class ArtMediaManager(FakeMediaManager):

@@ -14,8 +14,6 @@ const KEY_UP = 103;
 const KEY_LEFT = 105;
 
 async function enterManualControl(page: Page) {
-  // The manual-control toggle is an icon-only chrome button; it exposes its
-  // accessible name via aria-label rather than visible text.
   await page.getByRole("button", { name: "manual control" }).click();
   await page.locator(".manual-control").waitFor();
 }
@@ -196,9 +194,8 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
     const trackpad = page.locator(".trackpad");
     const box = await trackpad.boundingBox();
     if (!box) throw new Error("no trackpad bounding box");
-    // A single-finger drag across the trackpad. We don't have a fake key
-    // sink for pad events; this only asserts the merged view's surface
-    // exists and accepts pointer input without throwing.
+    // There's no fake sink for pad events; this only checks the surface
+    // accepts pointer input.
     await page.mouse.move(box.x + 50, box.y + 50);
     await page.mouse.down();
     await page.mouse.move(box.x + 200, box.y + 50, { steps: 10 });

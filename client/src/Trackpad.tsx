@@ -5,20 +5,14 @@ type Props = {
   onPad: (dx: number, dy: number) => void;
   onTap: (fingers: number) => void;
   onDrag: (state: "start" | "end") => void;
-  /** Multiplier applied to raw pointer deltas before they're accumulated
-   * and sent to the daemon. 1.0 is raw (1 CSS pixel = 1 uinput unit). */
+  /** 1.0 is raw: 1 CSS pixel = 1 uinput unit. */
   sensitivity: number;
 };
 
 const TAP_MAX_MS = 250;
 const TAP_MAX_PX = 10;
 const DOUBLE_TAP_WINDOW_MS = 400;
-/** uinput REL units per arrow-key tap (issue #60). Picked to match
- * a single pixel at sensitivity = 1, so a single key press moves the
- * cursor one CSS pixel — the same rate a one-finger touch produces
- * at the lowest sensitivity. */
 const KEY_STEP = 1;
-/** 16x jump for Page Up / Page Down; matches a small swipe on touch. */
 const BIG_STEP = 16;
 const REPEAT_DELAY_MS = 250;
 const REPEAT_INTERVAL_MS = 50;
@@ -32,27 +26,13 @@ type PointerState = {
   moved: boolean;
 };
 
-/** Trackpad surface. Detects three gestures client-side and forwards them
- * to the daemon as ``pad`` / ``pad_tap`` / ``pad_drag`` messages:
+/** Gestures are detected client-side. Tap-and-a-half (tap, then quickly
+ * touch and drag) holds a ``pad_drag`` until lift.
  *
- *   - Finger drag → ``pad`` (dx/dy at pointermove cadence)
- *   - Single-finger tap → ``pad_tap`` fingers=1  (left click)
- *   - Two-finger tap → ``pad_tap`` fingers=2  (right click)
- *   - Tap-and-a-half (tap, then quickly touch and drag) → ``pad_drag`` start,
- *     pad deltas while dragging, ``pad_drag`` end on lift
- *   - **Keyboard** (issue #60, AC #6): while focused, arrow keys
- *     produce small ``pad`` deltas; Page Up / Page Down / numpad
- *     diagonals produce larger jumps; Space / Enter fires a single
- *     ``pad_tap`` (left click). Same rhythm as the touch surface so
- *     a keyboard user can drive the cursor without leaving the keys.
- *
- * All state is held in refs so React re-renders never touch the pointer hot
- * path. Pointer capture is set per-pointer so a
- * finger sliding off the trackpad still reports moves.
- */
+ * State lives in refs so re-renders never touch the pointer hot path, and
+ * pointer capture keeps a finger that slides off the pad reporting moves. */
 export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
-  // Snapshot into a ref so mid-gesture setting changes take effect on the
-  // next pointermove without stale-closure risk (same pattern as JogStrip).
+  // Mid-gesture setting changes take effect on the next move, without a stale closure.
   const sensRef = useRef(sensitivity);
   sensRef.current = sensitivity;
   const pointers = useRef<Map<number, PointerState>>(new Map());
@@ -60,16 +40,10 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
   const lastTapAt = useRef(0);
   const dragLocked = useRef(false);
   const dragPointerId = useRef<number | null>(null);
-  // Subpixel accumulators: pointermove hands us fractional deltas
-  // (e.g. 3.33px per frame at 60fps). uinput REL_X/REL_Y takes integers,
-  // and the wire schema (PadMessage) declares dx/dy as int, so we truncate
-  // to whole pixels and carry the remainder into the next frame — same
-  // pattern JogStrip uses for scroll deltas.
+  // pointermove deltas are fractional but uinput REL_X/REL_Y (and PadMessage)
+  // take ints, so the remainder carries into the next frame.
   const pendingDx = useRef(0);
   const pendingDy = useRef(0);
-  // Held-key auto-repeat. ``repeatDir`` is a {dx, dy} pair so a held
-  // Up+Right combination emits diagonal deltas, mirroring the touch
-  // multi-pointer case.
   const repeatTimer = useRef<number | null>(null);
   const repeatDir = useRef<{ dx: number; dy: number } | null>(null);
 
@@ -96,13 +70,6 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
     repeatDir.current = null;
   };
 
-  // Keyboard alternative to the pointer gestures (issue #60, AC
-  // #6). Maps arrow keys + numpad to REL deltas; Space / Enter
-  // fires a single left-click ``pad_tap``. The handler is added
-  // to the trackpad div via ``onKeyDown`` so the trackpad has to
-  // be focused (it is — ``tabIndex={0}``) before keys land. The
-  // ``page up / page down`` keys produce larger jumps; holding any
-  // key auto-repeats like a held touch-and-drag.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     let dx = 0;
     let dy = 0;
@@ -150,8 +117,7 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
         break;
       case "Home":
         e.preventDefault();
-        // Big relative jump to the top-left of the screen; daemon
-        // handles it the same way a big touch swipe would.
+        // Relative jumps far enough to pin the cursor to a screen corner.
         onPad(-10000, -10000);
         return;
       case "End":
@@ -171,10 +137,8 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
     const fdx = Math.round(dx * step);
     const fdy = Math.round(dy * step);
     if (fdx !== 0 || fdy !== 0) onPad(fdx, fdy);
-    // Auto-repeat if the user holds the key. We key the repeat
-    // off the (dx, dy) pair so a held ArrowUp+ArrowRight combo
-    // emits diagonal deltas rather than switching back and forth
-    // between two repeat timers.
+    // OS key repeat fires keydown again with the same direction, which
+    // mustn't restart the timer.
     const dir = { dx, dy };
     if (
       repeatTimer.current === null ||
@@ -213,8 +177,7 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
         e.currentTarget.setPointerCapture(e.pointerId);
         const now = e.timeStamp;
 
-        // Tap-and-a-half: a second touch that arrives inside the double-tap
-        // window while no other fingers are down promotes to a drag lock.
+        // Tap-and-a-half: a touch inside the double-tap window promotes to a drag lock.
         if (
           pointers.current.size === 0 &&
           !dragLocked.current &&
@@ -251,10 +214,7 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
           p.moved = true;
         }
 
-        // Move the cursor when: (a) we're in an explicit drag lock and this
-        // is the drag pointer, or (b) there's a single pointer down (a plain
-        // one-finger drag). A second finger present suppresses movement so
-        // pinching / two-finger idling doesn't jitter the cursor.
+        // A second finger suppresses movement so pinching doesn't jitter the cursor.
         const routeMove =
           dragLocked.current
             ? e.pointerId === dragPointerId.current
@@ -286,8 +246,7 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
           e.timeStamp - p.startT < TAP_MAX_MS && !p.moved;
 
         if (pointers.current.size === 0) {
-          // Exactly two: right-click. Three-or-more is a stray fifth-finger
-          // touch during a gesture and should not fire anything.
+          // Three or more fingers is a stray touch during a gesture: fire nothing.
           if (isTap && maxFingers.current === 2) {
             onTap(2);
           } else if (isTap && maxFingers.current === 1) {
@@ -307,8 +266,7 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
           onDrag("end");
         }
         if (pointers.current.size === 0) {
-          // Cancel invalidates any pending tap-and-a-half promotion so a
-          // subsequent touch doesn't accidentally drag-lock.
+          // So the next touch doesn't accidentally drag-lock.
           lastTapAt.current = 0;
           resetGesture();
         }

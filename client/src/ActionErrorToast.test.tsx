@@ -1,10 +1,4 @@
-/** Toast for an action the OS refused (issue #196).
- *
- * The daemon answers a key press macOS blocked (missing Accessibility or
- * Automation) with an ``action_error`` frame; the toast shows its message
- * right away. The banner carries the fix steps, so the toast only says what
- * happened and can be dismissed.
- */
+// The health banner carries the fix steps, so the toast only says what happened.
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActionErrorToast } from "./ActionErrorToast";

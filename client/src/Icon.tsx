@@ -4,23 +4,8 @@ import type { LucideIcon } from "lucide-react";
 import type { Icon as IconRef } from "./protocol";
 import { desktopIconUrl, loadSimpleIcons } from "./icons";
 
-/** Renders a widget ``{source, name}`` icon reference by dispatching on
- * ``source`` to a bundled icon set (ADR-0006). The registry of known
- * sources lives here, in the client; an unknown source or an unresolved
- * name renders a visible placeholder rather than failing.
- *
- * Bundle strategy: Lucide (UI glyphs, on most buttons) is bundled whole so
- * it renders synchronously. Simple Icons (brand logos, ~3450 icons, only
- * occasionally used) is loaded lazily as a single on-demand chunk the first
- * time a deck references one — so its weight is never paid unless a brand
- * logo is actually used.
- *
- * ``desktop`` (issue #187, opt-in) is the host app's own full-colour icon,
- * served by the daemon as an image — it does not inherit ``currentColor``. */
-
 const lucideByName = lucideIcons as Record<string, LucideIcon>;
 
-/** kebab-case (``arrow-left``) -> Lucide's PascalCase map key (``ArrowLeft``). */
 function toPascal(name: string): string {
   return name
     .split("-")
@@ -41,14 +26,9 @@ function MissingIcon({ icon, className }: { icon: IconRef; className?: string })
   );
 }
 
-/** Brand-logo path rendered from the lazily-loaded Simple Icons set. Shows an
- * empty box while the chunk loads, and the miss placeholder if the slug is
- * unknown once loaded. */
 function SimpleBrandIcon({ icon, className }: { icon: IconRef; className?: string }) {
-  // Resolution is keyed by the name it was resolved for, so a name change is
-  // detectable as "not yet resolved" without a synchronous reset in the
-  // effect (which would trigger a cascading render). ``path: null`` once
-  // resolved means the slug is unknown.
+  // Keyed by name so a name change reads as unresolved without a synchronous
+  // reset in the effect (which would cascade a render).
   const [resolved, setResolved] = useState<{ name: string; path: string | null } | null>(null);
 
   useEffect(() => {
@@ -63,8 +43,6 @@ function SimpleBrandIcon({ icon, className }: { icon: IconRef; className?: strin
     };
   }, [icon.name]);
 
-  // Loading, or resolving a newly-changed name: reserve the slot without a
-  // flash of the previous logo or the placeholder.
   if (!resolved || resolved.name !== icon.name) {
     return <span className={className} aria-hidden />;
   }
@@ -78,9 +56,6 @@ function SimpleBrandIcon({ icon, className }: { icon: IconRef; className?: strin
   return <MissingIcon icon={icon} className={className} />;
 }
 
-/** A host app's own icon (``source: desktop``), served by the daemon from the
- * host's icon theme. Falls back to the miss placeholder when the id doesn't
- * resolve — e.g. a deck copied to a machine without that app installed. */
 function DesktopAppIcon({ icon, className }: { icon: IconRef; className?: string }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <MissingIcon icon={icon} className={className} />;

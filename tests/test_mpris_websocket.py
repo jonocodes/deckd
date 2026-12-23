@@ -9,10 +9,8 @@ from typing import Any
 import websockets
 from aiohttp.test_utils import TestServer
 
-# Reuse the elaborate ``FakeDbusBus`` from the sibling test module.
-# The tests dir has no ``__init__.py`` so a plain
-# ``from test_mpris_dbus import ...`` would not resolve; same trick
-# ``conftest.py`` uses for the daemon package.
+# tests/ has no ``__init__.py``; this makes ``test_mpris_dbus``'s
+# ``FakeDbusBus`` importable.
 sys.path.insert(0, str(Path(__file__).parent))
 
 from conftest import make_test_server, requires_dbus
@@ -69,9 +67,6 @@ widgets:
 
 
 async def test_mpris_seek_value_crosses_websocket_boundary(tmp_path: Path) -> None:
-    """The scrubber's value-bearing ``seek`` (#228) reaches the MPRIS
-    backend with its absolute seconds intact — the MPRIS path used to drop
-    ``value``."""
     (tmp_path / "default.yaml").write_text(
         """
 match: [default]
@@ -110,12 +105,8 @@ widgets:
 async def test_mpris_rows_flow_when_browser_is_a_non_current_view(
     tmp_path: Path,
 ) -> None:
-    """The pump must broadcast MPRIS rows even when the ``nowplaying``
-    widget lives only in a chrome-view deck that is *not* the focused
-    app's current deck — the real-world shape, where a client pins the
-    ``mpris`` view while some other app (e.g. VLC) is focused. Regression:
-    gating on ``_current_deck`` starved the pump and left the browser
-    empty against a live daemon even though players were discovered."""
+    """The real-world shape: a client pins the ``mpris`` view while some
+    other app is focused."""
     # Current/default deck has no nowplaying widget...
     (tmp_path / "default.yaml").write_text(
         """
@@ -156,11 +147,8 @@ widgets:
 async def test_late_session_receives_current_players_via_snapshot(
     tmp_path: Path,
 ) -> None:
-    """A session that connects *after* the pump has already broadcast the
-    players must still receive them. The pump only broadcasts on change
-    against a global cache, and MPRIS state is static while a track plays,
-    so without a per-connect snapshot the second client (a reload, a
-    second phone) would show "no players detected" forever. Regression."""
+    """The pump only broadcasts on change and MPRIS state is static while a
+    track plays, so a late client depends on the connect-time snapshot."""
     (tmp_path / "default.yaml").write_text(
         """
 match: [default]
@@ -202,16 +190,8 @@ async def _boot_mpris_websocket(
     tmp_path: Path,
     bus: FakeDbusBus,
 ) -> tuple[TestServer, "Server", FakeDbusBus]:
-    """Stand up a real daemon + WebSocket fronted by ``bus``.
-
-    Used by the round-trip tests below to share the deck, bus
-    factory, server boot, and teardown plumbing. Returns the
-    ``TestServer`` (so the caller can connect), the ``Server`` (so it
-    can drive the pump), and the ``bus`` (so the test can read
-    recorded calls after the fact). The deck declares a single
-    ``nowplaying`` widget so the server wires a real
-    :class:`DbusMprisBackend`.
-    """
+    """The deck's single ``nowplaying`` widget makes the server wire a real
+    :class:`DbusMprisBackend` on ``bus``."""
     (tmp_path / "default.yaml").write_text(
         """
 match: [default]
@@ -235,9 +215,8 @@ widgets:
 
 @requires_dbus
 async def test_control_flags_cross_websocket(tmp_path: Path) -> None:
-    """``CanControl`` / ``CanPlay`` / ``CanPause`` (issue #232) reach the
-    browser's ``media_state`` verbatim, and an unreported flag arrives as
-    ``null`` (unknown, which the client keeps live)."""
+    """An unreported flag arrives as ``null`` (unknown), which the client
+    keeps live."""
     bus = FakeDbusBus()
     bus.set_player_properties(
         "org.mpris.MediaPlayer2.kiosk",
@@ -272,13 +251,6 @@ async def test_control_flags_cross_websocket(tmp_path: Path) -> None:
 
 @requires_dbus
 async def test_dbus_mpris_round_trips_across_websocket(tmp_path: Path) -> None:
-    """End-to-end check (issue #52 acceptance criterion 7): the full
-    ``DbusMprisBackend`` -> server pump -> WebSocket flow, driven by a
-    fake D-Bus bus that records method calls and lets the test push
-    signals. Names are seeded on the fake bus's synthetic
-    ``ListNames`` reply; commands from the client arrive at the
-    backend via ``media_command`` messages and translate into the
-    right D-Bus method call."""
     bus = FakeDbusBus()
     bus.set_player_properties(
         "org.mpris.MediaPlayer2.vlc",
@@ -298,7 +270,6 @@ async def test_dbus_mpris_round_trips_across_websocket(tmp_path: Path) -> None:
             ids = {message["id"] for message in received if message["type"] == "media_state"}
             assert ids == {"mpris.vlc", "mpris.spotify"}
 
-            # Client-side click: pause Spotify.
             await ws.send(
                 json.dumps(
                     {
@@ -311,8 +282,6 @@ async def test_dbus_mpris_round_trips_across_websocket(tmp_path: Path) -> None:
             # Pump loop sleeps 1s; let the dispatch settle.
             await asyncio.sleep(0.1)
 
-        # The bus recorded the dispatch with the right destination +
-        # method.
         playlist_calls = [
             c
             for c in bus.calls
@@ -327,17 +296,6 @@ async def test_dbus_mpris_round_trips_across_websocket(tmp_path: Path) -> None:
 
 @requires_dbus
 async def test_all_browser_commands_round_trip_through_dbus(tmp_path: Path) -> None:
-    """End-to-end check (issue #54 acceptance criterion 4): every browser
-    command — ``play-pause``, ``next``, ``previous``, ``seek-back``,
-    ``seek-forward`` — issued over a real
-    WebSocket lands as the right D-Bus method on the right bus name.
-
-    The seam is the WebSocket -> dispatch -> MprisBackend -> D-Bus
-    boundary; nothing inside that chain is mocked beyond the bus
-    itself. Together with :func:`test_dbus_mpris_round_trips_across_websocket`
-    this is the WebSocket integration test the spec asks for: one
-    command is enough to prove the round trip; all five is enough to
-    prove the per-command dispatch table."""
     bus = FakeDbusBus()
     bus.set_player_properties(
         "org.mpris.MediaPlayer2.vlc",
@@ -367,8 +325,6 @@ async def test_all_browser_commands_round_trip_through_dbus(tmp_path: Path) -> N
         await server.stop()
         await test_server.close()
 
-    # The bus saw exactly one call per command, all on the Player
-    # interface, all targeting the vlc row's bus name.
     player_calls = [
         c
         for c in bus.calls
@@ -387,8 +343,6 @@ async def test_all_browser_commands_round_trip_through_dbus(tmp_path: Path) -> N
 
 
 async def _recv_media_state(ws: Any, row_id: str, timeout: float = 3.0) -> dict[str, Any]:
-    """Read frames until the next ``media_state`` for ``row_id``, skipping
-    everything else (``chrome_media`` frames, other rows)."""
 
     async def _loop() -> dict[str, Any]:
         while True:
@@ -402,11 +356,8 @@ async def _recv_media_state(ws: Any, row_id: str, timeout: float = 3.0) -> dict[
 async def test_vanished_player_broadcasts_an_unavailable_tombstone(
     tmp_path: Path,
 ) -> None:
-    """A player that leaves the bus must reach the client as a
-    ``media_state`` with ``available: false`` for its row (issue #227
-    review): without a removal frame the client keeps the dead row — and
-    an open expanded player — forever, since the pump only broadcasts
-    rows that are still on the bus."""
+    """The pump only broadcasts rows still on the bus, so without this frame
+    the client would keep the dead row (and an open expanded player)."""
     (tmp_path / "default.yaml").write_text(
         """
 match: [default]
@@ -446,9 +397,6 @@ widgets:
 
 @requires_dbus
 async def test_name_owner_changed_removal_reaches_the_client(tmp_path: Path) -> None:
-    """The real backend end to end: a ``NameOwnerChanged`` pure removal
-    (the player quit) produces the ``available: false`` frame for that
-    row, and the surviving row stays."""
     bus = FakeDbusBus()
     bus.set_player_properties(
         "org.mpris.MediaPlayer2.vlc",

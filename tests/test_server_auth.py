@@ -1,11 +1,5 @@
-"""Shared-password auth at the WS + HTTP boundary (issue #16).
-
-The model is deliberately simple: when a password is configured, EVERY
-WebSocket and HTTP control connection must present it — there is no
-source-address (loopback) exemption. The password rides in the ``hello``
-frame / the ``X-Deckd-Password`` header, so this stays correct behind any
-proxy. ``--no-auth`` (password=None) turns it off entirely.
-"""
+"""No loopback exemption: with a password set, every WebSocket and HTTP control
+connection must present it, so auth stays correct behind any proxy."""
 from __future__ import annotations
 
 import asyncio
@@ -41,21 +35,14 @@ async def _recv(ws, timeout: float = 2.0) -> dict:
     return json.loads(await asyncio.wait_for(ws.recv(), timeout=timeout))
 
 
-# ---------------------------------------------------------------------------
-# WebSocket
-# ---------------------------------------------------------------------------
-
-
 async def test_ws_without_password_rejected() -> None:
     async with _serve(password=PASSWORD) as (port, _):
         async with websockets.connect(f"ws://127.0.0.1:{port}/ws") as ws:
             await ws.send(json.dumps({"type": "hello", "client": "web"}))
             assert await _recv(ws) == {"type": "error", "reason": "unauthorized"}
-            # The rejection also closes with a dedicated code (4401) that the
-            # client keys off, because browsers can drop the data frame above
-            # when it's coalesced with the close. Client and daemon must agree
-            # on 4401 (see socket.ts UNAUTHORIZED_CLOSE_CODE); assert it here so
-            # the two can't silently drift.
+            # Browsers can drop the error frame when it's coalesced with the
+            # close, so the client keys off 4401 (socket.ts
+            # UNAUTHORIZED_CLOSE_CODE); the two must agree.
             with pytest.raises(websockets.ConnectionClosed) as excinfo:
                 await _recv(ws)
             assert excinfo.value.rcvd.code == 4401
@@ -84,7 +71,6 @@ async def test_ws_with_correct_password_accepted() -> None:
 
 
 async def test_ws_no_auth_configured_needs_no_password() -> None:
-    """With --no-auth (password=None) the hello need carry nothing."""
     async with _serve(password=None) as (port, _):
         async with websockets.connect(f"ws://127.0.0.1:{port}/ws") as ws:
             await ws.send(json.dumps({"type": "hello", "client": "web"}))
@@ -93,8 +79,8 @@ async def test_ws_no_auth_configured_needs_no_password() -> None:
 
 
 async def test_ws_demo_pin_applies_on_authenticated_hello() -> None:
-    """The auth path consumes the hello, so the ``?deck=`` demo pin is applied
-    from it before the initial push — the first frame is already the pin."""
+    """The auth path consumes the hello, so the pin must be applied from it
+    before the initial push."""
     async with _serve(password=PASSWORD) as (port, _):
         async with websockets.connect(f"ws://127.0.0.1:{port}/ws") as ws:
             await ws.send(
@@ -110,11 +96,6 @@ async def test_ws_demo_pin_applies_on_authenticated_hello() -> None:
             deck = await _recv(ws)
             assert deck["app"] == "firefox"
             assert "back" in [w["id"] for w in deck["widgets"]]
-
-
-# ---------------------------------------------------------------------------
-# HTTP control endpoints
-# ---------------------------------------------------------------------------
 
 
 async def test_http_without_password_is_401() -> None:
@@ -154,18 +135,12 @@ async def test_http_no_auth_configured_needs_no_password() -> None:
 
 
 async def test_health_is_open_even_with_auth_on() -> None:
-    """/health is the one endpoint left unauthenticated (read-only)."""
     async with _serve(password=PASSWORD) as (port, _):
         async with aiohttp.ClientSession() as http:
             async with http.get(f"http://127.0.0.1:{port}/health") as r:
                 assert r.status == 200
                 body = await r.json()
     assert body["ok"] is True
-
-
-# ---------------------------------------------------------------------------
-# The password value must never appear in post-startup logs.
-# ---------------------------------------------------------------------------
 
 
 async def test_password_value_never_logged_after_startup(caplog) -> None:

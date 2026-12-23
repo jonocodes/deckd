@@ -1,9 +1,3 @@
-"""Tests for the macOS app-bundle helpers (issue #165).
-
-The AppKit wrapper itself (``packaging/macos/menubar.py``) is macOS-only and
-not exercised here; everything platform-independent lives in
-``deckd.macos_app`` so it runs on the Linux dev/CI hosts.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -92,7 +86,7 @@ def test_bundle_info_plist_declares_tcc_usage() -> None:
     # Menu-bar only: no Dock icon, no main window.
     assert plist["LSUIElement"] is True
     # The daemon drives System Events via osascript; without this string
-    # macOS denies the Apple Event with no prompt (issue #165).
+    # macOS denies the Apple Event with no prompt.
     assert plist["NSAppleEventsUsageDescription"]
 
 
@@ -130,12 +124,8 @@ def test_app_argv_lan_and_extras(tmp_path: Path) -> None:
 
 
 class _FakeDefaults:
-    """Dict-backed stand-in for ``NSUserDefaults`` (only the calls we use).
-
-    ``objectForKey_`` answers ``None`` for a key that was never written, as
-    the real one does; that's how a fresh install is told apart from an
-    explicit "off".
-    """
+    """``objectForKey_`` answers ``None`` for a never-written key, as the real
+    one does; that's how a fresh install differs from an explicit "off"."""
 
     def __init__(self, values: dict[str, bool] | None = None) -> None:
         self.values = dict(values or {})
@@ -148,8 +138,7 @@ class _FakeDefaults:
 
 
 def test_lan_access_defaults_to_on() -> None:
-    """A fresh install is reachable from the phone straight away; the
-    shared password still gates every non-localhost client."""
+    """The shared password still gates every non-localhost client."""
     lan = macos_app.LanAccess(_FakeDefaults())
     assert lan.enabled is True
     assert lan.bind() == ["0.0.0.0"]
@@ -190,8 +179,6 @@ def test_lan_defaults_key_is_stable() -> None:
 
 
 class _FakeServer:
-    """Minimal ``Server`` stand-in for exercising ``ServerRunner``."""
-
     def __init__(self) -> None:
         self.started = threading.Event()
         self.stopped = threading.Event()

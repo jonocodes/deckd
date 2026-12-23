@@ -12,8 +12,7 @@ interface DeckFields {
   icon?: IconRef | null;
   jogstrip?: boolean;
   overflow?: "clip" | "shrink-to-fit";
-  /** The deck's match patterns. ``match[0]`` is the deck's id and is
-   * fixed once created (the daemon rejects a change as a rename). */
+  /** ``match[0]`` is the deck's id; the daemon rejects changing it as a rename. */
   match?: string[];
 }
 
@@ -173,11 +172,8 @@ export function PropertiesPanel({
             onChange={(icon) => onWidgetChange(updateField(widget, "icon", icon))}
           />
 
-          {/* ADR-0006: `color` is button-only — other kinds let their kind
-              identity win and ignore it. We still surface the field on any
-              kind that already carries one, or a hand-authored `color:` on a
-              meter would be stuck: invisible to the panel, unclearable, yet
-              still painted by the editor canvas. */}
+          {/* `color` is button-only (ADR-0006), but a hand-authored one on
+              another kind must stay visible here so it can be cleared. */}
           {(widget.kind === "button" || widget.color != null) && (
             <ColorField
               color={widget.color}
@@ -364,10 +360,6 @@ function IconField({
   );
 }
 
-/** Preset palette for the colour picker (#115). A small, opinionated set
- * designed for the deckd surface — the editor's accent, the project
- * identity colour, and a few warm/cool accents. Picking one is a single
- * tap; the text input remains the authoritative value. */
 const COLOR_PRESETS = [
   "#1e3a8a",
   "#3fb950",
@@ -379,21 +371,11 @@ const COLOR_PRESETS = [
   "#000000",
 ] as const;
 
-/** What the swatch shows when nothing is set. ``<input type="color">`` has no
- * "empty" state, so an unset widget has to display *something*; black is the
- * browser's own default and reads as "nothing chosen" next to an empty text
- * field. */
+/** ``<input type="color">`` has no empty state; black is the browser's own default. */
 const UNSET_SWATCH = "#000000";
 
-/** Render ``value`` as the 7-char lowercase hex literal ``<input type="color">``
- * requires, or "" when it can't be one losslessly.
- *
- * Representable: ``#RGB`` shorthand (expanded, ``#fff`` -> ``#ffffff``), plus
- * case and surrounding whitespace. Not representable: non-hex CSS
- * (``hsl(...)``, ``rebeccapurple``) and ``#RRGGBBAA``, whose alpha the swatch
- * has no channel for. Callers must not feed "" to the swatch — the DOM
- * coerces an unparseable value to black, so the picker would claim a
- * ``rebeccapurple`` widget is black. See {@link ColorField}. */
+/** The 7-char hex ``<input type="color">`` requires, or "" when ``value`` can't
+ * be one losslessly. Never feed "" to the swatch: the DOM coerces it to black. */
 function toSwatchHex(value: string | null | undefined): string {
   if (!value) return "";
   const hex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(value.trim())?.[1];
@@ -423,11 +405,8 @@ function ColorField({
   );
 
   const swatchHex = toSwatchHex(color);
-  // A set colour the picker can't hold. Showing the native swatch here would
-  // both misreport the colour (coerced to black) and put an accidental click
-  // one confirm away from overwriting the authored CSS string, so we show the
-  // real colour read-only and leave editing to the text input — the escape
-  // hatch the schema's any-CSS-string contract needs (#115).
+  // A native swatch would show black and one stray click would overwrite the
+  // authored CSS string, so show the real colour read-only instead.
   const unrepresentable = !!color && swatchHex === "";
 
   return (
@@ -551,10 +530,7 @@ function MetricsEditor({
   );
 }
 
-/** The deck's match patterns: which apps and sites show this deck. The
- * first is the deck's id, so it is shown but not editable; the rest can be
- * changed, removed, or added to (e.g. a broader ``title:*Apple TV*`` on a
- * deck first made from one page's title). Blank rows are dropped on save. */
+/** The first pattern is the deck's id, so it is shown but not editable. */
 function MatchField({
   match,
   onChange,

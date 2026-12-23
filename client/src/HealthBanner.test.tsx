@@ -1,10 +1,3 @@
-/** Health-issue banner (issue #195).
- *
- * The daemon pushes the full list of active health issues (missing OS
- * permissions); the banner renders each one with what won't work and how
- * to fix it, is dismissible for the page session, and disappears when the
- * daemon pushes an empty list.
- */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";

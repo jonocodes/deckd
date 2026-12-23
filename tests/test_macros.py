@@ -1,5 +1,3 @@
-"""Tests for macro execution: sequential steps, delays, error handling,
-and the ``continue_on_error`` flag (issue #68)."""
 from __future__ import annotations
 
 import asyncio
@@ -29,11 +27,6 @@ def _ctx(factory: FakeDbusBusFactory | None = None) -> ActionContext:
     )
 
 
-# ---------------------------------------------------------------------------
-# Schema validation
-# ---------------------------------------------------------------------------
-
-
 def test_macro_step_requires_non_empty_value() -> None:
     with pytest.raises(Exception):
         MacroStep(type="key", value="")
@@ -55,7 +48,6 @@ def test_widget_with_macro_loads() -> None:
 
 
 def test_widget_with_action_and_macro_coexist() -> None:
-    """Widget can have both action and macro; macro takes precedence at runtime."""
     widget = Widget(
         id="btn",
         kind="button",
@@ -66,22 +58,12 @@ def test_widget_with_action_and_macro_coexist() -> None:
     assert widget.macro is not None
 
 
-# ---------------------------------------------------------------------------
-# Macro execution — key step
-# ---------------------------------------------------------------------------
-
-
 async def test_macro_executes_key_steps() -> None:
     macro = Macro(steps=[MacroStep(type="key", value="a")])
     outcome = await execute_macro(macro, _ctx())
     assert outcome.outcome == "ok"
     assert outcome.failed_step is None
     assert outcome.error is None
-
-
-# ---------------------------------------------------------------------------
-# Macro execution — delay step
-# ---------------------------------------------------------------------------
 
 
 async def test_macro_delay_step_waits() -> None:
@@ -110,20 +92,10 @@ async def test_macro_delay_negative_fails() -> None:
     assert outcome.outcome == "failed-at-step"
 
 
-# ---------------------------------------------------------------------------
-# Macro execution — shell step
-# ---------------------------------------------------------------------------
-
-
 async def test_macro_executes_shell_step() -> None:
     macro = Macro(steps=[MacroStep(type="shell", value="true")])
     outcome = await execute_macro(macro, _ctx())
     assert outcome.outcome == "ok"
-
-
-# ---------------------------------------------------------------------------
-# Macro execution — dbus step
-# ---------------------------------------------------------------------------
 
 
 @requires_dbus
@@ -154,11 +126,6 @@ async def test_macro_dbus_step_without_factory_fails() -> None:
     assert "bus factory" in (outcome.error or "")
 
 
-# ---------------------------------------------------------------------------
-# Sequential execution — multi-step
-# ---------------------------------------------------------------------------
-
-
 async def test_macro_executes_multiple_steps_in_order(monkeypatch) -> None:
     import deckd.actions as actions_mod
 
@@ -185,11 +152,6 @@ async def test_macro_executes_multiple_steps_in_order(monkeypatch) -> None:
     outcome = await execute_macro(macro, _ctx())
     assert outcome.outcome == "ok"
     assert order == ["shell:step1", "delay:50", "key:step3"]
-
-
-# ---------------------------------------------------------------------------
-# Error handling — continue_on_error
-# ---------------------------------------------------------------------------
 
 
 async def test_macro_stops_on_first_failure_by_default(monkeypatch) -> None:
@@ -251,11 +213,6 @@ async def test_macro_continue_on_error_stops_on_last_step() -> None:
     assert outcome.outcome == "ok"
 
 
-# ---------------------------------------------------------------------------
-# execute() dispatches to macro when present
-# ---------------------------------------------------------------------------
-
-
 async def test_execute_dispatches_to_macro_over_single_action(monkeypatch) -> None:
     import deckd.actions as actions_mod
 
@@ -288,11 +245,6 @@ async def test_execute_falls_back_to_action_when_no_macro() -> None:
     assert outcome is None
 
 
-# ---------------------------------------------------------------------------
-# MacroResultMessage round-trips
-# ---------------------------------------------------------------------------
-
-
 def test_macro_result_message_roundtrips() -> None:
     from deckd.protocol import MacroResultMessage
 
@@ -307,7 +259,6 @@ def test_macro_result_message_roundtrips() -> None:
     assert data["outcome"] == "ok"
     assert data["failed_step"] is None
     assert data["error"] is None
-    # Round-trip
     parsed = MacroResultMessage.model_validate(data)
     assert parsed.id == "btn"
     assert parsed.outcome == "ok"
@@ -339,14 +290,8 @@ def test_macro_result_message_rejects_extra_fields() -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Server integration: macro result is sent to client
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_macro_press_sends_result_to_client(tmp_path) -> None:
-    """Press a macro widget and confirm the client receives a MacroResultMessage."""
     import deckd.actions as actions_mod
 
     order: list[str] = []
@@ -408,7 +353,6 @@ widgets:
 
 @pytest.mark.asyncio
 async def test_macro_failure_sends_result_with_error(tmp_path) -> None:
-    """A failing macro step sends a failed-at-step result to the client."""
     import deckd.actions as actions_mod
 
     async def failing_step(step, _ctx):

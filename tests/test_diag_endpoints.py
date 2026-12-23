@@ -1,11 +1,3 @@
-"""HTTP integration tests for the diagnostic endpoints (issue #70/71/72).
-
-Covers ``/diag``, ``/decks``, ``/actions/recent``, ``/metrics``,
-``/mpris/players``, ``/mpris/events/recent``, and
-``POST /mpris/{row}/command``. The fixture loads the stable
-``tests/fixtures/decks/`` YAML so widget ids and action shapes stay
-deterministic across runs.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -20,15 +12,7 @@ from conftest import ServerHandle
 from deckd import PASSWORD_HEADER
 
 
-# ---------------------------------------------------------------------------
-# /diag
-# ---------------------------------------------------------------------------
-
-
 async def test_diag_open_auth(srv: ServerHandle) -> None:
-    """/diag must work without the password (issue #70). Issue #66
-    adds ``bind``, ``addresses``, and ``url`` to the same surface so
-    operators can confirm the bind list without a separate call."""
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{srv.http_url}/diag") as r:
             assert r.status == 200
@@ -53,30 +37,21 @@ async def test_diag_open_auth(srv: ServerHandle) -> None:
         "decks",
         "sessions",
         "tasks",
-        # Issue #66
         "bind",
         "addresses",
         "url",
     ):
         assert field in body, f"/diag missing {field!r}"
     assert body["host"] == "127.0.0.1"
-    # When the daemon binds to ``port=0`` (``aiohttp`` picks one),
-    # ``/diag`` should still surface the actually-listening port. The
-    # fixture uses ``port=0`` so we assert ``body["port"]`` matches
-    # the test server's bound port. The /health endpoint and the
-    # ServerHandle agree on the port (``srv.port``).
+    # The fixture binds ``port=0``, so this must be the port actually bound.
     assert body["port"] == srv.port
-    # Bind surface (issue #66). The fixture passes ``host="127.0.0.1"``
-    # so the daemon resolves to a single IPv4 loopback bind.
+    # The fixture's ``host="127.0.0.1"`` resolves to a single loopback bind.
     assert body["bind"] == ["127.0.0.1"]
     assert body["addresses"] == [f"127.0.0.1:{srv.port}"]
     assert body["url"] == f"http://127.0.0.1:{srv.port}/"
 
 
 async def test_diag_reports_input_fallback(srv: ServerHandle) -> None:
-    """The fixture's key sink is a ``FakePointerSink`` (no uinput),
-    so ``/diag`` must report ``sink: FakePointerSink`` and the
-    corresponding ``/metrics`` gauge must read 0."""
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{srv.http_url}/diag") as r:
             body = await r.json()
@@ -88,7 +63,6 @@ async def test_diag_reports_input_fallback(srv: ServerHandle) -> None:
 
 
 async def test_diag_redacts_password(srv: ServerHandle) -> None:
-    """The /diag block carries auth state but never the secret."""
     srv.server.password = "topsecret"
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{srv.http_url}/diag") as r:
@@ -107,15 +81,8 @@ async def test_diag_decks_block_lists_loaded_deck_ids(srv: ServerHandle) -> None
     assert "firefox" in body["decks"]["ids"]
 
 
-# ---------------------------------------------------------------------------
-# /decks
-# ---------------------------------------------------------------------------
-
-
 async def test_decks_endpoint_hides_action_bodies(srv: ServerHandle) -> None:
-    """``/decks`` is safe to expose without the password: widget summaries,
-    no shell/dbus strings. The editor's full dump (action/macro bodies) is
-    gated on auth so the diagnostics page stays safe to open."""
+    """Bodies are gated on auth so the diagnostics page stays safe to open."""
     srv.server.password = "hunter2"
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{srv.http_url}/decks") as r:
@@ -123,8 +90,6 @@ async def test_decks_endpoint_hides_action_bodies(srv: ServerHandle) -> None:
     assert body["ok"] is True
     ids = {l["id"] for l in body["decks"]}
     assert "default" in ids
-    # Find one widget that has an action and confirm only the
-    # ``has_action`` boolean is reported, not the action body.
     default_deck = next(l for l in body["decks"] if l["id"] == "default")
     pressed = [w for w in default_deck["widgets"] if w.get("has_action")]
     assert pressed, "expected at least one widget with an action"
@@ -141,8 +106,7 @@ async def test_decks_endpoint_hides_action_bodies(srv: ServerHandle) -> None:
 async def test_decks_endpoint_includes_action_bodies_when_authenticated(
     srv: ServerHandle,
 ) -> None:
-    """The editor's opaque pass-through (#89) needs the unrendered fields:
-    an authenticated ``GET /decks`` includes action/macro bodies."""
+    """The editor's opaque pass-through needs the unrendered fields."""
     srv.server.password = "hunter2"
     async with aiohttp.ClientSession() as http:
         async with http.get(
@@ -155,7 +119,7 @@ async def test_decks_endpoint_includes_action_bodies_when_authenticated(
     assert with_action, "expected at least one widget with an action body"
     raw = json.dumps(body)
     assert "xdg-open" in raw  # the shell action value is now visible
-    # Unset defaults are not materialised (#85 round-trip fidelity).
+    # Unset defaults are not materialised, for round-trip fidelity.
     assert "restore_clipboard" not in raw
     assert "restore_clipboard_delay_ms" not in raw
 
@@ -169,13 +133,7 @@ async def test_decks_endpoint_includes_kind_specific_fields(srv: ServerHandle) -
     assert by_kind["jogstrip"]["kind"] == "jogstrip"
 
 
-# ---------------------------------------------------------------------------
-# /actions/recent
-# ---------------------------------------------------------------------------
-
-
 async def test_actions_recent_records_a_press(srv: ServerHandle) -> None:
-    """A successful press records a recent-action entry."""
     import websockets
 
     async with websockets.connect(srv.ws_url) as ws:
@@ -205,18 +163,12 @@ async def test_actions_recent_limit(srv: ServerHandle) -> None:
     assert len(body["events"]) <= 2
 
 
-# ---------------------------------------------------------------------------
-# /metrics
-# ---------------------------------------------------------------------------
-
-
 async def test_metrics_renders_prometheus_text(srv: ServerHandle) -> None:
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{srv.http_url}/metrics") as r:
             assert r.status == 200
             assert r.content_type.startswith("text/plain")
             text = await r.text()
-    # Required Prometheus preamble
     assert "# HELP deckd_up" in text
     assert "# TYPE deckd_up gauge" in text
     assert "deckd_up 1" in text
@@ -238,14 +190,8 @@ async def test_metrics_reflects_a_press(srv: ServerHandle) -> None:
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{srv.http_url}/metrics") as r:
             text = await r.text()
-    # The send-key widget has a ``key`` action primitive; the action
-    # counter should reflect at least one key/ok outcome.
+    # send-key's action is a ``key`` primitive.
     assert 'deckd_action_total{primitive="key"}' in text
-
-
-# ---------------------------------------------------------------------------
-# /mpris/* — exercised against the daemon's no-mpris default
-# ---------------------------------------------------------------------------
 
 
 async def test_mpris_players_no_backend(srv: ServerHandle) -> None:
@@ -274,14 +220,7 @@ async def test_mpris_command_no_backend(srv: ServerHandle) -> None:
     assert "no MPRIS backend" in body["error"]
 
 
-# ---------------------------------------------------------------------------
-# /mpris/* with an injected FakeMprisBackend
-# ---------------------------------------------------------------------------
-
-
 async def test_mpris_players_with_fake_backend(monkeypatch, tmp_path) -> None:
-    """With a fake backend wired, ``/mpris/players`` reports the rows
-    without leaking ``art_url``."""
     from aiohttp.test_utils import TestServer
     from deckd.media import MediaState
     from deckd.mpris import FakeMprisBackend
@@ -404,8 +343,8 @@ async def test_mpris_command_rejects_unknown_command(tmp_path) -> None:
 
 
 async def test_mpris_command_rejects_unknown_row(tmp_path) -> None:
-    """A command for a row the backend doesn't list still goes through
-    (the backend logs and no-ops), but the endpoint returns 200."""
+    """Despite the name, an unlisted row is accepted: the backend logs and
+    no-ops, and the endpoint returns 200."""
     from aiohttp.test_utils import TestServer
     from deckd.mpris import FakeMprisBackend
     from deckd.server import Server
@@ -437,8 +376,6 @@ async def test_mpris_command_rejects_unknown_row(tmp_path) -> None:
 
 
 async def test_mpris_command_respects_auth(monkeypatch, tmp_path) -> None:
-    """When the daemon runs with auth on, the endpoint demands the
-    password header."""
     from aiohttp.test_utils import TestServer
     from deckd.media import MediaState
     from deckd.mpris import FakeMprisBackend
@@ -462,20 +399,17 @@ async def test_mpris_command_respects_auth(monkeypatch, tmp_path) -> None:
     await ts.start_server()
     try:
         async with aiohttp.ClientSession() as http:
-            # No password: 401
             async with http.post(
                 f"http://127.0.0.1:{ts.port}/mpris/vlc/command",
                 json={"command": "play-pause"},
             ) as r:
                 assert r.status == 401
-            # Wrong password: 401
             async with http.post(
                 f"http://127.0.0.1:{ts.port}/mpris/vlc/command",
                 json={"command": "play-pause"},
                 headers={"X-Deckd-Password": "wrong"},
             ) as r:
                 assert r.status == 401
-            # Correct password: 200
             async with http.post(
                 f"http://127.0.0.1:{ts.port}/mpris/vlc/command",
                 json={"command": "play-pause"},
@@ -486,11 +420,6 @@ async def test_mpris_command_respects_auth(monkeypatch, tmp_path) -> None:
                 assert body["ok"] is True
     finally:
         await ts.close()
-
-
-# ---------------------------------------------------------------------------
-# dbcall timing — a press with a dbus action records a sample
-# ---------------------------------------------------------------------------
 
 
 async def test_metrics_records_dbcall_latency(srv: ServerHandle) -> None:

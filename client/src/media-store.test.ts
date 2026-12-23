@@ -7,7 +7,7 @@ describe("useMediaStore", () => {
   afterEach(() => vi.restoreAllMocks());
 
   // The daemon sends ``position`` as of the send; the client extrapolates
-  // from the moment the frame arrived (#226), so the store stamps it.
+  // from the moment the frame arrived, so the store stamps it.
   it("stamps each frame with its receive time", () => {
     const clock = vi.spyOn(performance, "now").mockReturnValue(1234);
     const { result } = renderHook(() => useMediaStore(new Set(), new Set(["mpris."])));

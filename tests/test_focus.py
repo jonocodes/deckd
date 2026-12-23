@@ -1,9 +1,3 @@
-"""Tests for per-app deck switching driven by the focus watcher.
-
-Seam under test: when the focused application changes, the daemon pushes
-the matching deck to every connected client. New clients see the
-deck for the currently focused app at connect-time.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -21,11 +15,6 @@ from deckd.platform import AppInfo
 
 SIDE_EFFECT_WAIT = 0.05
 DECK_TIMEOUT = 2.0
-
-
-# ---------------------------------------------------------------------------
-# Helper: build a per-test decks directory
-# ---------------------------------------------------------------------------
 
 
 FIREFOX_YAML = """
@@ -81,7 +70,6 @@ async def _recv_deck(ws) -> dict:
 
 
 async def _recv_eventual_deck(ws) -> dict:
-    """Drain any pending messages until a deck arrives (or timeout)."""
     deadline = asyncio.get_event_loop().time() + DECK_TIMEOUT
     while True:
         remaining = deadline - asyncio.get_event_loop().time()
@@ -90,11 +78,6 @@ async def _recv_eventual_deck(ws) -> dict:
         msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
         if msg.get("type") == "deck":
             return msg
-
-
-# ---------------------------------------------------------------------------
-# Fixture: a server with FakeFocusBackend wired in
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -109,12 +92,6 @@ async def _focus_srv(
     *,
     initial_focus: str = "firefox",
 ) -> AsyncIterator[tuple[ServerHandle, FakeFocusBackend]]:
-    """Build a Server backed by a FakeFocusBackend.
-
-    Returns (handle, focus_backend). The watcher is started immediately
-    so the initial focus state resolves and is the deck new clients
-    receive.
-    """
     import deckd.actions as actions_mod
     from aiohttp.test_utils import TestServer
     from conftest import make_test_server
@@ -146,13 +123,8 @@ async def _focus_srv(
         dbus_buses=dbus_factory.buses,
         dbus_calls=dbus_factory.calls,
     )
-    # The Server needs to know its real bound port so deckd-window
-    # detection (the daemon's own port in the focused window title) works
-    # under TestServer, which picks a random port after construction.
+    # deckd-window detection looks for the daemon's own port, which TestServer picks after construction.
     server.port = test_server.port or 0
-
-    # Seed initial focus and start watcher.
-
     if initial_focus == "firefox":
         await focus.push(AppInfo(app_id="firefox", wm_class="firefox"))
     elif initial_focus == "terminal":
@@ -173,11 +145,6 @@ async def _focus_srv(
             pass
         await test_server.close()
         await server.scroll.close()
-
-
-# ---------------------------------------------------------------------------
-# Initial deck on connect
-# ---------------------------------------------------------------------------
 
 
 async def test_new_client_receives_firefox_deck(
@@ -203,11 +170,6 @@ async def test_new_client_receives_default_when_focus_unmatched(
     assert "home" in ids
 
 
-# ---------------------------------------------------------------------------
-# Live focus changes push the right deck
-# ---------------------------------------------------------------------------
-
-
 async def test_focus_change_pushes_new_deck_to_existing_clients(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
@@ -217,7 +179,6 @@ async def test_focus_change_pushes_new_deck_to_existing_clients(
             first = await _recv_deck(ws)
             assert first["app"] == "firefox"
 
-            # Switch focus to terminal.
             await focus.push(AppInfo(app_id="org.gnome.Console", wm_class="org.gnome.Console"))
             pushed = await _recv_eventual_deck(ws)
             assert pushed["app"] == "org.gnome.Console"
@@ -260,19 +221,16 @@ async def test_focus_change_pushes_to_multiple_clients(
 async def test_no_push_when_deck_unchanged(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """If the new focus resolves to the same deck, do not push."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
             first = await _recv_deck(ws)
             assert first["app"] == "firefox"
 
-            # Different focus, but same matching deck (wm_class variant).
+            # Same deck via a different identity key.
             await focus.push(AppInfo(app_id=None, wm_class="firefox"))
             await asyncio.sleep(0.1)
 
-            # The WS should be silent — the recv would block past the
-            # timeout, which is exactly what we assert.
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.recv(), timeout=0.3)
 
@@ -280,9 +238,7 @@ async def test_no_push_when_deck_unchanged(
 async def test_no_focus_backend_serves_default_deck(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """When the daemon is started without a focus backend it still serves
-    the default deck to new clients (used by ``--no-focus`` mode and
-    by the smoke test)."""
+    """``--no-focus`` mode and the smoke test run without a backend."""
     import deckd.actions as actions_mod
     from aiohttp.test_utils import TestServer
     from conftest import make_test_server
@@ -311,19 +267,10 @@ async def test_no_focus_backend_serves_default_deck(
     assert server.current_app_id == "default"
 
 
-# ---------------------------------------------------------------------------
-# Backend start() failure (issue #31): when the focus backend's start
-# raises FocusBackendUnavailable, the daemon logs + survives on the
-# default deck rather than crashing.
-# ---------------------------------------------------------------------------
-
-
 async def test_start_failure_keeps_daemon_alive_on_default_deck(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """A backend that cannot own its D-Bus name (the KDE backend's
-    session-bus failure path) must not abort the watcher task. The
-    daemon stays on the default deck, only logs a warning."""
+    """e.g. the KDE backend failing to own its session-bus name."""
     import deckd.actions as actions_mod
     from aiohttp.test_utils import TestServer
     from conftest import make_test_server
@@ -344,7 +291,7 @@ async def test_start_failure_keeps_daemon_alive_on_default_deck(
 
         async def watch_active_app(self, *, interval_s: float = 0.1):
             return
-            yield  # pragma: no cover — never reached; start raised
+            yield  # pragma: no cover
 
     server, _scroll, _key, _dbus = make_test_server(
         decks_dir=focus_decks_dir, focus_backend=CantStartBackend()
@@ -354,7 +301,6 @@ async def test_start_failure_keeps_daemon_alive_on_default_deck(
     port = test_server.port
     watcher = asyncio.create_task(server.run_focus_watcher())
     try:
-        # Give the watcher a tick to log the start failure + return.
         await asyncio.sleep(0)
         async with websockets.connect(f"ws://127.0.0.1:{port}/ws") as ws:
             deck = await _recv_deck(ws)
@@ -373,7 +319,6 @@ async def test_start_failure_keeps_daemon_alive_on_default_deck(
 async def test_reload_picks_up_new_deck_files(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """Adding a new YAML file at runtime is visible after /reload."""
     import deckd.actions as actions_mod
     from aiohttp.test_utils import TestServer
     from conftest import make_test_server
@@ -392,7 +337,6 @@ async def test_reload_picks_up_new_deck_files(
     await test_server.start_server()
     port = test_server.port
     try:
-        # New deck file is dropped in after startup.
         (focus_decks_dir / "new-app.yaml").write_text(
             """
 match:
@@ -416,9 +360,6 @@ widgets:
 async def test_reload_falls_back_to_default_when_current_app_removed(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """If the deck for the currently-focused app is deleted, /reload
-    should fall back to the default deck rather than leaving a stale
-    app_id pointing at nothing."""
     import deckd.actions as actions_mod
     from aiohttp.test_utils import TestServer
     from conftest import make_test_server
@@ -437,11 +378,9 @@ async def test_reload_falls_back_to_default_when_current_app_removed(
     await test_server.start_server()
     port = test_server.port
     try:
-        # Pretend firefox is the current focus.
         server._current_app_id = "firefox"  # type: ignore[attr-defined]
         server._current_deck = server.decks["firefox"]  # type: ignore[attr-defined]
 
-        # Delete the firefox deck.
         (focus_decks_dir / "firefox.yaml").unlink()
 
         async with aiohttp.ClientSession() as http:
@@ -455,15 +394,7 @@ async def test_reload_falls_back_to_default_when_current_app_removed(
         await server.scroll.close()
 
 
-# ---------------------------------------------------------------------------
-# Deck override via `deckctl deck <name>` (T5/issue #11)
-#
-# `POST /deck/<name>` force-switches every client to a named deck and
-# sets an override that is cleared by the next genuine (non-deckd-window)
-# focus change, so normal focus-driven switching resumes.
-# ---------------------------------------------------------------------------
-
-
+# ``POST /deck/<name>`` overrides until the next genuine (non-deckd-window) focus change.
 async def test_deck_override_then_genuine_focus_clears_it(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
@@ -474,15 +405,12 @@ async def test_deck_override_then_genuine_focus_clears_it(
             first = await _recv_deck(ws)
             assert first["app"] == "firefox"
 
-            # Force-switch to the default deck via the override endpoint.
             async with aiohttp.ClientSession() as http:
                 async with http.post(f"{srv.http_url}/deck/default") as r:
                     assert r.status == 200
             override_push = await _recv_eventual_deck(ws)
             assert override_push["app"] == "default"
 
-            # A genuine focus change resumes normal switching: the override
-            # does not stick, so the terminal deck is pushed.
             await focus.push(
                 AppInfo(app_id="org.gnome.Console", wm_class="org.gnome.Console")
             )
@@ -494,7 +422,6 @@ async def test_deck_override_then_genuine_focus_clears_it(
 async def test_deck_override_held_while_deckd_window_focused(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """Focusing the deckd client window must NOT clear an active override."""
     import aiohttp
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
@@ -507,25 +434,14 @@ async def test_deck_override_held_while_deckd_window_focused(
             override_push = await _recv_eventual_deck(ws)
             assert override_push["app"] == "default"
 
-            # Focus the deckd client window: the held override deck must not change.
             await focus.push(_deckd_window_app(srv))
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.recv(), timeout=0.3)
             assert srv.server.current_app_id == "default"
 
 
-# ---------------------------------------------------------------------------
-# Auto-ignore the deckd client window (T5/issue #11)
-#
-# When the focus backend reports the deckd client browser window gaining
-# focus — matched by the daemon's own port appearing in the window title
-# — the daemon holds the current deck instead of switching away.
-# ---------------------------------------------------------------------------
-
-
+# The deckd client window is recognised by the daemon's own port in its title.
 def _deckd_window_app(srv: ServerHandle) -> AppInfo:
-    """A focused-window event that represents the deckd client browser:
-    its title contains the daemon's own bound port (and the page title)."""
     port = srv.server.port
     return AppInfo(
         app_id="org.gnome.Epiphany",
@@ -538,22 +454,16 @@ def _deckd_window_app(srv: ServerHandle) -> AppInfo:
 async def test_deckd_window_focus_does_not_change_deck(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """Clicking the browser tab running the deckd client must not switch the
-    active deck — the daemon holds whatever is current."""
-
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
             first = await _recv_deck(ws)
             assert first["app"] == "firefox"
 
-            # The deckd client browser window gains focus.
             await focus.push(_deckd_window_app(srv))
 
-            # Deck must be unchanged — the WS stays silent.
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.recv(), timeout=0.3)
 
-            # Sanity: a subsequent genuine focus change still switches.
             await focus.push(
                 AppInfo(app_id="org.gnome.Console", wm_class="org.gnome.Console")
             )
@@ -564,15 +474,13 @@ async def test_deckd_window_focus_does_not_change_deck(
 async def test_deckd_window_detection_matches_own_port(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """The defining mechanism: the daemon's own port in the window title."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
             await _recv_deck(ws)
 
             port = srv.server.port
-            # Title carries the port but not the literal "deckd", so this
-            # exercises the port branch of detection specifically.
+            # No literal "deckd" in the title, so only the port branch can match.
             await focus.push(
                 AppInfo(
                     app_id="org.gnome.Epiphany",
@@ -587,7 +495,6 @@ async def test_deckd_window_detection_matches_own_port(
 async def test_other_port_in_title_does_not_trigger_ignore(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """A window whose title contains a *different* port is not ignored."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
@@ -600,18 +507,11 @@ async def test_other_port_in_title_does_not_trigger_ignore(
                     title="http://127.0.0.1:9999/",
                 )
             )
-            # Epiphany is not in any deck's match list, so it falls back to
-            # default — i.e. the focus change propagated normally.
             pushed = await _recv_eventual_deck(ws)
             assert pushed["app"] == "default"
 
 
-# ---------------------------------------------------------------------------
-# Kbd-mode injection guard (issue #23) — drop type/key while the deckd
-# window holds focus; trackpad messages are untouched.
-# ---------------------------------------------------------------------------
-
-
+# Typing into the deckd window itself must not inject keys; trackpad still works.
 async def test_type_and_key_dropped_while_deckd_window_focused(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
@@ -646,24 +546,10 @@ async def test_type_and_key_dropped_while_deckd_window_focused(
             ]
 
 
-# ---------------------------------------------------------------------------
-# Stage 1 fallback header (issue #123)
-#
-# When the focus-driven resolution parks on the default deck, the daemon
-# flags ``is_default: true`` on the ``DeckMessage`` so the client can
-# render ``DeckName (program)``. The flag is suppressed on identity /
-# title matches, on pinned views, and during the auto-ignore hold — a
-# deckd-window focus event never produces a push that would leak deckd's
-# own identity into the suffix.
-# ---------------------------------------------------------------------------
-
-
+# ``is_default`` drives the client's ``DeckName (program)`` header suffix.
 async def test_unmatched_focus_pushes_is_default_true(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """Focus on an app with no matching deck lands on the default deck
-    and the wire frame carries ``is_default: true`` plus a focused_app
-    with the live ``wm_class`` populated."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
@@ -681,9 +567,6 @@ async def test_unmatched_focus_pushes_is_default_true(
 async def test_identity_matched_focus_pushes_is_default_false(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """Focus on an app that resolves to a non-default deck: no suffix,
-    no ``is_default`` flag. The firefox deck owns ``firefox`` via
-    ``match``, so the suffix must not appear."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="default") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
@@ -693,17 +576,14 @@ async def test_identity_matched_focus_pushes_is_default_false(
 
     assert pushed["app"] == "firefox"
     assert pushed["is_default"] is False
-    # ``focused_app`` still rides on the wire for the editor flow (#104),
-    # but ``is_default`` stays false so the suffix is suppressed.
+    # ``focused_app`` still rides along for the editor flow.
     assert pushed["focused_app"]["wm_class"] == "firefox"
 
 
 async def test_pinned_view_forces_is_default_false(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """A chrome ``select_view`` pin to the default deck must NOT flag
-    ``is_default``: a pin means "frozen, don't report what's underneath"
-    — the user explicitly chose this view."""
+    """A pin means "frozen, don't report what's underneath"."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, _focus):
         async with websockets.connect(srv.ws_url) as ws:
@@ -719,10 +599,7 @@ async def test_pinned_view_forces_is_default_false(
 async def test_null_wm_class_falls_back_to_app_id(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """The X11 path sometimes reports ``wm_class=None`` while the app_id
-    is populated. The wire carries both fields; the client's suffix
-    rule is ``wm_class || app_id``. We assert the wire carries both
-    fields so the client can make the choice."""
+    """X11 sometimes reports ``wm_class=None``; the client falls back to ``wm_class || app_id``."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
@@ -739,25 +616,15 @@ async def test_null_wm_class_falls_back_to_app_id(
 async def test_deckd_window_focus_does_not_carry_is_default(
     monkeypatch, focus_decks_dir: Path
 ) -> None:
-    """The auto-ignore hold returns early in ``_on_focus``, so the deckd
-    window's identity must not surface through a push that would
-    incorrectly suffix the header as ``Home (deckd)``. The WS stays
-    silent on the deckd focus, and the last-known real resolution stays
-    intact (the server still reports ``is_default: true`` because the
-    last genuine resolution parked on the default deck)."""
+    """The hold must not leak deckd's own identity into a ``Home (deckd)`` header."""
 
     async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
         async with websockets.connect(srv.ws_url) as ws:
             await _recv_deck(ws)
-            # Land on a genuine unmatched focus so we have an
-            # ``is_default: true`` resolution to preserve.
             await focus.push(AppInfo(app_id="xterm", wm_class="xterm"))
             pushed = await _recv_eventual_deck(ws)
             assert pushed["app"] == "default"
             assert pushed["is_default"] is True
-            # Now the deckd window gains focus: the WS must stay silent
-            # (the hold prevents any push) — and crucially, no push
-            # carries the deckd identity with ``is_default: true``.
             await focus.push(_deckd_window_app(srv))
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.recv(), timeout=0.3)

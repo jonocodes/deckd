@@ -9,11 +9,9 @@ beforeEach(() => window.localStorage.clear());
 afterEach(() => window.localStorage.clear());
 
 describe("useMeterStore identity stability", () => {
-  // Regression guard (issue #40): App feeds widget_update frames to
-  // ``meter.onUpdate`` and puts it in the socket effect's dependency array.
-  // If ``onUpdate`` got a fresh identity per render — or per readings push —
-  // the socket would tear down and reconnect in a tight loop, never staying
-  // open long enough to authenticate, so the password gate never appeared.
+  // ``onUpdate`` is in the socket effect's dependency array: a fresh identity
+  // per render or per push reconnects the socket in a tight loop, never open
+  // long enough to authenticate, so the password gate never appears.
   it("keeps onUpdate referentially stable across renders", () => {
     const { result, rerender } = renderHook(() => useMeterStore(IDS));
     const first = result.current.onUpdate;
@@ -35,9 +33,7 @@ describe("useMeterStore identity stability", () => {
         stale: false,
       });
     });
-    // The push changes ``readings`` (so the memoised store object legitimately
-    // gets a new identity), but ``onUpdate`` itself must not change — that is
-    // what the socket effect depends on.
+    // The store object may get a new identity; ``onUpdate`` must not.
     expect(result.current.readings.cpu_percent?.value).toBe(42);
     expect(result.current.onUpdate).toBe(before);
   });

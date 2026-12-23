@@ -1,20 +1,4 @@
-"""Tests for the KDE-Wayland focus backend (:issue:`31`).
-
-Mirrors the shape of :mod:`tests.test_platform` (which pins GNOME + X11
-dispatch + the X11 backend's happy / failure paths) for the KDE side:
-
-* the cache that holds the latest push from the KWin script,
-* the D-Bus service that exposes ``org.deckd.Focus`` to the session bus,
-* the :class:`KdeFocusBackend` that owns the bus name and feeds the
-  cache to the focus watcher, and
-* ``default_backend()`` dispatch on ``XDG_CURRENT_DESKTOP=KDE`` +
-  ``XDG_SESSION_TYPE=wayland``.
-
-D-Bus is faked (no real session bus is touched). The backend sees a
-``FakeKdeBus`` that records ``export`` / ``request_name`` calls; the
-service is exercised through the cache seam, not through a live
-``dbus_fast`` socket.
-"""
+"""D-Bus is faked: the service is exercised through the cache seam, never a live session bus."""
 from __future__ import annotations
 
 import asyncio
@@ -36,16 +20,8 @@ from deckd.platform import (
     X11FocusBackend,
 )
 
-# The KDE focus backend owns ``org.deckd.Focus`` via ``dbus_fast.service`` —
-# a Linux-only path never taken on macOS. When the `[dbus]` extra is absent
-# (setup-macos, issue #27) the whole module skips rather than erroring on the
-# lazy ``dbus_fast`` import.
+# The KDE backend imports ``dbus_fast.service``, an optional extra.
 pytestmark = requires_dbus
-
-
-# ---------------------------------------------------------------------------
-# DeckdFocusCache — the in-memory window snapshot fed by the KWin script
-# ---------------------------------------------------------------------------
 
 
 def test_cache_default_payload_is_all_nulls() -> None:
@@ -86,21 +62,16 @@ def test_cache_update_stores_payload_and_renders_app_info() -> None:
 
 
 def test_cache_update_rejects_invalid_json_without_overwriting_existing() -> None:
-    """A malformed / hostile push from the KWin script must not corrupt
-    the previous good payload — the daemon keeps the last-good cache
-    until a parseable push arrives."""
+    """The daemon keeps the last-good payload until a parseable push arrives."""
     cache = DeckdFocusCache()
     cache.update(json.dumps({"app_id": "kcalc", "wm_class": "kcalc", "title": None, "pid": None}))
     with pytest.raises(json.JSONDecodeError):
         cache.update("not-json")
-    # The cache still holds the previous good payload, not "not-json".
     assert json.loads(cache.payload)["app_id"] == "kcalc"
 
 
 def test_cache_update_missing_keys_render_as_none() -> None:
-    """The KWin script may omit keys on focus-loss (a null push). The
-    cache tolerates partial JSON via ``data.get(...)`` mirroring the
-    GNOME backend's lookups."""
+    """The KWin script may omit keys on focus-loss."""
     cache = DeckdFocusCache()
     cache.update(json.dumps({"app_id": "firefox", "wm_class": "firefox"}))
     app = cache.to_app_info()
@@ -111,23 +82,14 @@ def test_cache_update_missing_keys_render_as_none() -> None:
 
 
 def test_cache_identity_falls_back_to_wm_class() -> None:
-    """An XWayland window without a desktop-file hint lands with
-    ``app_id=None``; the existing ``AppInfo.identity`` fallback covers
-    it (matches the GNOME backend's behaviour)."""
+    """An XWayland window without a desktop-file hint has no app_id."""
     cache = DeckdFocusCache()
     cache.update(json.dumps({"app_id": None, "wm_class": "firefox", "title": "YT", "pid": 99}))
     assert cache.to_app_info().identity == "firefox"
 
 
-# ---------------------------------------------------------------------------
-# DeckdFocusCache — the window-list snapshot fed by the KWin script's
-# UpdateWindowList push (enumeration parity, #133 follow-up). Mirrors the
-# active-window cache above: a separate JSON payload the daemon serves back
-# on ListWindows() so the inherited GnomeShellFocusBackend.watch_windows
-# gdbus-poll is answered from cache instead of failing UnknownMethod.
-# ---------------------------------------------------------------------------
-
-
+# The window-list cache answers ListWindows(), so the inherited
+# GnomeShellFocusBackend.watch_windows gdbus-poll works on KDE too.
 def test_cache_default_windows_payload_is_empty_list() -> None:
     cache = DeckdFocusCache()
     assert json.loads(cache.windows_payload) == []
@@ -171,9 +133,6 @@ def test_cache_update_windows_stores_and_renders_window_infos() -> None:
 
 
 def test_cache_update_windows_rejects_non_list_without_overwriting() -> None:
-    """A window-list push must be a JSON array. A hostile / malformed
-    object push is rejected and the previous good list is preserved —
-    same last-good discipline as the active-window ``update``."""
     cache = DeckdFocusCache()
     cache.update_windows(json.dumps([{"window_id": "1", "wm_class": "kate"}]))
     with pytest.raises(ValueError):
@@ -196,17 +155,8 @@ def test_cache_update_windows_empty_list_clears_snapshot() -> None:
     assert cache.to_window_infos() == []
 
 
-# ---------------------------------------------------------------------------
-# DeckdFocusCache — the pending-raise queue (raise parity, #133 follow-up).
-#
-# KWin scripts can only ``callDBus`` OUTBOUND, so the daemon cannot push a
-# raise command into the compositor. The verified-clean inversion (KWin 6
-# exposes a ``QTimer`` global): the daemon enqueues a window id here, and the
-# persistent KWin script drains the queue on a timer tick via
-# ``DrainPendingRaises`` and sets ``workspace.activeWindow``.
-# ---------------------------------------------------------------------------
-
-
+# KWin scripts can only ``callDBus`` outbound, so the daemon can't push a raise:
+# it enqueues ids here and the KWin script drains them on a ``QTimer`` tick.
 def test_cache_drain_pending_raises_default_empty() -> None:
     cache = DeckdFocusCache()
     assert json.loads(cache.drain_pending_raises()) == []
@@ -217,25 +167,17 @@ def test_cache_enqueue_and_drain_pending_raises_fifo_then_clears() -> None:
     cache.enqueue_raise("42")
     cache.enqueue_raise("43")
     assert json.loads(cache.drain_pending_raises()) == ["42", "43"]
-    # Draining clears the queue — a raise is consumed exactly once.
     assert json.loads(cache.drain_pending_raises()) == []
 
 
 def test_cache_enqueue_raise_is_bounded() -> None:
-    """A pathological backlog (script not draining) can't grow without
-    bound — the queue keeps only the most recent ``MAX_PENDING_RAISES``."""
+    """A script that stops draining mustn't grow the queue without bound."""
     cache = DeckdFocusCache()
     for i in range(DeckdFocusCache.MAX_PENDING_RAISES + 25):
         cache.enqueue_raise(str(i))
     drained = json.loads(cache.drain_pending_raises())
     assert len(drained) == DeckdFocusCache.MAX_PENDING_RAISES
-    # The oldest were dropped; the most recent survive.
     assert drained[-1] == str(DeckdFocusCache.MAX_PENDING_RAISES + 24)
-
-
-# ---------------------------------------------------------------------------
-# DeckdFocusDBusService — the org.deckd.Focus service interface
-# ---------------------------------------------------------------------------
 
 
 def test_dbus_service_interface_name_matches_gnome_wire() -> None:
@@ -250,9 +192,7 @@ def test_dbus_service_exposes_get_and_update_methods() -> None:
     methods = {m.name: m for m in ServiceInterface._get_methods(svc.interface)}
     assert "GetActiveWindow" in methods
     assert "UpdateActiveWindow" in methods
-    # Wire-shape contract with the KWin script + the GNOME extension:
-    # GetActiveWindow returns one string (the JSON tuple's payload),
-    # UpdateActiveWindow accepts one string (the JSON push).
+    # Wire-shape contract shared with the KWin script and the GNOME extension.
     assert methods["GetActiveWindow"].in_signature == ""
     assert methods["GetActiveWindow"].out_signature == "s"
     assert methods["UpdateActiveWindow"].in_signature == "s"
@@ -263,10 +203,8 @@ def test_dbus_service_get_returns_cache_payload() -> None:
     cache = DeckdFocusCache()
     cache.update(json.dumps({"app_id": "x", "wm_class": "y", "title": None, "pid": 7}))
     svc = DeckdFocusDBusService(cache=cache)
-    # dbus_fast's @dbus_method wraps the fn so a direct call discards
-    # the result; the original fn lives on the introspected method's
-    # `fn` slot and is exactly what dbus_fast invokes when a client
-    # calls the method over the bus.
+    # @dbus_method's wrapper discards the return value on a direct call;
+    # ``fn`` is what dbus_fast invokes over the bus.
     from dbus_fast.service import ServiceInterface
 
     method = next(
@@ -303,11 +241,7 @@ def _service_method(svc, name):
 
 
 def test_dbus_service_exposes_list_and_update_window_methods() -> None:
-    """Enumeration parity (#133 follow-up): the daemon-owned service
-    gains ``ListWindows() -> s`` (the enumeration surface the inherited
-    ``watch_windows`` gdbus-polls) and ``UpdateWindowList(s)`` (the KWin
-    script's list push target). Byte-identical wire shape to the GNOME
-    extension's ``ListWindows``."""
+    """Byte-identical wire shape to the GNOME extension's ``ListWindows``."""
     from dbus_fast.service import ServiceInterface
 
     svc = DeckdFocusDBusService()
@@ -339,9 +273,6 @@ def test_dbus_service_update_window_list_writes_through_to_shared_cache() -> Non
 
 
 def test_dbus_service_exposes_drain_pending_raises() -> None:
-    """The KWin script's raise-poll target (#133 follow-up): the script's
-    ``QTimer`` tick calls ``DrainPendingRaises() -> s`` and activates each
-    returned window id."""
     from dbus_fast.service import ServiceInterface
 
     svc = DeckdFocusDBusService()
@@ -361,36 +292,15 @@ def test_dbus_service_drain_pending_raises_returns_and_clears_queue() -> None:
     assert json.loads(method.fn(svc.interface)) == []
 
 
-# ---------------------------------------------------------------------------
-# KdeFocusBackend — the gdbus poll path is inherited from
-# GnomeShellFocusBackend; we pin it against a fake `_run` the same way
-# ``test_x11_backend_happy_path`` pins the X11 backend. This is the
-# "mirrors the GNOME backend's test shape" the issue's acceptance
-# criterion asks for — the KDE-specific surface the backend ADDS over
-# GNOME (owning the bus name + exporting the cache service) is pinned
-# by the start / stop tests below.
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_kde_backend_get_active_app_polls_org_deckd_focus_via_gdbus(
     monkeypatch,
 ) -> None:
-    """The KDE backend inherits ``get_active_app`` verbatim from
-    ``GnomeShellFocusBackend``: ``gdbus call --session --dest
-    org.deckd.Focus --object-path /org/deckd/Focus --method
-    org.deckd.Focus.GetActiveWindow`` returns a single-string tuple
-    wrapping the cache's JSON. Pin the wire-shape contract by faking
-    ``_run`` (the same seam the X11 happy-path test uses)."""
     calls: list[str] = [""]
 
     async def fake_run(*args: str) -> str:
         calls[0] = " ".join(args)
-        # gdbus returns a single-string tuple; _parse_single_string_tuple
-        # unwraps the outer parens with ast.literal_eval, then json.loads
-        # the inner string. Build the payload as a real Python tuple
-        # repr (ast parses it back) — keeps the test free of nested
-        # quote-escape puzzles.
+        # Return a real tuple repr so the parser's literal_eval avoids quote-escape puzzles.
         payload = json.dumps(
             {
                 "app_id": "org.kde.dolphin",
@@ -419,10 +329,6 @@ async def test_kde_backend_get_active_app_polls_org_deckd_focus_via_gdbus(
 async def test_kde_backend_get_active_app_default_cache_round_trips_all_none(
     monkeypatch,
 ) -> None:
-    """Before any KWin push lands, ``GetActiveWindow`` returns the
-    cache's empty default (all-nulls JSON); the inherited gdbus-poll
-    parse maps that back to a fully-null ``AppInfo`` so the daemon
-    starts on the default deck without surprises."""
 
     async def fake_run(*args: str) -> str:
         return repr((DeckdFocusCache.EMPTY_PAYLOAD,))
@@ -432,31 +338,16 @@ async def test_kde_backend_get_active_app_default_cache_round_trips_all_none(
     assert app == AppInfo(None, None, None, None)
 
 
-# ---------------------------------------------------------------------------
-# KdeFocusBackend — enumeration + raise parity (#133 follow-up).
-#
-# watch_windows is inherited verbatim from GnomeShellFocusBackend (it
-# gdbus-polls ListWindows against the now-answering daemon-owned bus), so
-# there's no KDE override to test for it beyond the capability flag. raise_window
-# / raise_app ARE overridden: they resolve against the daemon's own cached
-# window list and enqueue into the pending-raise queue the KWin script drains.
-# ---------------------------------------------------------------------------
-
-
+# watch_windows is inherited from GNOME (it polls the daemon-owned ListWindows);
+# raise_window / raise_app are overridden to enqueue for the KWin script.
 def test_kde_backend_capabilities_reach_gnome_parity() -> None:
-    """With enumeration (push) and raise (enqueue-and-poll) both wired,
-    KDE re-advertises the surfaces #133 forced it to drop — the KWin-side
-    implementation the issue named as the trigger to re-add the flags."""
     caps = KdeFocusBackend().capabilities()
     assert caps == frozenset(
         {"watch_active_app", "watch_windows", "raise_window", "raise_app"}
     )
-    # Parity with the GNOME backend it subclasses on exactly these four
-    # flags. The GNOME-only session-state pair (``session_lock`` /
-    # ``session_blank``, issue #160) is deliberately NOT inherited: the
-    # GNOME ``org.gnome.ScreenSaver`` probe doesn't exist on KDE, and a
-    # capability whose observer is missing could strand the client in a
-    # lock view it can't clear. KDE's sources are a follow-up.
+    # The GNOME session-state pair is deliberately not inherited: its
+    # org.gnome.ScreenSaver probe doesn't exist on KDE, and a capability with no
+    # observer could strand the client in a lock view it can't clear.
     gnome_caps = GnomeShellFocusBackend().capabilities()
     assert caps <= gnome_caps
     assert gnome_caps - caps == {"session_lock", "session_blank"}
@@ -475,11 +366,7 @@ async def test_kde_backend_raise_window_enqueues_id_present_in_snapshot() -> Non
 
 @pytest.mark.asyncio
 async def test_kde_backend_raise_window_retired_id_raises_failed_without_enqueue() -> None:
-    """An id that retired between the enumeration snapshot and the tap is
-    not in the cached window list: mirror the GNOME backend's ``false``
-    return by raising :class:`RaiseWindowFailed` (the server turns it into
-    a diagnostic ``raise_failed`` / ``declined`` event, #122) and enqueue
-    nothing so the KWin script never chases a dead window."""
+    """Enqueuing nothing keeps the KWin script from chasing a dead window."""
     from deckd.platform import RaiseWindowFailed
 
     cache = DeckdFocusCache()
@@ -502,10 +389,8 @@ async def test_kde_backend_raise_app_enqueues_matching_window() -> None:
         )
     )
     backend = KdeFocusBackend(cache=cache)
-    # Matches on wm_class...
     assert await backend.raise_app("konsole") is True
     assert json.loads(cache.drain_pending_raises()) == ["1"]
-    # ...and on the desktop-file identity carried in sandboxed_app_id.
     assert await backend.raise_app("org.mozilla.firefox") is True
     assert json.loads(cache.drain_pending_raises()) == ["2"]
 
@@ -521,9 +406,7 @@ async def test_kde_backend_raise_app_no_match_returns_false_without_enqueue() ->
 
 @pytest.mark.asyncio
 async def test_kde_backend_raise_window_and_app_do_not_shell_out(monkeypatch) -> None:
-    """The KDE raise path is cache-local (enqueue for the script to
-    drain) — unlike the inherited GNOME path it must never fork ``gdbus``
-    (there is no daemon-side ``RaiseWindow`` method to call)."""
+    """There is no daemon-side ``RaiseWindow`` method on KDE to call."""
     async def boom(*args: str) -> str:
         raise AssertionError(f"raise must not shell out on KDE: {args!r}")
 
@@ -538,26 +421,13 @@ async def test_kde_backend_raise_window_and_app_do_not_shell_out(monkeypatch) ->
 @pytest.mark.asyncio
 async def test_kde_backend_is_a_platform_backend_for_dispatch_compat() -> None:
     assert isinstance(KdeFocusBackend(), PlatformBackend)
-    # Subclasses GnomeShellFocusBackend unchanged for the poll path —
-    # the wire-shape symmetry spike #30 mandated.
     assert issubclass(KdeFocusBackend, GnomeShellFocusBackend)
-    # start / stop are the new KDE-specific overrides; the base no-ops
-    # are still the GNOME backend's defaults.
     assert KdeFocusBackend.start is not PlatformBackend.start
     assert KdeFocusBackend.stop is not PlatformBackend.stop
-    # get_active_app is inherited from GNOME verbatim — no override.
     assert KdeFocusBackend.get_active_app is GnomeShellFocusBackend.get_active_app
 
 
-# ---------------------------------------------------------------------------
-# KdeFocusBackend.start — owning org.deckd.Focus on the session bus
-# ---------------------------------------------------------------------------
-
-
 class FakeKdeBus:
-    """Stand-in for ``dbus_fast.aio.MessageBus`` exercising the export /
-    name-ownership path without touching a real session bus. Exposes
-    just the surface the backend touches."""
 
     def __init__(
         self,
@@ -607,10 +477,6 @@ async def test_kde_backend_start_owns_bus_name_and_exports_service() -> None:
     assert len(bus.exported) == 1
     path, exported = bus.exported[0]
     assert path == "/org/deckd/Focus"
-    # The exported object is the dbus_fast ServiceInterface instance, not
-    # the wrapper itself — the wrapper keeps the cache visible at the
-    # Python level and the interface.__dict__ tells the session bus
-    # what methods to serve.
     assert exported is backend._service.interface
     from dbus_fast import NameFlag
 
@@ -622,7 +488,7 @@ async def test_kde_backend_start_is_idempotent() -> None:
     bus = FakeKdeBus()
     backend = KdeFocusBackend(bus_factory=lambda: bus)
     await backend.start()
-    await backend.start()  # second call is a no-op
+    await backend.start()
     assert len(bus.exported) == 1
     assert len(bus.requested_names) == 1
 
@@ -657,19 +523,14 @@ async def test_kde_backend_stop_releases_name_and_disconnects() -> None:
 @pytest.mark.asyncio
 async def test_kde_backend_stop_is_safe_when_never_started() -> None:
     backend = KdeFocusBackend(bus_factory=lambda: FakeKdeBus())
-    await backend.stop()  # nothing to release; should not raise
+    await backend.stop()
 
 
 @pytest.mark.asyncio
 async def test_kde_backend_start_logs_install_hint_on_success(caplog) -> None:
-    """Acceptance criterion 3 of issue #31: when the KWin focus source is
-    missing the backend must log a clear install hint and not crash the
-    daemon. KDE doesn't have the GNOME failure mode (the daemon owns
-    the org.deckd.Focus name itself, so ``gdbus call`` doesn't fail
-    with "service unknown" when the script is absent). Instead the
-    backend logs the install hint proactively on successful start so a
-    user who forgot to run ``install-focus-kwin`` sees the remedy
-    even though the bus ownership itself succeeded."""
+    """The daemon owns org.deckd.Focus itself, so a missing KWin script never
+    fails a ``gdbus call``; the hint is logged proactively so the user still
+    sees the remedy."""
     import logging
 
     bus = FakeKdeBus()
@@ -681,13 +542,7 @@ async def test_kde_backend_start_logs_install_hint_on_success(caplog) -> None:
     assert hint_records[0].levelno == logging.INFO
 
 
-# ---------------------------------------------------------------------------
-# default_backend() dispatch — KDE-Wayland picks Kde, KDE-X11 still picks X11
-# ---------------------------------------------------------------------------
-
-
 def _reset_module_env(monkeypatch) -> None:
-    # sys.platform pinned for the same reason as tests/test_platform.py:
     # darwin short-circuits to the macOS backend before the env is read.
     monkeypatch.setattr(plat.sys, "platform", "linux")
     for var in ("XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"):
@@ -703,9 +558,7 @@ def test_default_backend_picks_kde_on_kde_wayland(monkeypatch) -> None:
 
 
 def test_default_backend_picks_x11_on_kde_x11(monkeypatch) -> None:
-    """KDE-X11 still falls into the xdotool path (the X11 promotion
-    from #29), not the KWin-script path — KWin scripts are only needed
-    on Wayland where clients can't see each other."""
+    """KWin scripts are only needed on Wayland, where clients can't see each other."""
     _reset_module_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
@@ -716,10 +569,8 @@ def test_default_backend_picks_x11_on_kde_x11(monkeypatch) -> None:
 def test_default_backend_falls_through_to_gnome_when_kde_but_not_wayland(
     monkeypatch,
 ) -> None:
-    """A KDE session whose session type is unset (rare headless dev
-    box) does not become the KWin backend; the historical GNOME default
-    keeps the daemon usable. The KDE backend needs Wayland to be a
-    sensible KWin-script host."""
+    """The KWin-script host needs Wayland; an unset session type (headless dev box)
+    keeps the GNOME default."""
     _reset_module_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
     backend = plat.default_backend()
@@ -729,9 +580,7 @@ def test_default_backend_falls_through_to_gnome_when_kde_but_not_wayland(
 def test_default_backend_picks_kde_when_xdg_current_desktop_has_multiple_entries(
     monkeypatch,
 ) -> None:
-    """``XDG_CURRENT_DESKTOP`` is colon-separated by spec; some distros
-    set e.g. ``KDE:GNOME``. The dispatch splits on ``:`` so KDE anywhere
-    in the list picks the KWin backend on Wayland."""
+    """``XDG_CURRENT_DESKTOP`` is colon-separated by spec."""
     _reset_module_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME:KDE")
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
@@ -740,8 +589,6 @@ def test_default_backend_picks_kde_when_xdg_current_desktop_has_multiple_entries
 
 
 def test_default_backend_kde_dispatch_is_case_insensitive(monkeypatch) -> None:
-    """Plasma variants may write ``kde`` lowercase in some setups; the
-    check compares uppercased so ``KDE`` / ``kde`` / ``Kde`` all match."""
     _reset_module_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "kde")
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")

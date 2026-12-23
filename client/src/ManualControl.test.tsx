@@ -216,8 +216,7 @@ describe("ManualControl", () => {
         />,
       );
       const input = getInput();
-      // The user explicitly raised the IME first (the input is otherwise
-      // not focused, but the event listeners are attached regardless).
+      // The input isn't focused, but its listeners are attached regardless.
       input.value = "abc";
       fireEvent.input(input);
       expect(onType).toHaveBeenCalledExactlyOnceWith("abc");
@@ -447,12 +446,7 @@ describe("ManualControl", () => {
     });
   });
 
-  /* ---------------------------------------------------------------------
-     Strip key buttons + IME toggle are keyboard-activatable
-     (issue #60, AC #3). They use ``onPointerDown`` for fast touch
-     response, so the same Enter/Space keydown handler as the chrome
-     buttons makes them reachable without a mouse.
-     --------------------------------------------------------------------- */
+  // Strip keys act on pointerdown for touch latency, which Enter/Space never fire.
   describe("strip key activation", () => {
     it("Enter activates a strip key button and fires onKey", () => {
       const onKey = vi.fn();

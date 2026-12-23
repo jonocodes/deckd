@@ -12,9 +12,8 @@ function frame(id: string, available: boolean, title?: string): MediaState {
 }
 
 describe("useMediaStore removal frames", () => {
-  // The daemon signals "this player left the bus" with a ``media_state``
-  // carrying ``available: false`` for the ``mpris.<suffix>`` row (#227
-  // review). The store must drop the row, not cache the tombstone.
+  // A player leaving the bus arrives as ``available: false``; drop the row
+  // rather than cache the tombstone.
   it("drops an mpris row on an available:false frame", () => {
     const { result } = renderHook(() => useMediaStore(IDS, PREFIXES));
     act(() => {

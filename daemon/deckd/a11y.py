@@ -1,22 +1,8 @@
-"""App state from the desktop's accessibility tree (ADR-0015).
+"""Deck buttons that mirror an app's own toggles, read over AT-SPI (ADR-0015).
 
-A deck button can mirror one of the app's own on-screen toggles: GIMP's
-toolbox is the motivating case. Every tool slot in GIMP's toolbox is a toggle
-button; the one for the active tool is *checked*, and each slot's description
-names the tool currently on its face ("Pencil Tool: Hard edge painting…").
-GIMP already publishes all of this over AT-SPI, the accessibility bus screen
-readers use, so deckd can read it with no plug-in or app-side setup.
-
-Three layers, so the logic is testable without a desktop:
-
-* :func:`resolve_face` / :func:`resolve_deck_faces` — pure: given a widget's
-  ``control`` / ``variants`` globs and a list of :class:`Toggle` snapshots,
-  which face is on screen and is it active.
-* :class:`AppStateWatcher` — owns the loop: which decks to watch, which
-  accessibility app belongs to each, when to re-read, and when to tell the
-  server a deck's faces changed. Talks to a :class:`ToggleSource`.
-* :class:`AtspiToggleSource` — the real source: raw AT-SPI over ``dbus-fast``
-  (already a daemon dependency), no ``pyatspi``/GObject needed. Linux only.
+GIMP's toolbox is the motivating case: each tool slot is a toggle button,
+the active tool's is checked, and each slot's description names the tool
+on its face. AT-SPI is read raw over ``dbus-fast`` (no ``pyatspi``/GObject).
 """
 
 from __future__ import annotations
@@ -49,11 +35,8 @@ CONNECT_RETRY_S = 10.0
 
 @dataclass(frozen=True)
 class Toggle:
-    """One toggle button in an app, as its accessibility tree reports it.
-
-    ``label`` is the toggle's own accessible name, else its description,
-    else its parent's description: GIMP's toolbox buttons are unnamed and
-    their parent panel carries "<Tool> Tool: <tooltip>".
+    """``label`` falls back to the parent's description because GIMP's
+    toolbox buttons are unnamed and their parent carries "<Tool> Tool: …".
     """
 
     label: str
@@ -62,10 +45,7 @@ class Toggle:
 
 @dataclass(frozen=True)
 class FaceState:
-    """Which face a button shows and whether it is lit.
-
-    ``face`` is 0 for the widget's own face and ``n`` for ``variants[n-1]``.
-    """
+    """``face`` is 0 for the widget's own face and ``n`` for ``variants[n-1]``."""
 
     face: int
     active: bool
@@ -84,14 +64,8 @@ def deck_has_controls(deck: "Deck") -> bool:
 
 
 def resolve_face(widget: "Widget", toggles: list[Toggle]) -> FaceState | None:
-    """The face ``widget`` should show, given the app's current toggles.
-
-    Faces are tried in order (the widget's own, then each variant). A face
-    whose ``control`` matches a *checked* toggle wins outright: that tool is
-    the active one. Otherwise the first face whose ``control`` matches any
-    toggle is the one on screen, unlit. ``None`` means no face matched, so
-    the client keeps the widget's own face, unlit.
-    """
+    """A face matching a *checked* toggle wins outright; otherwise the first
+    face matching any toggle is shown, unlit. ``None``: nothing matched."""
     controls: list[str | None] = [widget.control]
     controls.extend(v.control for v in widget.variants or [])
     on_screen: int | None = None
@@ -111,7 +85,6 @@ def resolve_face(widget: "Widget", toggles: list[Toggle]) -> FaceState | None:
 
 
 def resolve_deck_faces(deck: "Deck", toggles: list[Toggle]) -> dict[str, FaceState]:
-    """:func:`resolve_face` for every control widget in ``deck`` that matched."""
     faces: dict[str, FaceState] = {}
     for widget in deck.widgets:
         if not widget_has_control(widget):
@@ -126,12 +99,8 @@ _VERSION_SUFFIX = re.compile(r"[-_ ]?\d+(\.\d+)*$")
 
 
 def app_belongs_to_deck(deck: "Deck", app_name: str) -> bool:
-    """True if the accessibility app named ``app_name`` is ``deck``'s app.
-
-    Uses the deck's own ``match`` rules (case-insensitive, last dotted
-    segment), so ``org.gimp.GIMP`` (Flatpak) matches a ``gimp`` deck. A
-    trailing version (``gimp-3.2``) is also tried without it.
-    """
+    """Uses the deck's ``match`` rules; a trailing version (``gimp-3.2``) is
+    also tried without it."""
     if not app_name:
         return False
     if deck.matches_identity(AppInfo(app_id=app_name, wm_class=None)):
@@ -141,15 +110,13 @@ def app_belongs_to_deck(deck: "Deck", app_name: str) -> bool:
 
 
 class ToggleSource(Protocol):
-    """Where :class:`AppStateWatcher` reads app state from."""
-
     async def connect(self, on_event: Callable[[str], None]) -> None:
         """Open the source. ``on_event(app)`` is called when ``app`` reports
         a toggle or description change."""
         ...
 
     async def apps(self) -> list[tuple[str, str]]:
-        """``(app handle, app name)`` for every app on the bus."""
+        """``(app handle, app name)`` pairs."""
         ...
 
     async def toggles(self, app: str) -> list[Toggle]:
@@ -165,12 +132,8 @@ OnFacesChanged = Callable[[str, dict[str, FaceState]], Awaitable[None]]
 class AppStateWatcher:
     """Keeps the faces of every watched deck in step with its app.
 
-    The server calls :meth:`watch` with the decks currently on screen; the
-    watcher finds each deck's app on the accessibility bus, reads its
-    toggles on every relevant event (and every :data:`POLL_INTERVAL_S` as a
-    backstop), and calls ``on_change(deck_id, faces)`` whenever a deck's
-    faces differ from what it last reported. When nothing is watched the
-    source is closed, so deckd only listens while a deck needs it.
+    The source is closed while nothing is watched, so deckd only listens
+    on the accessibility bus while a deck needs it.
     """
 
     def __init__(
@@ -200,11 +163,9 @@ class AppStateWatcher:
         return self._source_factory is not None
 
     def faces(self, deck_id: str) -> dict[str, FaceState]:
-        """Last faces reported for ``deck_id`` (empty if none/unknown)."""
         return dict(self._faces.get(deck_id, {}))
 
     def watch(self, decks: list["Deck"]) -> None:
-        """Set the decks to keep in step. Decks without controls are ignored."""
         wanted = {d.id: d for d in decks if d.id and deck_has_controls(d)}
         if wanted.keys() == self._decks.keys() and all(
             wanted[k] is self._decks[k] for k in wanted
@@ -271,7 +232,6 @@ class AppStateWatcher:
         return source
 
     async def refresh(self) -> None:
-        """One pass: find apps for watched decks, read toggles, report changes."""
         source = await self._ensure_source()
         if source is None:
             return
@@ -327,8 +287,6 @@ class AppStateWatcher:
         except Exception:  # pragma: no cover - keep the daemon alive
             log.exception("app state watcher crashed")
 
-
-# -- AT-SPI over dbus-fast ----------------------------------------------------
 
 # AT-SPI enum values (at-spi2-core ``atspi-constants.h``).
 _ROLE_TOGGLE_BUTTON = 62

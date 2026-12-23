@@ -1,15 +1,3 @@
-"""Unit tests for the MPRIS art URL resolver (issue #57).
-
-The resolver is the part of the daemon's ``/mpris/<row>/art`` proxy
-that turns a row's current ``mpris:artUrl`` string into
-``(content_type, bytes)``. It supports three shapes — ``file://``,
-``http(s)://``, ``data:`` — and rejects everything else by returning
-``None`` so the proxy 404s cleanly.
-
-The HTTP / ``data:`` shapes are stubbed via dependency injection
-(``urlopen`` / ``base64``), so no network or local filesystem is
-touched in the unit tests.
-"""
 from __future__ import annotations
 
 import base64
@@ -32,11 +20,8 @@ def test_file_url_reads_local_bytes(tmp_path: Path) -> None:
 
 
 def test_file_url_decodes_percent_encoded_path(tmp_path: Path) -> None:
-    """``mpris:artUrl`` percent-encodes spaces / unicode in the path
-    (``Dance%20The%20Devil%20Away/art.jpg``) while the filesystem
-    holds the decoded form. The resolver decodes before opening so
-    real-world VLC / Firefox URLs don't 404 (issue #57).
-    """
+    """VLC / Firefox percent-encode the path; the filesystem holds the
+    decoded form."""
     art = tmp_path / "Dance The Devil Away"
     art.mkdir()
     cover = art / "art.jpg"
@@ -49,9 +34,6 @@ def test_file_url_decodes_percent_encoded_path(tmp_path: Path) -> None:
 
 
 def test_file_url_rejects_path_outside_file_scheme() -> None:
-    # ``smb://`` is a non-``file://`` scheme — even if the rest of the
-    # string looks like a path, the resolver must reject it rather than
-    # open an arbitrary URL.
     assert resolve_mpris_art("smb://server/cover.jpg", urlopen=lambda *a, **k: None) is None
 
 
@@ -101,10 +83,7 @@ def test_data_url_decodes_base64_payload() -> None:
 
 
 def test_data_url_without_base64_marker_is_rejected() -> None:
-    # ``data:image/png,AAA`` (un-encoded text) is technically valid
-    # per the data: URL spec but is rare in the wild; we only ship
-    # base64, so reject it for v1 — keeps the resolver small and
-    # future-proofs us against malformed bytes.
+    # Valid per the data: URL spec but rare in the wild; only base64 is supported.
     assert (
         resolve_mpris_art(
             "data:image/png,AAA", urlopen=lambda *a, **k: None
@@ -126,8 +105,6 @@ def test_empty_or_non_string_url_returns_none() -> None:
 
 
 def test_malformed_data_url_returns_none() -> None:
-    # ``data:`` with no media type / payload is malformed; treat as
-    # no-art and 404.
     assert resolve_mpris_art("data:", urlopen=lambda *a, **k: None) is None
     assert (
         resolve_mpris_art("data:image/png", urlopen=lambda *a, **k: None) is None

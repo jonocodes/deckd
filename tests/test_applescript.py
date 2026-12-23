@@ -1,11 +1,3 @@
-"""The ``applescript:`` action: macOS's counterpart to ``dbus:``.
-
-Seam under test: pressing a button with an ``applescript:`` action runs
-``osascript`` with the script as ``-e`` arguments (never through a shell),
-waits for it with a timeout, and maps a refusal for want of a permission to
-:class:`PermissionDenied` so the server toasts it (#196). Off macOS the
-action logs and does nothing, like ``dbus:`` without ``dbus-fast``.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -27,11 +19,6 @@ from deckd.input import PermissionDenied
 from deckd.server import _action_primitive
 
 from conftest import make_test_server
-
-
-# ---------------------------------------------------------------------------
-# Fakes
-# ---------------------------------------------------------------------------
 
 
 class _FakeProc:
@@ -65,8 +52,6 @@ class _FakeProc:
 
 
 class _Spawner:
-    """Stands in for ``asyncio.create_subprocess_exec``."""
-
     def __init__(self, proc: _FakeProc | None = None) -> None:
         self.proc = proc or _FakeProc()
         self.calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
@@ -90,7 +75,7 @@ def spawner(monkeypatch: pytest.MonkeyPatch) -> _Spawner:
 
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> mac.PermissionLedger:
-    """A fresh process-wide ledger, so tests don't leak denials."""
+    """The ledger is process-wide; a fresh one keeps denials from leaking."""
     fresh = mac.PermissionLedger()
     monkeypatch.setattr(mac, "PERMISSIONS", fresh)
     monkeypatch.setattr(mac, "_responsible_app_name", lambda: "deckd.app")
@@ -107,11 +92,6 @@ def _ctx() -> ActionContext:
 
 def _widget(script: str) -> Widget:
     return Widget(id="as-btn", kind="button", action=Action(applescript=script))
-
-
-# ---------------------------------------------------------------------------
-# Schema
-# ---------------------------------------------------------------------------
 
 
 def test_deck_loads_single_line_and_block_scripts(tmp_path: Path) -> None:
@@ -158,11 +138,6 @@ def test_action_primitive_names_applescript() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# argv
-# ---------------------------------------------------------------------------
-
-
 def test_argv_single_line() -> None:
     assert applescript_mod.osascript_argv('tell application "Music" to playpause') == [
         "osascript", "-e", 'tell application "Music" to playpause',
@@ -184,11 +159,6 @@ def test_argv_keeps_blank_lines_inside_the_script() -> None:
     assert applescript_mod.osascript_argv("set x to 1\n\nreturn x") == [
         "osascript", "-e", "set x to 1", "-e", "", "-e", "return x",
     ]
-
-
-# ---------------------------------------------------------------------------
-# Dispatch on macOS
-# ---------------------------------------------------------------------------
 
 
 async def test_press_runs_osascript_without_a_shell(
@@ -267,11 +237,6 @@ async def test_unrelated_script_error_is_logged_not_raised(
         await run_action(_widget("get window 9"), _ctx())
     assert any("-1728" in r.getMessage() for r in caplog.records)
     assert ledger.denied() == frozenset()
-
-
-# ---------------------------------------------------------------------------
-# Permission refusals (#196)
-# ---------------------------------------------------------------------------
 
 
 async def test_automation_refused_for_target_app(
@@ -362,11 +327,6 @@ async def test_keystroke_refused_maps_to_accessibility(
     assert ledger.denied() == frozenset({mac.ACCESSIBILITY_MISSING})
 
 
-# ---------------------------------------------------------------------------
-# Off macOS
-# ---------------------------------------------------------------------------
-
-
 async def test_non_macos_press_logs_and_does_nothing(
     spawner: _Spawner, as_linux: None, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -419,11 +379,6 @@ async def test_macro_step_refusal_propagates(
     )
     with pytest.raises(PermissionDenied):
         await run_action(widget, _ctx())
-
-
-# ---------------------------------------------------------------------------
-# Server: a refused script toasts the presser
-# ---------------------------------------------------------------------------
 
 
 DECK = """

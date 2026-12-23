@@ -1,23 +1,3 @@
-"""Schema and integration tests for the nowplaying widget (issue #50).
-
-Three concerns, one ticket:
-
-1. The ``NowPlaying`` Pydantic model (schema for the new widget kind).
-2. The matching ``mpris.yaml`` shipping deck + ``Deck`` / ``Widget``
-   models accepting a ``nowplaying``-kind widget with the
-   ``empty_state`` knob (issue #58 removed the ``ordering`` knob).
-3. The server's view-resolution hook: ``select_view`` / ``clear_view``
-   client -> daemon messages resolve the synthetic ``mpris`` view to
-   the ``mpris.yaml`` deck, with the ``view`` field set on the
-   ``DeckMessage`` so the client can tell focus-driven decks from
-   client-requested ones. An unknown view produces a ``DeckMessage``
-   with ``view`` set to the request and ``error`` set to a
-   ``"view not found"`` code.
-
-The integration tests live here (rather than in ``test_mpris_websocket.py``)
-because the seam they exercise — view resolution in ``Server._dispatch`` —
-is a server concern, not a per-row media-pump concern.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -35,15 +15,7 @@ from deckd.mpris import NowPlaying
 from deckd.platform import AppInfo
 
 
-# ---------------------------------------------------------------------------
-# Schema tests
-# ---------------------------------------------------------------------------
-
-
 def test_nowplaying_defaults() -> None:
-    """The model's only required field is ``id``; ``size`` is an optional
-    reflow extent (ADR-0010) and ``empty_state`` defaults to ``show``
-    (issue #58 removed the ``ordering`` knob)."""
     widget = NowPlaying.model_validate({"id": "browser", "size": [4, 2]})
 
     assert widget.id == "browser"
@@ -52,7 +24,6 @@ def test_nowplaying_defaults() -> None:
 
 
 def test_nowplaying_accepts_explicit_knobs() -> None:
-    """The ``empty_state`` knob accepts both documented values."""
     hidden = NowPlaying.model_validate(
         {"id": "browser", "size": [4, 2], "empty_state": "hide"}
     )
@@ -67,21 +38,17 @@ def test_nowplaying_accepts_explicit_knobs() -> None:
     ],
 )
 def test_nowplaying_rejects_unknown_knobs(field: str, value: str) -> None:
-    """Invalid knob values are a schema violation, surfaced as ``ValidationError``."""
     with pytest.raises(ValidationError):
         NowPlaying.model_validate({"id": "browser", "size": [4, 2], field: value})
 
 
 def test_nowplaying_defaults_size_to_none() -> None:
-    """``size`` is optional (ADR-0010): a nowplaying is typically a
-    full-surface view rendered outside the flow, so it needs no span."""
+    """A nowplaying is a full-surface view rendered outside the flow, so it needs no span."""
     widget = NowPlaying.model_validate({"id": "browser"})
     assert widget.size is None
 
 
 def test_nowplaying_rejects_extra_fields() -> None:
-    """Unknown fields are rejected so a typo in ``mpris.yaml`` is loud
-    (issue #58: the removed ``ordering`` knob is the most likely typo)."""
     with pytest.raises(ValidationError):
         NowPlaying.model_validate(
             {"id": "browser", "size": [4, 2], "ordring": "stable"}
@@ -90,11 +57,7 @@ def test_nowplaying_rejects_extra_fields() -> None:
 
 @pytest.mark.parametrize("model", [NowPlaying, Widget])
 def test_rejects_removed_ordering_knob(model) -> None:
-    """Issue #58 removed the ``ordering`` knob: a deck that still
-    declares it must fail loud rather than silently ignore the intent.
-    Both the dedicated ``NowPlaying`` model and the generic
-    ``Widget`` model (the one YAML flows through) reject it via
-    ``extra='forbid'``."""
+    """A deck still declaring it must fail loud rather than silently drop the intent."""
     payload = {
         "id": "browser",
         "kind": "nowplaying",
@@ -106,10 +69,6 @@ def test_rejects_removed_ordering_knob(model) -> None:
 
 
 def test_widget_accepts_nowplaying_kind_with_optional_knobs() -> None:
-    """The daemon's ``Widget`` model (the one YAML flows through) accepts a
-    ``nowplaying`` kind and round-trips the optional ``empty_state``
-    field the client needs to know about (issue #58 removed the
-    ``ordering`` knob)."""
     widget = Widget.model_validate(
         {
             "id": "browser",
@@ -132,8 +91,6 @@ def test_widget_defaults_nowplaying_knobs() -> None:
 
 
 def test_widget_rejects_nowplaying_knobs_on_other_kinds() -> None:
-    """Mirrors the existing media-only-fields rule: ``empty_state``
-    is only valid on ``kind: nowplaying``."""
     with pytest.raises(ValueError, match="nowplaying-only"):
         Widget.model_validate(
             {
@@ -145,22 +102,13 @@ def test_widget_rejects_nowplaying_knobs_on_other_kinds() -> None:
 
 
 def test_widget_nowplaying_round_trips_through_json_wire_shape() -> None:
-    """The TS ``Widget`` type declares ``empty_state`` as an optional
-    ``null``-able field. This is the wire-shape contract: a ``Widget``
-    serialised on the Python side must parse back into the same shape
-    with the documented default populated (so a TS client can rely on
-    receiving the key even when the YAML omits it — issue #58 dropped
-    ``ordering``)."""
+    """A TS client with a stale types file still destructures every key, so defaults must be on the wire."""
     widget = Widget.model_validate(
         {"id": "browser", "kind": "nowplaying", "size": [4, 2]}
     )
-    # The on-the-wire shape is ``model_dump_json()`` parsed by the TS
-    # client — every key the TS union declares must be present so a
-    # client with a stale types file can still destructure it.
     dumped = json.loads(widget.model_dump_json())
     assert dumped["kind"] == "nowplaying"
     assert dumped["empty_state"] == "show"
-    # And a wire shape with the knob explicit survives the round-trip.
     explicit = Widget.model_validate(
         {
             "id": "browser",
@@ -173,42 +121,26 @@ def test_widget_nowplaying_round_trips_through_json_wire_shape() -> None:
     assert explicit_dumped["empty_state"] == "hide"
 
 
-# ---------------------------------------------------------------------------
-# mpris.yaml: the shipping deck
-# ---------------------------------------------------------------------------
-
-
 REPO_DECKS_DIR = Path(__file__).parent.parent / "decks"
 
 
 def test_shipping_mpris_deck_loads_and_has_nowplaying_widget() -> None:
-    """The new ``mpris.yaml`` shipping deck declares one ``nowplaying``
-    widget and loads through the regular deck loader."""
     store = load_decks(REPO_DECKS_DIR)
-    # Match-by-token id is "mpris"; the deck id is the first match token.
+    # The deck id is the first match token.
     assert "mpris" in store
     deck = store["mpris"]
     assert len(deck.widgets) == 1
     widget = deck.widgets[0]
     assert widget.kind == "nowplaying"
-    assert widget.id  # non-empty
-    # Default survives the round-trip even when the YAML omits it.
-    # (Issue #58 removed the ``ordering`` knob — no longer asserted.)
+    assert widget.id
     assert widget.empty_state == "show"
 
 
 def test_shipping_decks_round_trip_through_deck_dump() -> None:
-    """Every shipping deck must survive ``Deck.model_dump`` losslessly
-    so the daemon can serialise it to the client."""
     store = load_decks(REPO_DECKS_DIR)
     for original in store.decks:
         rebuilt = Deck.model_validate(original.model_dump())
         assert rebuilt.id == original.id
-
-
-# ---------------------------------------------------------------------------
-# View resolution: server end-to-end
-# ---------------------------------------------------------------------------
 
 
 MPRIS_DECK = """
@@ -247,9 +179,6 @@ async def _drain(ws) -> list[dict]:
 
 
 async def _drive_session(tmp_path: Path, payloads: list[dict]) -> list[dict]:
-    """Drive a single websocket session end-to-end and return every message
-    it received, in arrival order. Each ``payload`` is sent in sequence
-    between drains."""
     (tmp_path / "default.yaml").write_text(DEFAULT_DECK)
     _write(tmp_path, "mpris.yaml", MPRIS_DECK)
     server, *_ = make_test_server(decks_dir=tmp_path)
@@ -268,9 +197,6 @@ async def _drive_session(tmp_path: Path, payloads: list[dict]) -> list[dict]:
 
 
 async def test_select_view_pushes_mpris_deck_with_view_set(tmp_path: Path) -> None:
-    """Sending ``select_view: "mpris"`` after connect causes the server to
-    push a ``DeckMessage`` with ``view: "mpris"`` and the ``mpris.yaml``
-    widgets in its ``widgets`` array."""
     messages = await _drive_session(tmp_path, [{"type": "select_view", "view": "mpris"}])
     decks = [m for m in messages if m.get("type") == "deck"]
     assert len(decks) == 2, f"expected initial + view-pushed decks, got {decks}"
@@ -283,8 +209,6 @@ async def test_select_view_pushes_mpris_deck_with_view_set(tmp_path: Path) -> No
 
 
 async def test_clear_view_reverts_to_focused_app_deck(tmp_path: Path) -> None:
-    """``clear_view`` undoes a previous ``select_view``: the next push is
-    the focused-app deck with ``view: null``."""
     messages = await _drive_session(
         tmp_path,
         [
@@ -300,28 +224,18 @@ async def test_clear_view_reverts_to_focused_app_deck(tmp_path: Path) -> None:
 
 
 async def test_unknown_view_returns_error(tmp_path: Path) -> None:
-    """A ``select_view`` with an unknown view name produces a
-    ``DeckMessage`` with the requested ``view`` echoed back,
-    ``error: "view not found"``, and the focused-app widgets intact so
-    the chrome stays usable while the failure is surfaced."""
     messages = await _drive_session(tmp_path, [{"type": "select_view", "view": "nope"}])
     decks = [m for m in messages if m.get("type") == "deck"]
     assert len(decks) == 2
     errored = decks[-1]
     assert errored["view"] == "nope"
     assert errored["error"] == "view not found"
-    # The focused-app widgets still ride along so the chrome doesn't
-    # blank out — only a real deck error (bad YAML) collapses the grid.
+    # Focused-app widgets ride along so the chrome doesn't blank out.
     assert [w["kind"] for w in errored["widgets"]] == ["button"]
 
 
 async def test_view_resolution_holds_across_focus_changes(tmp_path: Path) -> None:
-    """A selected view survives the next genuine focus change — the user
-    selected the chrome view intentionally, so it sticks until
-    ``clear_view`` (or the session ends). This is the carve-out from
-    ADR-0003: focus re-resolves the *deck*, but a selected view isn't a
-    deck, it's a chrome view the daemon re-pushes on every focus change
-    until the client explicitly clears it."""
+    """A selected view is a chrome view, not a deck, so it sticks across focus changes until cleared (ADR-0003 carve-out)."""
     (tmp_path / "default.yaml").write_text(DEFAULT_DECK)
     _write(
         tmp_path,
@@ -346,7 +260,6 @@ widgets:
             await ws.send(json.dumps({"type": "select_view", "view": "mpris"}))
             messages.extend(await _drain(ws))
             await focus_backend.push(AppInfo(app_id="firefox", wm_class="firefox"))
-            # Give the daemon a moment to react to the focus change.
             await asyncio.sleep(0.2)
             messages.extend(await _drain(ws))
     finally:
@@ -355,6 +268,5 @@ widgets:
 
     decks = [m for m in messages if m.get("type") == "deck"]
     assert decks, "no deck frames received"
-    # Every push after the initial one keeps ``view == "mpris"``.
     for deck in decks[1:]:
         assert deck["view"] == "mpris"

@@ -1,10 +1,3 @@
-/** Non-blocking toast for a failed media command (issue #64).
- *
- * The daemon sends a ``media_error`` frame naming the player and whether a
- * retry is worth attempting; this renders it above the bottom chrome with
- * Retry / Dismiss. It never blocks the grid — a rejected volume tap should
- * not cost you the rest of the deck. ``aria-live="polite"`` announces it.
- */
 export function MediaErrorToast({
   player,
   message,

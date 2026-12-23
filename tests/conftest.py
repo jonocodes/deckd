@@ -1,4 +1,3 @@
-"""Shared test fixtures for deckd daemon tests."""
 from __future__ import annotations
 
 import asyncio
@@ -15,10 +14,8 @@ from aiohttp.test_utils import TestServer
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "daemon"))
 
-# ``dbus-fast`` is an optional extra (issue #27): setup-linux installs the
-# `[dbus]` extra, setup-macos skips it. Tests that drive the real parse /
-# dispatch path (which imports ``dbus_fast.BusType``) carry this marker so
-# they skip cleanly on a macOS checkout without the extra.
+# dbus-fast is an optional extra that setup-macos skips, so tests that import
+# it must skip cleanly there.
 requires_dbus = pytest.mark.skipif(
     importlib.util.find_spec("dbus_fast") is None,
     reason="dbus-fast optional extra ('[dbus]') not installed (issue #27)",
@@ -28,21 +25,12 @@ from deckd.input import ScrollController
 from deckd.platform import AppInfo
 from deckd.server import Server
 
-# Stable fixture decks for the server behaviour tests. Deliberately NOT the
-# shipping ``decks/`` dir — that's a user-editable file whose widget ids and
-# app-badge fields drift, which would (and did) break tests that assert on
-# specific widgets. A separate smoke test loads the real decks.
+# Not the shipping ``decks/`` dir: users edit those, and their widget ids drift
+# out from under tests that assert on specific widgets.
 DECKS_DIR = Path(__file__).parent / "fixtures" / "decks"
 
 
-# ---------------------------------------------------------------------------
-# Fake sinks
-# ---------------------------------------------------------------------------
-
-
 class FakeScrollSink:
-    """Records scroll deltas emitted by ScrollController."""
-
     def __init__(self) -> None:
         self.deltas: list[int] = []
 
@@ -54,11 +42,6 @@ class FakeScrollSink:
 
 
 class FakePointerSink:
-    """Records pointer and key events emitted by a uinput device.
-
-    Each entry is a dict: {"type": "key"|"pointer"|"click", ...}
-    """
-
     def __init__(self) -> None:
         self.events: list[dict] = []
 
@@ -76,40 +59,23 @@ class FakePointerSink:
 
 
 class FakeFocusBackend:
-    """Async iterator of AppInfo values driven by the test.
-
-    Usage::
-
-        backend = FakeFocusBackend()
-        await backend.push(AppInfo(app_id="firefox", wm_class="firefox"))
-
-    Duck-types ``PlatformBackend``: implements ``start`` / ``stop`` as
-    no-ops so the daemon's run_focus_watcher — which now awaits
-    ``backend.start()`` before the first poll (issue #31, KDE backend
-    owns a session-bus name there) — works against this fake unchanged.
-    """
+    """Duck-types ``PlatformBackend``; start/stop exist because run_focus_watcher awaits them."""
 
     def __init__(self) -> None:
         self._queue: asyncio.Queue[AppInfo] = asyncio.Queue()
         self._initial: AppInfo | None = None
 
     def capabilities(self) -> frozenset[str]:
-        # Default: legacy focus-only surface. Tests that need the
-        # ``watch_windows`` capability either swap in a fake that
-        # overrides this or set ``_capabilities`` directly.
+        # Tests that need ``watch_windows`` set ``_capabilities`` or override this.
         return getattr(self, "_capabilities", frozenset({"watch_active_app"}))
 
-    async def start(self) -> None:  # mirror PlatformBackend.start no-op
+    async def start(self) -> None:
         pass
 
-    async def stop(self) -> None:  # mirror PlatformBackend.stop no-op
+    async def stop(self) -> None:
         pass
 
     async def get_active_app(self) -> AppInfo | None:
-        """Return the seeded ``initial`` app, or ``None`` when no test
-        value was set. The daemon's :meth:`Server.run_focus_watcher`
-        awaits this once at startup.
-        """
         return self._initial
 
     def set_initial(self, app_info: AppInfo | None) -> None:
@@ -124,13 +90,7 @@ class FakeFocusBackend:
 
 
 class FakeDbusBus:
-    """Stand-in for ``dbus_fast.aio.MessageBus`` at the ActionContext seam.
-
-    Records every ``call(message)`` into the shared ``all_calls`` list passed
-    at construction time so a test can assert on the destination, path,
-    interface, method, and body across every bus opened. Optionally raises
-    a configured exception from ``call`` to exercise the error path.
-    """
+    """Stand-in for ``dbus_fast.aio.MessageBus``; every bus records into one shared ``all_calls``."""
 
     def __init__(
         self,
@@ -171,12 +131,6 @@ class FakeDbusBus:
 
 
 class FakeDbusBusFactory:
-    """Callable returning ``FakeDbusBus`` instances, one per call.
-
-    Buses are appended to ``self.buses`` and every call made on any bus is
-    appended to ``self.calls`` so a test can inspect them after the fact.
-    """
-
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
         self.buses: list[FakeDbusBus] = []
@@ -188,20 +142,9 @@ class FakeDbusBusFactory:
         return bus
 
 
-# ---------------------------------------------------------------------------
-# Server fixture
-# ---------------------------------------------------------------------------
-
 @pytest.fixture(autouse=True)
 def _no_host_tcc(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the macOS permission checks off the host's real TCC state (#196).
-
-    ``MacFocusBackend.health_issues`` asks TCC whether this process may
-    automate System Events, and the process-wide ledger remembers refusals
-    across calls. On a Mac checkout either would make a test's result
-    depend on the developer's own grants (or on an earlier test), so every
-    test starts with "can't tell" and an empty ledger.
-    """
+    """Keep results independent of the developer's real TCC grants and of earlier tests' refusals."""
     import deckd.platform_macos as mac
 
     monkeypatch.setattr(mac, "_automation_permission", lambda: None)
@@ -210,36 +153,24 @@ def _no_host_tcc(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def as_linux(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin ``sys.platform`` to Linux for tests that assert the Linux branch.
-
-    Several forks read ``sys.platform`` at call time — the URL opener
-    (``xdg-open`` vs ``open``), the clipboard tools (``wl-copy`` vs
-    ``pbcopy``), and ``default_backend()``'s GNOME / KDE / X11 dispatch.
-    On a macOS checkout those take the Mac path and the Linux assertions
-    fail, a false negative CI (Linux-only) never sees. Mac-branch tests
-    pin the other way with :func:`as_macos`.
-    """
+    """Code that reads ``sys.platform`` at call time would take the Mac path on a Mac checkout."""
     monkeypatch.setattr(sys, "platform", "linux")
 
 
 @pytest.fixture
 def as_macos(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin ``sys.platform`` to macOS — the counterpart to :func:`as_linux`,
-    so the Mac branch is covered from a Linux checkout too."""
     monkeypatch.setattr(sys, "platform", "darwin")
 
 
 @dataclass
 class ServerHandle:
-    """Everything a test needs to interact with a running daemon instance."""
-
     server: Server
     scroll_sink: FakeScrollSink
     key_sink: FakePointerSink
     called: list[tuple[str, str]]  # ("shell"|"terminal", value)
     port: int
-    dbus_buses: list  # list of fake dbus buses (one per press)
-    dbus_calls: list[dict]  # all dbus call records from the session
+    dbus_buses: list  # one per press
+    dbus_calls: list[dict]
 
     @property
     def ws_url(self) -> str:
@@ -298,11 +229,6 @@ async def srv(monkeypatch) -> AsyncIterator[ServerHandle]:
     await server.scroll.close()
 
 
-# ---------------------------------------------------------------------------
-# Shared test helpers
-# ---------------------------------------------------------------------------
-
-
 def make_test_server(
     *,
     decks_dir: Path,
@@ -311,13 +237,7 @@ def make_test_server(
     media_manager=None,
     mpris_backend=None,
 ) -> tuple[Server, FakeScrollSink, FakePointerSink, FakeDbusBusFactory]:
-    """Build a ``Server`` with the same fake sinks used by the fixtures.
-
-    Returns ``(server, scroll_sink, key_sink, dbus_factory)``; the caller
-    is responsible for booting and tearing down the ``TestServer`` and
-    for the ``monkeypatch`` of ``actions._run_shell`` / ``run_terminal``
-    if it wants the fake shell behaviour.
-    """
+    """Caller boots/tears down the ``TestServer`` and fakes the shell actions if needed."""
     scroll_sink = FakeScrollSink()
     key_sink = FakePointerSink()
     dbus_factory = FakeDbusBusFactory()

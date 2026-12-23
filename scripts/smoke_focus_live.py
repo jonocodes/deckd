@@ -1,32 +1,9 @@
 #!/usr/bin/env python3
-"""Live-bus GNOME focus smoke test (issue #129) — NOT run in CI.
-
-The stage-2 running-windows list silently returned ``[]`` on every real
-GNOME session because the extension called ``get_window_actors()`` on the
-wrong object (fixed in e166242). No test caught it: every stage-2 test
-mocks ``gdbus`` daemon-side (``tests/test_platform.py``,
-``tests/test_running_windows_websocket.py``), so the actual extension ↔
-session-bus contract is never exercised. This is the missing third leg —
-it drives the *production* ``GnomeShellFocusBackend`` over the *live*
-session bus and asserts well-formed responses, catching interface /
-receiver drift (method on the wrong object, renamed signature, a
-silently-empty enumeration) that daemon-side mocks structurally cannot.
-
-Sibling of ``scripts/smoke_mpris_live.py``. Same skip contract: it needs
-a GNOME session with the ``deckd-focus@local`` extension installed and
-enabled (``org.deckd.Focus`` owned on the session bus). When that name
-isn't on the bus — headless, CI, extension not installed — it prints
-SKIP and exits 0 rather than failing, so it never gates a PR.
-
-    just smoke-focus     # or: .venv/bin/python scripts/smoke_focus_live.py
-
-Prereq beyond the extension: at least one normal window open (the
-terminal running this counts). An empty ``ListWindows`` on a session that
-plainly has windows is exactly the e166242 bug, so it's a FAIL, not a
-skip.
-
-Exit codes: 0 = passed (or skipped, name not on bus), 1 = the extension
-answered but a response was malformed / empty / the wrong shape.
+"""Live-bus GNOME focus smoke test: the real ``GnomeShellFocusBackend``
+against the installed extension. The daemon-side tests mock ``gdbus``, so
+only this catches extension/bus drift (a method on the wrong object once
+made ``ListWindows`` silently return ``[]``). Skips and exits 0 when
+``org.deckd.Focus`` isn't on the session bus.
 """
 from __future__ import annotations
 
@@ -44,11 +21,8 @@ BOGUS_WINDOW_ID = "deckd-smoke-bogus-window-id"
 
 
 async def _focus_name_owned() -> bool:
-    """True iff ``org.deckd.Focus`` is currently owned on the session bus.
-
-    Uses the bus daemon's own ``NameHasOwner`` so a missing ``gdbus``,
-    an unreachable bus, or an uninstalled extension all collapse to the
-    same "skip" answer rather than a spurious failure."""
+    """A missing ``gdbus``, an unreachable bus and an uninstalled extension
+    all collapse to the same "skip" answer."""
     try:
         out = await _run(
             "gdbus",
@@ -70,17 +44,15 @@ async def _focus_name_owned() -> bool:
 async def _run_checks(backend: GnomeShellFocusBackend) -> list[str]:
     failures: list[str] = []
 
-    # GetActiveWindow -> a parseable AppInfo. The parse itself is the
-    # contract check: a renamed key or a non-JSON reply raises here.
+    # The parse itself is the contract check: a renamed key or a non-JSON
+    # reply raises here.
     active = await backend.get_active_app()
     print(f"GetActiveWindow -> {active}")
     if not isinstance(active, AppInfo):
         failures.append(f"GetActiveWindow returned {type(active).__name__}, not AppInfo")
 
-    # ListWindows -> a non-empty list of well-formed WindowInfo. Non-empty
-    # is the e166242 guard: a session with windows open must enumerate at
-    # least one. Each entry needs a non-empty window_id (the id the raise
-    # path keys on) — that's the shape the chrome list depends on.
+    # A session with windows open (this terminal counts) must enumerate at
+    # least one; empty here was the wrong-receiver bug.
     windows = await backend._list_windows_once()
     print(f"ListWindows -> {len(windows)} window(s)")
     if not windows:
@@ -94,9 +66,7 @@ async def _run_checks(backend: GnomeShellFocusBackend) -> list[str]:
         elif not win.window_id:
             failures.append(f"ListWindows[{i}] has an empty window_id ({win!r})")
 
-    # RaiseWindow(bogus) -> false, surfaced as RaiseWindowFailed. This is
-    # the #127 verification bullet that went unmet: a bogus id must be
-    # declined, not silently accepted.
+    # A bogus id must be declined, not silently accepted.
     try:
         await backend.raise_window(BOGUS_WINDOW_ID)
     except RaiseWindowFailed as exc:

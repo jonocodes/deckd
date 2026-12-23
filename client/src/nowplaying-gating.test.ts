@@ -1,5 +1,4 @@
-/** Now-playing control gating (issue #232). Each MPRIS flag, plus the
- * unknown (``null`` / absent) case, which always stays live. */
+// The unknown (``null`` / absent) case of each MPRIS flag always stays live.
 import { describe, expect, it } from "vitest";
 
 import type { MediaReading } from "./media-store";
@@ -94,8 +93,6 @@ describe("commandEnabled", () => {
     expect(commandEnabled(reading({ can_raise: false }), "raise")).toBe(false);
     expect(commandEnabled(reading({ can_raise: null }), "raise")).toBe(false);
     expect(commandEnabled(reading(), "raise")).toBe(false);
-    // #232: CanControl false disables every expanded-player control,
-    // bring-to-front included (the mockup's kiosk player).
     expect(commandEnabled(reading({ can_raise: true, can_control: false }), "raise")).toBe(false);
   });
 });

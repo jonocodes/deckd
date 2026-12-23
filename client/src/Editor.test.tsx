@@ -1,17 +1,3 @@
-/** Deck editor chrome view (issue #100) + reflow canvas (issue #101).
- *
- *  Covers the Editor component in isolation with mock deck data:
- *   1. Three-pane layout (palette · canvas · properties) renders.
- *   2. Deck picker lists the mock entries, opens/closes, and
- *      selects a deck.
- *   3. Canvas pane shows the selected deck's details and widgets.
- *   4. Exit button fires onExit + sends clear_view.
- *   5. Save button is wired and sends widgets + overflow.
- *   6. The editor deck entry is styled as a "chrome view".
- *   7. Canvas renders widget cells with drag handles and kind labels.
- *   8. Overflow toggle and viewport-preview toolbar buttons render.
- *   9. Unsupported widgets (media, nowplaying) get placeholder badges.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Editor } from "./Editor";
@@ -116,8 +102,7 @@ describe("Editor — deck editor chrome view", () => {
   });
 
   it("falls back to the first mock deck when the active deck isn't in the list", () => {
-    // Demo mode: the fixture's ``app`` ("Firefox (demo)") is not a mock
-    // deck id, which used to leave the canvas on "No deck selected".
+    // Demo mode: the fixture's ``app`` ("Firefox (demo)") is not a mock deck id.
     render(
       <Editor
         deck={{ type: "deck", app: "Firefox (demo)", display_name: "Firefox", jogstrip_enabled: true, widgets: [] }}
@@ -196,8 +181,6 @@ describe("Editor — deck editor chrome view", () => {
     expect(screen.getByText("No deck selected")).toBeTruthy();
   });
 
-  // ---- reflow canvas tests (issue #101) ----
-
   it("renders widget cells in the canvas with kind labels", () => {
     render(<Editor deck={null} send={send} onExit={onExit} mockDecks={MOCK_DECKS} />);
     // Firefox deck has one button: label "New tab", kind "BUTTON".
@@ -219,7 +202,6 @@ describe("Editor — deck editor chrome view", () => {
 
   it("renders viewport-preview width buttons", () => {
     render(<Editor deck={null} send={send} onExit={onExit} mockDecks={MOCK_DECKS} />);
-    // Full / 1024 / 768 / 480 / 360
     expect(screen.getByLabelText("preview at full width")).toBeTruthy();
     expect(screen.getByLabelText("preview at 480 width")).toBeTruthy();
     expect(screen.getByLabelText("preview at 360 width")).toBeTruthy();
@@ -229,7 +211,7 @@ describe("Editor — deck editor chrome view", () => {
     render(<Editor deck={null} send={send} onExit={onExit} mockDecks={MOCK_DECKS} />);
     const trigger = screen.getByRole("button", { name: "select deck to edit" });
     fireEvent.click(trigger);
-    // Select the editor deck (has 0 widgets).
+    // The editor deck has 0 widgets.
     const editorOption = screen.getByText("Deck Editor");
     fireEvent.click(editorOption);
     expect(screen.getByText("0 widgets")).toBeTruthy();
@@ -245,9 +227,7 @@ describe("Editor — deck editor chrome view", () => {
     fireEvent.click(defaultOption);
     // 'default' has 2 widgets: button and media.
     expect(screen.getByText("2 widgets")).toBeTruthy();
-    // The media widget should have a "placeholder" badge.
     expect(screen.getByText("placeholder")).toBeTruthy();
-    // And the cell should have the unsupported class.
     const mediaCell = screen.getByText("VLC").closest(".editor-canvas-cell");
     expect(mediaCell?.className).toContain("editor-canvas-cell-unsupported");
   });
@@ -257,7 +237,6 @@ describe("Editor — deck editor chrome view", () => {
     const shrinkBtn = screen.getByLabelText("shrink to fit");
     const clipBtn = screen.getByLabelText("clip");
 
-    // Default is shrink-to-fit.
     expect(shrinkBtn.getAttribute("aria-pressed")).toBe("true");
     expect(clipBtn.getAttribute("aria-pressed")).toBe("false");
 
@@ -317,8 +296,6 @@ describe("Editor — deck editor chrome view", () => {
     vi.unstubAllGlobals();
   });
 
-  // ---- new-deck creation flow tests (issue #104) ----
-
   it("picker includes a 'New deck' entry with Plus icon", () => {
     render(<Editor deck={null} send={send} onExit={onExit} mockDecks={MOCK_DECKS} />);
     const trigger = screen.getByRole("button", { name: "select deck to edit" });
@@ -333,7 +310,6 @@ describe("Editor — deck editor chrome view", () => {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByText("New deck"));
     expect(screen.getByText("New deck")).toBeTruthy();
-    // The creation form should show match / display-name inputs.
     expect(screen.getByPlaceholderText("e.g. firefox or title:*YouTube*")).toBeTruthy();
     expect(screen.getByPlaceholderText("(optional, derived from match)")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Create deck" })).toBeTruthy();
@@ -375,7 +351,6 @@ describe("Editor — deck editor chrome view", () => {
       />,
     );
     expect(screen.getByText(/No deck for.*yet/)).toBeTruthy();
-    // The alternate option for the site should be present.
     expect(screen.getByText(/Deck for/)).toBeTruthy();
   });
 
@@ -411,14 +386,11 @@ describe("Editor — deck editor chrome view", () => {
       />,
     );
 
-    // Confirm creation.
     fireEvent.click(screen.getByRole("button", { name: "Create deck" }));
 
-    // Should now be in new-deck editing mode.
     expect(screen.getByText("New deck")).toBeTruthy();
     expect(screen.getByText("match: example-app")).toBeTruthy();
 
-    // Save should POST.
     fireEvent.click(screen.getByRole("button", { name: "save deck" }));
     await waitFor(() => {
       const postCall = fetchSpy.mock.calls.find(
@@ -452,7 +424,7 @@ describe("Editor — deck editor chrome view", () => {
     );
     expect(screen.getByText(/No deck for/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    // Form should be gone, canvas placeholder shown (since default deck isn't in MOCK_DECKS).
+    // The canvas placeholder shows because the default deck isn't in MOCK_DECKS.
     expect(screen.queryByText(/No deck for/)).toBeFalsy();
   });
 
@@ -477,10 +449,7 @@ describe("Editor — deck editor chrome view", () => {
   });
 
   it("entering new-deck mode resets deck-level edit fields (#104)", () => {
-    // The deck-level properties panel (display_name/theme/icon/jogstrip)
-    // must not inherit stale values from a previously-loaded deck when
-    // entering new-deck mode — a brand-new deck has none of those
-    // (#88: "no theme"), and showing stale fields would be misleading.
+    // A brand-new deck has no theme/icon, so the previous deck's values must not linger.
     render(
       <Editor
         deck={{
@@ -498,11 +467,10 @@ describe("Editor — deck editor chrome view", () => {
       />,
     );
 
-    // Select the firefox deck (loaded with display_name/theme/icon set).
+    // The firefox deck loads with display_name/theme/icon set.
     expect((screen.getByPlaceholderText("(derived from match)") as HTMLInputElement).value).toBe("Firefox");
     expect(screen.getByDisplayValue("#ff7139")).toBeTruthy();
 
-    // Open the manual creation form, confirm with a match token.
     const trigger = screen.getByRole("button", { name: "select deck to edit" });
     fireEvent.click(trigger);
     fireEvent.click(screen.getByText("New deck"));
@@ -510,16 +478,12 @@ describe("Editor — deck editor chrome view", () => {
     fireEvent.change(matchInput, { target: { value: "newapp" } });
     fireEvent.click(screen.getByRole("button", { name: "Create deck" }));
 
-    // The deck-level properties panel must now show the prefilled
-    // display_name (#88 "prefilled display_name") and empty/default
-    // theme/icon — not the stale Firefox values.
     const displayNameInput = screen.getByPlaceholderText("(derived from match)") as HTMLInputElement;
     expect(displayNameInput.value).toBe("newapp");
     const themeInput = screen.getByPlaceholderText("e.g. #ff7139 or hsl(...)") as HTMLInputElement;
     expect(themeInput.value).toBe("");
     const iconButton = screen.getByRole("button", { name: "Browse icons…" });
     expect(iconButton).toBeTruthy();
-    // Jogstrip defaults to true (#88: no override for a brand-new deck).
     const jogstripCheckbox = screen.getByRole("checkbox") as HTMLInputElement;
     expect(jogstripCheckbox.checked).toBe(true);
   });
@@ -583,8 +547,6 @@ describe("Editor — deck editor chrome view", () => {
 
     confirmSpy.mockRestore();
   });
-
-  // ---- properties panel tests (issue #103) ----
 
   it("shows deck-level fields in the properties panel when no widget is selected", () => {
     render(
@@ -801,12 +763,10 @@ describe("Editor — deck editor chrome view", () => {
         mockDecks={MOCK_DECKS}
       />,
     );
-    // First select the widget
     const cell = document.querySelector('[data-widget-id="btn-1"]');
     fireEvent.click(cell!);
     expect(screen.getByRole("heading", { name: "Button" })).toBeTruthy();
 
-    // Click the grid container outside the cell
     const grid = document.querySelector(".editor-canvas-grid");
     fireEvent.click(grid!);
     expect(screen.getByText("Deck")).toBeTruthy();
@@ -861,7 +821,6 @@ describe("Editor — fetch decks path (no mockDecks)", () => {
     });
 
     fireEvent.click(screen.getByLabelText("select deck to edit"));
-    // Picker dropdown should show all fetched decks
     expect(screen.getByText("Terminal")).toBeTruthy();
     expect(screen.queryByText("YouTube")).toBeFalsy();
   });
@@ -1094,7 +1053,6 @@ describe("Editor — full save-cycle integration", () => {
         ],
       },
       edit: async () => {
-        // Select the second widget, then click delete
         const cell = document.querySelector('[data-widget-id="btn-2"]');
         fireEvent.click(cell!);
         await waitFor(() => { expect(screen.getByText("Delete widget")).toBeTruthy(); });
@@ -1120,14 +1078,8 @@ describe("Editor — full save-cycle integration", () => {
         ],
       },
       edit: async () => {
-        // Reorder is fired by EditorCanvas via onReorder; we call it directly
-        // through the Editor component by simulating the internal callback.
-        // The reorder happens on dragEnd; since dnd-kit is mocked, we need an
-        // alternative trigger path. Fortunately the EditorCanvas renders
-        // cells and the dnd-kit sortable context — but we can test the
-        // Editor-level handleReorder by rendering the grid and using the
-        // span-control buttons as a proxy for "the cell is interactive".
-        // For now, verify the initial order appears in the PUT body unchanged.
+        // TODO: dnd-kit is mocked, so no drag fires; this only checks the
+        // order survives a save unchanged. Needs a real reorder trigger.
       },
     });
 
@@ -1245,13 +1197,11 @@ describe("Editor — full save-cycle integration", () => {
       />,
     );
 
-    // Make a change to dirty the state
     fireEvent.click(screen.getByText("Test")); // select widget
     await waitFor(() => { expect(screen.getByText("Label")).toBeTruthy(); });
     const labelInput = screen.getByDisplayValue("Test");
     fireEvent.change(labelInput, { target: { value: "Changed" } });
 
-    // Click exit
     fireEvent.click(screen.getByRole("button", { name: "close editor" }));
     expect(confirmSpy).toHaveBeenCalledWith("You have unsaved changes. Leave anyway?");
     expect(onExit).not.toHaveBeenCalled();
@@ -1283,7 +1233,6 @@ describe("Editor — full save-cycle integration", () => {
     expect((combobox as HTMLSelectElement).value).toBe("shrink-to-fit");
     fireEvent.change(combobox, { target: { value: "clip" } });
 
-    // Save and check the PUT body reflects the change
     fireEvent.click(screen.getByRole("button", { name: "save deck" }));
     await waitFor(() => { expect(fetchSpy).toHaveBeenCalled(); });
     const body = JSON.parse(fetchSpy.mock.calls[0][1].body as string);
@@ -1314,14 +1263,11 @@ describe("Editor — full save-cycle integration", () => {
       expect(screen.getByText("Icon btn")).toBeTruthy();
     });
 
-    // The cell should render the <Icon> component, not the fallback glyph.
-    // The fallback ⬛ would be in a span.editor-canvas-cell-glyph.
-    // A real lucide icon renders as an SVG.
+    // A lucide icon renders as an SVG; the fallback is a ⬛ glyph span.
     const cell = document.querySelector('[data-widget-id="btn-1"]');
     const fallback = cell?.querySelector(".editor-canvas-cell-glyph");
     expect(fallback).toBeFalsy();
 
-    // The icon should be an SVG rendered by the lucide-react Icon component
     const iconContainer = cell?.querySelector(".editor-canvas-cell-icon");
     expect(iconContainer?.querySelector("svg")).toBeTruthy();
   });
@@ -1482,7 +1428,6 @@ describe("Editor — widget palette (issue #103)", () => {
     delete (globalThis as Record<string, unknown>).fetch;
   });
 
-  /** Find the PUT call among fetch invocations and parse its body. */
   async function saveAndParsePut(fetchSpy: ReturnType<typeof vi.fn>) {
     fireEvent.click(screen.getByRole("button", { name: "save deck" }));
     await waitFor(() => { expect(fetchSpy).toHaveBeenCalled(); });
@@ -1494,8 +1439,7 @@ describe("Editor — widget palette (issue #103)", () => {
 
   it("renders the palette with the insertable kinds", () => {
     render(<Editor deck={null} send={send} onExit={onExit} mockDecks={MOCK_DECKS} />);
-    // #89: button / meter / stats / blank are palette-insertable; the media
-    // family is not.
+    // The media family is not palette-insertable.
     expect(screen.getByRole("button", { name: "add button" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "add meter" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "add stats" })).toBeTruthy();

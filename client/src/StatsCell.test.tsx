@@ -45,9 +45,7 @@ describe("StatsCell", () => {
   });
 
   it("reads each metric from the shared store by source, not widget id", () => {
-    // The widget id is "system"; values must resolve via the metric
-    // sources, never the widget id — regression guard for the
-    // source-keyed store.
+    // The widget id is "system"; values resolve via metric sources, never the widget id.
     renderStats({
       system: { value: 999, unit: "x", stale: false }, // must be ignored
       cpu_percent: { value: 58, unit: "%", stale: false },

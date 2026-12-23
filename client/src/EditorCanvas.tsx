@@ -235,7 +235,6 @@ function SortableCell({
   );
 }
 
-/** Viewport-preview widths: common device viewport widths in CSS px. */
 const PREVIEW_WIDTHS = [
   { label: "Full", value: 0 },
   { label: "1024", value: 1024 },

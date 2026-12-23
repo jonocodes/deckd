@@ -1,9 +1,3 @@
-"""Tests for the confirmation-handshake wire messages (issues #69 / #107).
-
-Round-trips through JSON so the ``extra=forbid`` schema and the
-discriminated-union membership both surface as test failures, not just
-Pydantic init-time errors.
-"""
 from __future__ import annotations
 
 import pytest
@@ -61,7 +55,6 @@ def test_confirm_response_rejects_extra_fields() -> None:
 
 
 def test_confirm_request_in_server_message_union() -> None:
-    """Discriminated union must accept a ConfirmRequestMessage as a ServerMessage."""
     adapter = TypeAdapter(ServerMessage)
     msg = adapter.validate_python(
         {"type": "confirm_request", "confirm_id": "abc", "widget_id": "w"}
@@ -70,7 +63,6 @@ def test_confirm_request_in_server_message_union() -> None:
 
 
 def test_confirm_response_in_client_message_union() -> None:
-    """Discriminated union must accept a ConfirmResponseMessage as a ClientMessage."""
     adapter = TypeAdapter(ClientMessage)
     msg = adapter.validate_python(
         {"type": "confirm_response", "confirm_id": "abc", "decision": "confirm"}

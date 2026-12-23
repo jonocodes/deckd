@@ -1,22 +1,7 @@
-/* Playground (#149/#151/#152): an in-browser stand-in for the Python daemon.
- *
- * The frontend can't tell a real WebSocket-backed daemon from this: it
- * speaks the same wire protocol — emitting real ``ServerMessage``s and
- * accepting real ``ClientMessage``s — through the exact callback surface
- * ``useDeckdSocket`` exposes. Everything downstream (ButtonGrid, MediaCell,
- * the running-windows list, the meter / media stores) is the real UI.
- *
- * Several virtual apps run at once, each ticking on one clock. Switching
- * between them reuses the *production* affordance: the running-programs
- * chrome list. Tapping a row sends ``raise_window`` (as a real client does),
- * and the mock — like the daemon's focus watcher — resolves the newly
- * focused app and pushes its deck. Background apps keep ticking, so the
- * music plays on (and the chrome media dot stays lit) while you're on
- * another deck.
- *
- * Determinism is kept where it's cheap (fixed tick dt, no wall-clock / RNG)
- * so this can later double as a test fixture (epic #157, foundation #150).
- */
+/* In-browser stand-in for the daemon: speaks the real wire protocol through
+ * ``useDeckdSocket``'s callback surface, so everything downstream is the real UI.
+ * Kept deterministic (fixed tick dt, no wall clock / RNG) so it can serve as a
+ * test fixture. */
 import type {
   ClientMessage,
   Icon,
@@ -27,12 +12,8 @@ import type {
   ServerWidgetUpdate,
 } from "../protocol";
 
-/** The frames a virtual app can push. A strict subset of ``ServerMessage``,
- * discriminated by ``type`` so the daemon can route each to its callback. */
 type AppFrame = ServerDeck | MediaState | ServerWidgetUpdate | ServerChromeMedia;
 
-/** The callback surface the daemon emits into — the frames this Playground
- * produces, mapped onto ``useDeckdSocket``'s handlers. */
 export type DaemonEmit = {
   onDeck: (m: ServerDeck) => void;
   onMediaState: (m: MediaState) => void;
@@ -41,27 +22,20 @@ export type DaemonEmit = {
   onRunningWindows?: (m: ServerRunningWindows) => void;
 };
 
-/** A running virtual app: it owns a deck, holds state, ticks on the clock,
- * and reacts to client messages by returning frames to emit. */
 interface VirtualApp {
   readonly id: string;
   readonly windowLabel: string;
   readonly icon: Icon | null;
-  /** The deck this app shows when focused. */
   deck(): ServerDeck;
   /** Frames to (re)establish this app's state — emitted at start and on focus. */
   initialFrames(): AppFrame[];
-  /** Advance ``dt`` seconds; return any frames produced (deterministic). */
   tick(dt: number): AppFrame[];
-  /** React to a client message addressed to this app; return frames. */
   handle(msg: ClientMessage): AppFrame[];
 }
 
 function clamp(value: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, value));
 }
-
-// -- Music: a media-cell app that keeps playing in the background ----------
 
 const MUSIC_MEDIA_ID = "music-media";
 
@@ -191,8 +165,6 @@ class MusicApp implements VirtualApp {
   }
 }
 
-// -- Lights: buttons that drive a live meter (visible press feedback) ------
-
 class LightsApp implements VirtualApp {
   readonly id = "lights";
   readonly windowLabel = "Lights";
@@ -241,8 +213,6 @@ class LightsApp implements VirtualApp {
   }
 }
 
-// -- Browser: a button-only app (breadth: a plain key-sending deck) ---------
-
 class BrowserApp implements VirtualApp {
   readonly id = "browser";
   readonly windowLabel = "Firefox";
@@ -283,14 +253,9 @@ class BrowserApp implements VirtualApp {
 const TICK_MS = 250;
 const TICK_DT = TICK_MS / 1000;
 
-/** The virtual backend. ``start`` pushes the focused app's deck + every
- * app's initial state and begins the clock; ``send`` accepts client messages
- * (presses, media commands, and ``raise_window`` app-switches); ``stop``
- * tears the clock down. */
 export class MockDaemon {
   private apps: VirtualApp[];
-  // MRU order; the front element is the focused app (matches the daemon's
-  // most-recently-used running-windows ordering).
+  // MRU, like the daemon's running-windows list; the front is the focused app.
   private order: string[];
   private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -328,21 +293,16 @@ export class MockDaemon {
   }
 
   send(msg: ClientMessage): void {
-    // Tapping a running-programs row raises that window; the daemon reacts to
-    // the focus change by pushing the newly focused app's deck.
     if (msg.type === "raise_window") {
       this.focus(msg.window_id);
       return;
     }
-    // A view close (Escape / clear) re-pushes the focused-app deck.
     if (msg.type === "clear_view") {
       this.emitFrame(this.current.deck());
       return;
     }
-    // Chrome views (windows / nowplaying / editor) are client-local in the
-    // Playground — the client owns that routing; nothing to push here.
+    // The client renders chrome views itself here; there is no view deck to push.
     if (msg.type === "select_view") return;
-    // Everything else (press, media_command, …) goes to the focused app.
     this.current.handle(msg).forEach((f) => this.emitFrame(f));
   }
 
