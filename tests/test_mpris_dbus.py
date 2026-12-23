@@ -1133,6 +1133,26 @@ async def test_name_owner_changed_rename_is_remove_then_add() -> None:
     assert backend._owners["vlc"] == ":1.2"
 
 
+@pytest.mark.asyncio
+async def test_name_owner_changed_reports_add_remove_and_handoff_diagnostics() -> None:
+    bus = FakeDbusBus()
+    backend = DbusMprisBackend()
+    backend._bus = bus
+    bus.add_message_handler(backend._on_message)
+    seen: list[tuple[str, str | None, dict[str, Any]]] = []
+    backend.set_diagnostic_listener(lambda kind, row, data: seen.append((kind, row, data)))
+
+    bus.emit_name_owner_changed("org.mpris.MediaPlayer2.vlc", None, ":1.1")
+    bus.emit_name_owner_changed("org.mpris.MediaPlayer2.vlc", ":1.1", ":1.2")
+    bus.emit_name_owner_changed("org.mpris.MediaPlayer2.vlc", ":1.2", None)
+
+    assert seen == [
+        ("player_added", "vlc", {"owner": ":1.1"}),
+        ("player_added", "vlc", {"owner": ":1.2", "handoff": True}),
+        ("player_removed", "vlc", {"old_owner": ":1.2"}),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Slice 5 — PropertiesChanged updates the cached state live
 # ---------------------------------------------------------------------------
