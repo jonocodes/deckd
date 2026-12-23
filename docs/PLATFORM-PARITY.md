@@ -9,14 +9,9 @@ this table exists to make drift between backends visible at a glance.
 
 > Keep this in sync when a backend gains or loses a capability. If a row here
 > disagrees with `capabilities()`, the code wins — and that disagreement is a
-> bug (it's how #133 was found). `tests/test_platform_parity.py` enforces
-> the rows for the flags it gates (its `_GATED_CAPABILITIES`): today the
-> four compositor-axis rows (`watch_active_app`, `watch_windows`,
-> `raise_window`, `raise_app`) and the session-state pair (`session_lock`,
-> `session_blank`, #160). It parses this table and asserts each of those
-> rows matches every backend's `capabilities()` — so drift fails CI
-> (#136). A row is checked when its label names a gated flag in
-> backticks; every other row is informational.
+> bug. `tests/test_platform_parity.py` checks every row whose label names a
+> capability flag in backticks against each backend, so drift fails CI; the
+> other rows are informational.
 
 ## Capability matrix
 
@@ -34,9 +29,10 @@ this table exists to make drift between backends visible at a glance.
 | `media` widget (VLC HTTP backend) | ✓ | ✓ | ✓ | ◑ unverified — plain HTTP to VLC's web interface, no platform-specific path |
 | `dbus:` action | ✓ | ✓ | ✓ | ✗ — a Mac has no GNOME/KDE services to call |
 | Typed text (`text:`, #81) | ✓ simulate via `uinput`; paste via `wl-copy` / `xclip` / `xsel` + Ctrl+V | ✓ same | ✓ same | ◑ unverified on hardware — simulate is one `osascript keystroke` per character; paste is `pbcopy` + Cmd+V |
+| Run AppleScript (`applescript:`) | ✗ | ✗ | ✗ | ✓ `osascript`; a refused Automation grant toasts on the phone |
 | Open a URL (`url:`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `open` |
 | Open a terminal (`terminal: true`) | ✓ `$TERMINAL`, else the first of `foot` / `kitty` / `gnome-terminal` / `konsole` / `alacritty` on `PATH` | ✓ same | ✓ same | ◑ only when `$TERMINAL` resolves on `PATH` or one of the Linux candidates (in practice `kitty` / `alacritty`) is on `PATH`; Terminal.app and iTerm aren't candidates |
-| App icons from the host (`icon: {source: desktop}`, #187) | ✓ XDG `.desktop` entries + `hicolor` theme | ✓ same | ✓ same | ◑ only XDG `.desktop` entries (a Nix profile, `/usr/local/share`, `XDG_DATA_DIRS`); no `.app` / `.icns` resolver, so most Mac apps have none |
+| App icons from the host (`icon: {source: desktop}`, #187) | ✓ XDG `.desktop` entries + `hicolor` theme | ✓ same | ✓ same | ✓ bundle id → `.app` → `.icns`, plus any XDG `.desktop` entries |
 | Key injection — printable | ✓ `uinput` (evdev) | ✓ `uinput` | ✓ `uinput` | ✓ `osascript keystroke` |
 | Key injection — non-printable / special | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ◑ partial — `osascript key code` map |
 | Combo modifiers | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `using {command down}`; `super` = Cmd, `alt` = Option, `primary` = Cmd (#251) |
@@ -112,7 +108,7 @@ The input rows were not re-run; they still date from 2026-08-06 on macOS
 | Now playing (MPRIS) | machine-verified unsupported (2026-12-20, macOS 26.6.2) | no session bus on macOS ([#56](https://github.com/jonocodes/deckd/issues/56) tracks a native replacement). 2026-12-20: a live daemon sent **no** `chrome_media` frame, so the view said "Nothing playing" — a regression from [#27](https://github.com/jonocodes/deckd/issues/27) (no `dbus-fast`, so no backend was built and the unsupported path never ran). Fixed 2026-12-20 (the server marks now playing unsupported when no MPRIS backend can be built); re-verified live: the connect frames carry `{"supported": false, …}` |
 | `media` widget (VLC HTTP) | **unverified** | nobody has pointed it at a VLC on a Mac |
 
-**Packaged app ([#165](https://github.com/jonocodes/deckd/issues/165)), checked 2026-09-23 (macOS 26.6.2, Apple Silicon):** the self-contained `deckd.app` builds, launches as a menu-bar app, and serves the surface on loopback — see `docs/GUIDE.md` § "macOS app bundle" for the run and its caveats. The rows above apply to it unchanged: the same TCC grants gate the same features, and an ad-hoc-signed bundle's grant keys on its content hash, so a rebuild needs re-granting. Builds signed with the project's self-signed certificate keep their grants across upgrades ([#194](https://github.com/jonocodes/deckd/issues/194), closed): verified 2026-11-19 on macOS 26.6.2 by upgrading 20261118.1 → 20261118.2, where the grants survived and `/diag` reported `health.issues: []`. Moving from an ad-hoc build to a signed one needs a one-time `tccutil reset Accessibility com.deckd.daemon` **and** `tccutil reset AppleEvents com.deckd.daemon`, then a fresh grant. The app asks for Accessibility at launch and has a **Grant Accessibility permission…** menu item while it's missing ([#222](https://github.com/jonocodes/deckd/pull/222)). **Allow LAN access** is on by default.
+**Packaged app ([#165](https://github.com/jonocodes/deckd/issues/165)), checked 2026-09-23 (macOS 26.6.2, Apple Silicon):** the self-contained `deckd.app` builds, launches as a menu-bar app, and serves the surface on loopback — see `docs/GUIDE.md` § "macOS app" for the run and its caveats. Human-observed 2026-11-18 (macOS 26.6.2): installed from the release DMG and driven from a phone over LAN, focus-following deck switching, the trackpad, the scroll strip, and keyboard-shortcut buttons all worked once Accessibility and Automation were granted to `deckd.app`, and none of them except deck switching did before. The rows above apply to it unchanged: the same TCC grants gate the same features, and an ad-hoc-signed bundle's grant keys on its content hash, so a rebuild needs re-granting. Builds signed with the project's self-signed certificate keep their grants across upgrades ([#194](https://github.com/jonocodes/deckd/issues/194), closed): verified 2026-11-19 on macOS 26.6.2 by upgrading 20261118.1 → 20261118.2, where the grants survived and `/diag` reported `health.issues: []`. Moving from an ad-hoc build to a signed one needs a one-time `tccutil reset Accessibility com.deckd.daemon` **and** `tccutil reset AppleEvents com.deckd.daemon`, then a fresh grant. The app asks for Accessibility at launch and has a **Grant Accessibility permission…** menu item while it's missing ([#222](https://github.com/jonocodes/deckd/pull/222)). **Allow LAN access** is on by default.
 
 Checked again 2026-12-20: the installed `/Applications/deckd.app` is 20261119.0, older than the v20261217.0 and v20261218.0 releases. It launches, serves `/health`, is signed with the project certificate (Authority `deckd self-signed code signing`), and passes `codesign --verify --deep --strict`. Whether the menu-bar icon shows ([#200](https://github.com/jonocodes/deckd/issues/200)) couldn't be checked with the screen locked.
 
@@ -133,48 +129,36 @@ macOS uses PyObjC Quartz + osascript instead. This is why the testing plan
 the enumeration/raise tests (#129–#131) are GNOME-first.
 
 **Absence is a designed empty state, not a crash.** A backend that lacks a
-capability simply never produces the corresponding wire frame; the client
-surfaces the "unsupported on this platform" empty state (issue #120, decision
-8). The daemon gates each optional surface on `capabilities()` — so the honest
-move for a backend that can't do something is to *not advertise it*. #133 was a
-case where KDE advertised two capabilities it couldn't fulfil; the short-term
-fix dropped them to focus-only, and the follow-up (this doc's current KDE
-column) taught the KWin script + daemon cache to honour enumeration and raise,
-so KDE could honestly re-advertise them.
+capability never produces the corresponding data, and the client shows an
+"unsupported on this platform" state. The daemon gates each optional surface
+on `capabilities()`, so the honest move for a backend that can't do something
+is to *not advertise it* — advertising a capability that doesn't work is the
+worst outcome, because the UI then fails silently.
 
 ## Backend notes
 
 - **GNOME** — the `deckd-focus@local` Shell extension owns `org.deckd.Focus`
   and answers `GetActiveWindow` / `ListWindows` / `RaiseWindow` / `RaiseApp`
   directly (pull model — the daemon gdbus-calls the extension).
-- **KDE Plasma** — reaches GNOME parity on all four compositor-axis surfaces
-  ([#133](https://github.com/jonocodes/deckd/issues/133) follow-up), but by the
-  opposite plumbing: the **daemon** owns `org.deckd.Focus` and the KWin script
-  feeds it, because KWin scripts can only `callDBus` *outbound* — they cannot
-  own a bus name or receive inbound methods (spike #30).
-  - *Focus + enumeration* invert to **push**: the KWin script pushes the active
-    window (`UpdateActiveWindow`) and the full window list (`UpdateWindowList`)
-    into the daemon cache; the daemon serves `GetActiveWindow` / `ListWindows`
-    from it, so `KdeFocusBackend` reuses the inherited GNOME gdbus **poll** path
-    unchanged (byte-identical wire shape).
-  - *Raise* inverts to **enqueue-and-poll**: since the daemon can't call into
-    KWin, `raise_window` / `raise_app` resolve the id against the daemon's own
-    cached window list and enqueue it; the persistent KWin script drains the
-    queue on a `QTimer` tick (`DrainPendingRaises`) and sets
-    `workspace.activeWindow`. Raise is fire-and-forget on this model — a retired
-    id is caught daemon-side (it's absent from the cached list → `raise_failed`
-    / `declined`), but a live enqueue's ultimate success isn't observable.
-  - Per-window identity maps `resourceClass` → `wm_class` and `desktopFileName`
-    → `sandboxed_app_id` (KWin's desktop-file id is the closest analogue to the
-    GNOME extension's `Meta.App` id), so the deck matcher has both an X11-class
-    and a desktop-file token to compare, matching GNOME behaviour. Wayland-native
-    windows report the full reverse-DNS id as their class (`org.kde.konsole`,
-    `org.telegram.desktop`); `Deck.matches_identity` matches a bare deck
-    token (`konsole`) against the last dotted segment, so a `match: [konsole]`
-    deck covers KDE's class and GNOME's `get_wm_class` alike. The running-
-    windows label humanizer drops a trailing `.desktop`/`.app` packaging
-    segment before taking the last dotted segment (`org.telegram.desktop` →
-    `Telegram`, not `Desktop`).
+- **KDE Plasma** — reaches GNOME parity on all four compositor-axis surfaces,
+  but by the opposite plumbing: the **daemon** owns `org.deckd.Focus` and the
+  KWin script feeds it, because KWin scripts can only call D-Bus *outbound* —
+  they cannot own a bus name or receive method calls (see the archived KDE
+  focus spike in [ARCHIVE.md](ARCHIVE.md)).
+  - *Focus and enumeration* become a **push**: the script pushes the active
+    window and the full window list into the daemon's cache, which then answers
+    the same queries the GNOME extension does, so the daemon reads both
+    desktops the same way.
+  - *Raise* becomes **enqueue-and-poll**: since the daemon can't call into
+    KWin, it resolves the window in its own cached list and queues the raise,
+    and the script picks the queue up on a timer. A raise for a window that has
+    already gone is caught daemon-side, but whether a queued raise succeeded
+    isn't observable.
+  - Wayland-native KDE windows report a reverse-DNS class
+    (`org.kde.konsole`), so a bare deck token (`konsole`) matches the last
+    dotted segment, and a `match: [konsole]` deck covers KDE and GNOME alike.
+    Running-programs labels drop a trailing `.desktop` / `.app` segment first
+    (`org.telegram.desktop` → `Telegram`).
 - **X11** — `xdotool`-based focus polling; no enumeration/raise. Input via
   `uinput` like every Linux path.
 - **macOS** — `osascript` + System Events focus detection; Quartz supplies
@@ -218,13 +202,6 @@ so KDE could honestly re-advertise them.
   Accessory apps that ship with macOS (the TCC prompt
   `universalAccessAuthWarn`, Control Center, …) are filtered out.
 
-  **`text:` on macOS.** Simulate mode runs one `osascript keystroke` per
-  character. Paste mode writes the text with `pbcopy` (saving the old
-  clipboard with `pbpaste`) and presses `primary+v`, which is Cmd+V here
-  ([#251](https://github.com/jonocodes/deckd/issues/251); before that it
-  sent Ctrl+V and pasted nothing). If the paste key press is refused, the
-  clipboard is put back before the `action_error` toast (#196).
-
 ## Related docs
 
 - `docs/TESTING.md` — testing layers and the desktop-integration plan that would
@@ -232,4 +209,4 @@ so KDE could honestly re-advertise them.
 - `daemon/deckd/platform.py` — `capabilities()` and the focus backends.
 - `daemon/deckd/platform_macos.py` — the macOS injection sink and its own
   capability docstring.
-- `docs/spike-kde-wayland-focus.md` — why KDE inverts to a push model.
+- [ARCHIVE.md](ARCHIVE.md) — the KDE focus spike: why KDE inverts to a push model.

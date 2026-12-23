@@ -1,8 +1,8 @@
 # Architecture
 
-This document combines the system architecture diagram and the documentation index. The diagram is a [Mermaid](https://mermaid.js.org/) block — text-based, version-controlled, and renderable by any Mermaid viewer (GitHub, `mermaid-cli`, browser extension).
+How the daemon, the client and the platform integrations fit together, and where the boundaries between them are. The diagram is a [Mermaid](https://mermaid.js.org/) block — text-based, version-controlled, and renderable by any Mermaid viewer (GitHub, `mermaid-cli`, browser extension).
 
-For a navigation map and onboarding guide, see [ONBOARDING.md](ONBOARDING.md).
+For the repository map and contributor workflow see [ONBOARDING.md](ONBOARDING.md); the documentation index is the [README](../README.md#documentation).
 
 ## System diagram
 
@@ -51,7 +51,7 @@ graph TB
 
     BROWSER <-->|"WebSocket<br/>(JSON)<br/>protocol.py"| WS
     BROWSER -->|"GET /health /diag /decks /metrics"| HTTP
-    BROWSER -->|"GET /media/art /mpris/art"| HTTP
+    BROWSER -->|"GET /media/{id}/art /mpris/{row_id}/art"| HTTP
 
     WS <-->|"DeckMessage<br/>WidgetUpdateMessage<br/>MediaStateMessage<br/>ChromeMediaMessage<br/>EventMessage"| BROWSER
     WS <-->|"Hello, press, jog, pad, type, key,<br/>media_command, select_view, clear_view"| BROWSER
@@ -63,7 +63,7 @@ graph TB
     YAML -->|"read on startup + hot-reload"| DECKS
     WATCHER -->|"watchfiles → reload"| DECKS
 
-    ACTIONS -->|"inject_key (KEY_*)<br/>inject_scroll (REL_WHEEL_HI_RES)<br/>inject_pointer (REL_X/Y)<br/>click (BTN_LEFT/RIGHT)"| UINPUT
+    ACTIONS -->|"key, scroll, pointer, click<br/>(input.py sinks)"| UINPUT
 
     ACTIONS -->|"subprocess.run"| SHELL
     ACTIONS -->|"dbus-send / dbus-fast call"| DBUS_SESSION
@@ -71,7 +71,7 @@ graph TB
     DECKS -->|"resolve_deck(app)"| WS
 
     DBUS_SESSION -->|"Player registration<br/>PlaybackStatus<br/>Metadata"| MPRIS
-    MPRIS -->|"MPRIS polling<br/>(mpris.py)"| WS
+    MPRIS -->|"D-Bus signals<br/>(mpris.py)"| WS
     MPRIS -->|"album art proxy"| HTTP
 
     KDE_FOCUS -->|"activeWindow push<br/>via callDBus"| DBUS_SESSION
@@ -86,13 +86,13 @@ graph TB
 
 1. **Deck push**: Client connects via WebSocket → daemon resolves focused app → pushes `DeckMessage` with widget grid, app badge, chrome settings. When focus changes (platform backend detects new `AppInfo`), daemon pushes a new `DeckMessage`.
 
-2. **Button press**: Client sends `press {id}` → daemon looks up widget by id in active deck → dispatches action (key, shell, dbus, applescript, terminal) via `actions.py`.
+2. **Button press**: Client sends `press {id}` → daemon looks up widget by id in active deck → dispatches its action via `actions.py`.
 
 3. **Scroll strip**: Client sends `jog {id, delta}` on drag → daemon emits `REL_WHEEL_HI_RES` via `/dev/uinput`. On release, client sends `jog_end {id, velocity}` → daemon runs momentum decay loop.
 
 4. **Manual control**: Client sends `pad`, `pad_tap`, `pad_drag` → daemon translates to `REL_X/Y`, `BTN_LEFT/RIGHT`. Client sends `type` / `key` → daemon injects keystrokes via `/dev/uinput`. Feedback-loop guard: daemon drops keyboard input while its own client window is focused.
 
-5. **MPRIS media**: Daemon polls session bus for `org.mpris.MediaPlayer2` players → pushes `ChromeMediaMessage` (passive playback indicator) and `MediaStateMessage` (per-player state) to connected sessions. `Position` never signals, so it is re-read on playback / track / rate changes, taken from `Seeked`, and polled every 5 s while playing; each frame carries the position as of its send and the client extrapolates between frames. Album art is proxied through HTTP routes (`/mpris/{name}/art`).
+5. **MPRIS media**: Daemon follows `org.mpris.MediaPlayer2` players on the session bus through `NameOwnerChanged` / `PropertiesChanged` signals → pushes `ChromeMediaMessage` (passive playback indicator) and `MediaStateMessage` (per-player state) to connected sessions. `Position` never signals, so it is re-read on playback / track / rate changes, taken from `Seeked`, and polled every 5 s while playing; each frame carries the position as of its send and the client extrapolates between frames. Album art is proxied through HTTP routes (`/mpris/{row_id}/art`).
 
 6. **VLC media**: Daemon polls VLC's HTTP API (subpath of `/media/...`) → pushes `MediaStateMessage` with VLC-specific state. Art is proxied through `/media/{id}/art`.
 
@@ -102,31 +102,13 @@ graph TB
 
 9. **Diagnostic events**: Client sends `enable_events` → daemon pushes `EventMessage` frames for focus changes, deck reloads, action outcomes, auth events, and MPRIS transitions. Event stream is per-session and opt-in.
 
-## Documentation index
+## Boundaries
 
-| What | Where | Description |
-|---|---|---|
-| **Domain vocabulary** | [CONTEXT.md](../CONTEXT.md) | Ubiquitous language; defines Deck, Widget, Chrome, Action, AppInfo, Match, Bind, etc. |
-| **Operational reference** | [REFERENCE.md](REFERENCE.md) | Canonical CLI flags, env vars, diagnostic endpoints, project status. |
-| **ADR index** | [adr/README.md](adr/README.md) | All architecture decisions with summaries and amend/supersede relationships. |
-| **Spike tracker** | [SPIKES.md](SPIKES.md) | Spike progress and implementation plan (de-risking work). |
-| **KDE focus investigation** | [spike-kde-wayland-focus.md](spike-kde-wayland-focus.md) | KWin/Wayland focus detection paths investigated. |
-| **Research** | [research/](research/) | Research notes (Stream Deck built-in actions catalog, etc.). |
-| **Agent workflows** | [agents/](agents/) | Issue tracker conventions, triage labels, domain doc consumption. |
-| **Onboarding** | [ONBOARDING.md](ONBOARDING.md) | Repository map, read order, protocol locations, development modes, verification ladder. |
-| **Wire protocol (Python)** | [daemon/deckd/protocol.py](../daemon/deckd/protocol.py) | Executable contract: all `ServerMessage` and `ClientMessage` types. |
-| **Wire protocol (TypeScript)** | [client/src/protocol.ts](../client/src/protocol.ts) | TypeScript mirror of the wire protocol. |
-| **Deck schema** | [daemon/deckd/decks.py](../daemon/deckd/decks.py) | Pydantic models for Deck, Widget, Action, Icon, MediaHttp. |
-| **Desktop app icons** | [daemon/deckd/desktop_icons.py](../daemon/deckd/desktop_icons.py), [mac_app_icons.py](../daemon/deckd/mac_app_icons.py) | `source: desktop` resolver: `.desktop` id → `Icon=` → hicolor/pixmaps file (ADR-0014). On macOS: bundle id → `.app` → `.icns` via `sips` (or AppKit) → cached PNG. |
-| **HTTP/WS routes** | [daemon/deckd/server.py](../daemon/deckd/server.py) | All HTTP endpoints and WebSocket dispatch. |
-| **Platform backend** | [daemon/deckd/platform.py](../daemon/deckd/platform.py) | `PlatformBackend` Protocol: focus watching, input injection, sensor sources. |
-| **Daemon CLI** | [daemon/deckd/__main__.py](../daemon/deckd/__main__.py) | Argparse: --decks-dir, --client-dist, --bind, --no-auth, --verbose. |
-| **deckctl CLI** | [daemon/deckd/cli.py](../daemon/deckd/cli.py) | status, reload, deck, metrics subcommands. |
-| **Build/test commands** | [Justfile](../Justfile) | All common commands: setup, dev, test, build, smoke. |
-| **Testing strategy** | [TESTING.md](TESTING.md) | Testing layers, what each fakes, and the planned desktop-integration tier. |
-| **Platform parity** | [PLATFORM-PARITY.md](PLATFORM-PARITY.md) | What works on GNOME / KDE / X11 / macOS — capability matrix and per-backend notes. |
-| **User & setup guide** | [GUIDE.md](GUIDE.md) | Install, per-platform setup, deck/configuration walkthrough, client features, dev loop. |
-| **README** | [README.md](../README.md) | Human-facing showcase: pitch, screenshots, status, comparison. |
+- **The daemon owns behaviour; the client renders.** The client never interprets an action: it sends semantic events (`press`, `jog`, `pad`, `type`, …) and draws what the daemon pushes. A different client (a future ESP32 panel) only has to speak the same protocol.
+- **Decks are config.** Nothing app-specific is hard-coded; every app's buttons live in YAML ([CONTEXT.md](../CONTEXT.md) → Action).
+- **Two platform axes.** Focus, window listing and raising depend on the *compositor* (a GNOME Shell extension, a KWin script, `xdotool`, macOS System Events), behind the platform backend in `daemon/deckd/platform.py`. Input injection depends on the *OS* (kernel `uinput` on every Linux desktop, Quartz/osascript on macOS), behind the input sinks. A new platform slots in at those seams; see [PLATFORM-PARITY.md](PLATFORM-PARITY.md).
+- **Optional surfaces are capability-gated.** A backend that can't do something doesn't advertise it, and the client shows an "unsupported on this platform" state rather than failing.
+- **One protocol source.** `daemon/deckd/protocol.py` defines every message; the TypeScript types are generated from it.
 
 ## Code owns behavior
 
@@ -136,6 +118,8 @@ Prose documentation describes intent, vocabulary, and decisions. It does not dup
 - **Flag names and defaults** — see `daemon/deckd/__main__.py` for argparse definitions; the running daemon is self-documenting via `--help`.
 - **Wire message shapes** — see `daemon/deckd/protocol.py` for the executable Pydantic models (`ServerMessage`, `ClientMessage`, and all their variants).
 - **Deck field validation** — see `daemon/deckd/decks.py` for the Pydantic models (`Deck`, `Widget`, `Action`). Valid YAML is whatever passes `Deck.model_validate()`.
-- **Action dispatch behavior** — see `daemon/deckd/actions.py`. Available primitives are `key`, `shell`, `dbus`, `applescript`, `terminal`, `url`, and `text`.
+- **Action dispatch behavior** — see `daemon/deckd/actions.py`; the primitives are the fields of `Action` in `decks.py`.
+
+Where a doc does name a code fact (a metric, an endpoint, a `just` recipe, an env var), `tests/test_docs_drift.py` fails once the code stops having it.
 
 When in doubt, read the code. Tests (`tests/`) are the next best source — they exercise the public interfaces at the agreed seams.

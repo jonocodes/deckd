@@ -1,22 +1,5 @@
-"""Track position for MPRIS rows (issue #226).
-
-Each now-playing row carries ``position`` / ``duration`` / ``rate`` so the
-client can draw a progress line and extrapolate it between frames. The
-rules under test come straight from the issue and from
-``docs/research/mpris-capabilities.md``:
-
-* ``Position`` and ``mpris:length`` are microseconds; the wire is seconds.
-* ``mpris:length`` may be typed ``x`` or ``t`` (Spotify). A length that is
-  missing (mpv), ``<= 0`` (VLC's -1, Rhythmbox's 0 for streams) or a
-  live-stream sentinel (Chromium's int64 max) means "unknown".
-* ``Rate`` is filled in, but a non-positive one (Firefox reports 0 while
-  paused) never reaches the wire or drives extrapolation.
-* ``Position`` never emits ``PropertiesChanged``, so the backend re-reads
-  it on every playback / metadata / rate change, resyncs from ``Seeked``,
-  and polls it every few seconds while a row is playing.
-* Whatever the cache holds, a frame leaves the daemon with the position
-  extrapolated to the moment it is sent.
-"""
+"""Track position for MPRIS rows. Player quirks:
+``docs/research/mpris-capabilities.md``."""
 from __future__ import annotations
 
 import asyncio
@@ -46,8 +29,6 @@ INT64_MAX = 2**63 - 1
 
 
 class FakeClock:
-    """A hand-cranked monotonic clock for the backend's sampling stamps."""
-
     def __init__(self, now: float = 1000.0) -> None:
         self.now = now
 
@@ -56,11 +37,6 @@ class FakeClock:
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
-
-
-# ---------------------------------------------------------------------------
-# Pure mapping: GetAll properties -> MediaState
-# ---------------------------------------------------------------------------
 
 
 def _variant(signature: str, value: Any) -> Any:
@@ -82,16 +58,13 @@ def test_position_and_length_map_from_microseconds_to_seconds() -> None:
     assert state.position == 83.5
     assert state.duration == 245.0
     assert state.rate == 1.0
-    # The sample is stamped so a later send can extrapolate from it.
     assert state.position_sampled_at == 50.0
 
 
 @requires_dbus
 @pytest.mark.parametrize("signature", ["x", "t"])
 async def test_length_is_accepted_typed_x_or_t(signature: str) -> None:
-    """Spotify may publish ``mpris:length`` as ``t`` (uint64) rather
-    than the spec's ``x``; both reach the same duration once unwrapped
-    off the real bus shape."""
+    """Spotify publishes ``t`` rather than the spec's ``x``."""
     bus = FakeDbusBus()
     bus.set_player_properties(
         BUS,
@@ -150,11 +123,6 @@ def test_bad_position_is_unknown(position: Any) -> None:
     assert state.position_sampled_at is None
 
 
-# ---------------------------------------------------------------------------
-# Pure mapping: PropertiesChanged merges
-# ---------------------------------------------------------------------------
-
-
 def _playing(**overrides: Any) -> MediaState:
     base = MediaState(
         available=True,
@@ -173,17 +141,12 @@ def test_track_change_replaces_duration_including_with_unknown() -> None:
         previous, {"Metadata": {"mpris:length": 90_000_000}}, now=101.0
     )
     assert with_length.duration == 90.0
-    # The next track omits the key (a live stream on mpv): the old
-    # track's length must not survive it.
     without = _apply_properties_changed(with_length, {"Metadata": {}}, now=102.0)
     assert without.duration is None
 
 
 def test_rate_zero_keeps_the_previous_rate() -> None:
-    """Firefox reports ``Rate = 0`` while paused, which the spec forbids.
-    It must never land on the wire (the model requires ``rate > 0``) or
-    stop the extrapolation on resume; ``PlaybackStatus`` is the paused
-    signal."""
+    """Firefox reports ``Rate = 0`` while paused, which the spec forbids."""
     previous = _playing(rate=1.25)
     paused = _apply_properties_changed(
         previous, {"PlaybackStatus": "Paused", "Rate": 0.0}, now=101.0
@@ -195,23 +158,13 @@ def test_rate_zero_keeps_the_previous_rate() -> None:
 
 
 def test_playback_transition_reanchors_the_position() -> None:
-    """Pausing freezes the line where it is *now*, not where the last
-    sample was taken — so the cache stays honest even before the
-    Position re-read lands."""
     previous = _playing(position=10.0, position_sampled_at=100.0, rate=2.0)
     paused = _apply_properties_changed(previous, {"PlaybackStatus": "Paused"}, now=103.0)
     assert paused.position == 16.0
     assert paused.position_sampled_at == 103.0
-    # Resuming starts extrapolating from the frozen point, not from the
-    # moment of the old sample.
     resumed = _apply_properties_changed(paused, {"PlaybackStatus": "Playing"}, now=110.0)
     assert resumed.position == 16.0
     assert resumed.position_sampled_at == 110.0
-
-
-# ---------------------------------------------------------------------------
-# position_at: the send-time extrapolation
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -234,11 +187,6 @@ def test_position_at(state: MediaState, now: float, expected: float | None) -> N
     assert position_at(state, now) == expected
 
 
-# ---------------------------------------------------------------------------
-# Backend: when Position is re-read
-# ---------------------------------------------------------------------------
-
-
 def _position_gets(bus: FakeDbusBus) -> list[dict[str, Any]]:
     return [
         c
@@ -258,7 +206,6 @@ async def _backend_with_row(
     backend._owned_names = ["vlc"]
     backend._owners = {"vlc": ":1.42"}
     bus.add_message_handler(backend._on_message)
-    # Populate the cache with the first GetAll.
     assert await backend.read_state("vlc") is not None
     return backend, bus
 
@@ -273,10 +220,8 @@ PLAYING = {
 
 @requires_dbus
 async def test_seeked_resyncs_from_its_microsecond_payload_without_a_call() -> None:
-    """``Seeked`` means "resync now" (browsers fire it on play/pause and
-    rate changes too). Its payload is microsecond-accurate where Firefox
-    and Rhythmbox truncate ``Position`` to whole seconds, so it is used
-    as-is rather than replaced by a coarser re-read."""
+    """Firefox and Rhythmbox truncate ``Position`` to whole seconds; the
+    ``Seeked`` payload is µs-accurate."""
     clock = FakeClock()
     backend, bus = await _backend_with_row(PLAYING, clock)
     calls_before = len(bus.calls)
@@ -330,7 +275,6 @@ async def test_playback_metadata_and_rate_changes_trigger_a_position_reread(
     assert len(_position_gets(bus)) == 1
     assert state is not None
     assert state.position == 4.0
-    # One re-read per change, not one per read.
     await backend.read_state("vlc")
     assert len(_position_gets(bus)) == 1
 
@@ -346,9 +290,6 @@ async def test_unrelated_property_change_does_not_reread() -> None:
 
 @requires_dbus
 async def test_playing_row_resyncs_on_a_slow_poll() -> None:
-    """Spotify's ``Seeked`` is unconfirmed, so a playing row's position
-    is re-read every ``POSITION_RESYNC_SECONDS`` — piggy-backing on the
-    media pump's 1 Hz ``read_state`` — and not more often."""
     clock = FakeClock()
     backend, bus = await _backend_with_row(PLAYING, clock)
 
@@ -379,9 +320,7 @@ async def test_paused_row_is_never_polled() -> None:
 
 @requires_dbus
 async def test_failed_reread_clears_the_position_and_backs_off() -> None:
-    """A player that errors on ``Get(Position)`` (Rhythmbox with nothing
-    loaded) leaves the position unknown rather than stale, and isn't
-    hammered every pump tick."""
+    """Rhythmbox errors on ``Get(Position)`` with nothing loaded."""
     clock = FakeClock()
     backend, bus = await _backend_with_row(PLAYING, clock)
     bus.set_player_properties(
@@ -402,8 +341,7 @@ async def test_failed_reread_clears_the_position_and_backs_off() -> None:
 
 @requires_dbus
 async def test_a_seek_command_marks_the_position_for_reread() -> None:
-    """Not every player signals ``Seeked`` after a ±10 s jump, so the
-    command itself queues a resync for the next read."""
+    """Not every player signals ``Seeked`` after a jump."""
     clock = FakeClock()
     backend, bus = await _backend_with_row(PLAYING, clock)
     await backend.send_command("vlc", "seek-forward")
@@ -441,17 +379,11 @@ async def test_start_subscribes_to_seeked() -> None:
         await backend.stop()
 
 
-# ---------------------------------------------------------------------------
-# Backend: the Position re-read is a round trip, and the bus keeps moving
-# ---------------------------------------------------------------------------
-
-
 class _InterleavingBus(FakeDbusBus):
-    """A bus whose ``Get(Position)`` reply lands after ``before_reply``
-    has run — the signals a single-loop player (Firefox, Chromium) sends
-    while it handles a track change ahead of answering the Get. With
-    ``hang`` set, the reply never comes at all (a frozen player that still
-    owns its bus name)."""
+    """``before_reply`` runs before the ``Get(Position)`` reply, like the
+    signals a single-loop player (Firefox, Chromium) sends while handling a
+    track change ahead of the Get. ``hang``: a frozen player that still owns
+    its bus name."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -491,10 +423,6 @@ async def _interleaving_backend(
 
 @requires_dbus
 async def test_a_track_change_during_the_position_read_survives() -> None:
-    """The cache is re-read after the ``Get(Position)`` round trip: a
-    ``PropertiesChanged(Metadata)`` that arrives while the read is in
-    flight keeps its new title and length; only the position is merged
-    in."""
     clock = FakeClock()
     backend, bus = await _interleaving_backend(clock)
     bus.set_player_properties(BUS, {**PLAYING, "Position": 2_000_000})
@@ -516,10 +444,8 @@ async def test_a_track_change_during_the_position_read_survives() -> None:
 
 @requires_dbus
 async def test_a_player_that_leaves_during_the_position_read_stays_gone() -> None:
-    """A ``NameOwnerChanged`` removal that lands mid-read must not be
-    undone by the read's write-back — otherwise a player restarting under
-    the same well-known name would hit a stale cache instead of a fresh
-    ``GetAll``."""
+    """Otherwise a player restarting under the same name would hit a stale
+    cache instead of a fresh ``GetAll``."""
     clock = FakeClock()
     backend, bus = await _interleaving_backend(clock)
     bus.before_reply = lambda: bus.emit_name_owner_changed(BUS, ":1.42", None)
@@ -534,8 +460,6 @@ async def test_a_player_that_leaves_during_the_position_read_stays_gone() -> Non
 
 @requires_dbus
 async def test_a_player_handed_off_during_the_position_read_keeps_a_clean_cache() -> None:
-    """A handoff (same name, new owner) mid-read drops the old owner's
-    cache; the old owner's position must not be written back over it."""
     clock = FakeClock()
     backend, bus = await _interleaving_backend(clock)
     bus.before_reply = lambda: bus.emit_name_owner_changed(BUS, ":1.42", ":1.77")
@@ -550,10 +474,6 @@ async def test_a_player_handed_off_during_the_position_read_keeps_a_clean_cache(
 async def test_a_frozen_player_does_not_stall_read_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``MessageBus.call`` has no timeout and dbus-broker enforces none,
-    so a player that owns its name but never answers would block the media
-    pump — and every other row with it. The read is bounded; a timeout is
-    a failed read (position unknown, back off until the next poll)."""
     import deckd.mpris as mpris
 
     monkeypatch.setattr(mpris, "POSITION_READ_TIMEOUT_SECONDS", 0.05)
@@ -571,11 +491,6 @@ async def test_a_frozen_player_does_not_stall_read_state(
     clock.advance(1.0)
     await asyncio.wait_for(backend.read_state("vlc"), timeout=2.0)
     assert len(_position_gets(bus)) == 1
-
-
-# ---------------------------------------------------------------------------
-# Server: the wire frame
-# ---------------------------------------------------------------------------
 
 
 def test_media_message_extrapolates_position_and_hides_the_stamp(

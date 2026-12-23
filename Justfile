@@ -1,27 +1,16 @@
 # deckd — common commands
 
-# Load a gitignored ./.env if one exists. `just worktree-adopt` writes one per
-# worktree holding that checkout's port assignment, so every recipe below picks
-# up the right ports with no env-var juggling. Nothing else uses it, the
-# primary checkout doesn't need one, and an explicit env var still wins:
-# `DECKD_PORT=9000 just dev`.
+# `just worktree-adopt` writes each worktree's ports into a gitignored ./.env.
+# An explicit env var still wins: `DECKD_PORT=9000 just dev`.
 set dotenv-load := true
 
-# `just` (no args) lists available recipes.
+[doc("List recipes")]
 default:
     @just --list
 
-# Per-platform setup recipes. `setup` auto-picks the right one; use the
-# explicit recipe when you want to override (e.g. cross-checking on a CI box).
-
-# Linux/GNOME/KDE dev: [dev,uinput,dbus] gives the evdev-backed uinput sink
-# used for key injection (browser buttons etc.) plus dbus-fast for the `dbus:`
-# action primitive and MPRIS now-playing (issue #27 — both Linux-only, so
-# setup-macos skips the [dbus] extra). On x86_64 uinput is the prebuilt
-# evdev-binary wheel; on aarch64 (no evdev-binary wheel) we install [dev,dbus]
-# then source-build python-evdev via scripts/install_evdev_source.sh, which
-# needs a C compiler (the `gcc` flox package). If that build is skipped the
-# uinput backend degrades gracefully (input.py imports evdev lazily, no-ops).
+# aarch64 has no evdev-binary wheel, so python-evdev is source-built; that needs a
+# C compiler (flox provides gcc). If it fails, uinput injection no-ops.
+[doc("Linux dev setup: venv with the uinput and dbus extras, plus client deps")]
 setup-linux:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -40,11 +29,8 @@ setup-linux:
     fi
     cd client && npm install
 
-# macOS dev: [dev] + [macos] (PyObjC Quartz covers scroll, pointer, click,
-# and held-button drag for the trackpad). No [dbus] extra: macOS has no
-# session bus and the default deck's D-Bus/MPRIS targets don't exist there
-# (issue #27), so __main__ wires a null bus factory and the daemon serves
-# without those primitives.
+# No [dbus] extra: macOS has no session bus.
+[doc("macOS dev setup: venv with the macos extra, plus client deps")]
 setup-macos:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -59,8 +45,8 @@ setup-macos:
     uv pip install -e ".[dev,macos]"
     cd client && npm install
 
-# Dispatch: picks setup-linux on Linux, setup-macos on macOS. flox users
-# don't need this -- flox activate handles its own venv.
+# flox users don't need this: `flox activate` owns the venv.
+[doc("Dev setup for this OS (setup-linux or setup-macos)")]
 setup:
     @if [ "$(uname)" = Darwin ]; then \
         just setup-macos; \
@@ -68,13 +54,12 @@ setup:
         just setup-linux; \
     fi
 
-# Run the daemon against the decks directory, serving the built client.
+[doc("Run the daemon on DECKD_PORT, serving the built client")]
 run-daemon:
     VLC_HTTP_PASSWORD=dummy deckd --port {{DECKD_PORT}} --decks-dir decks --client-dist client/dist --verbose
 
-# Run the daemon on the LAN without a built client (use dev-client-lan for HMR).
-# Binds to 0.0.0.0 so a phone on the LAN (or Tailscale) can reach it
-# (issue #66). Token auth still gates every non-localhost connection.
+# The password still gates every non-localhost connection.
+[doc("Run the daemon on all interfaces, without a built client")]
 run-daemon-lan:
     VLC_HTTP_PASSWORD=dummy deckd --bind 0.0.0.0 --port {{DECKD_PORT}} --decks-dir decks --verbose
 
@@ -87,12 +72,8 @@ VITE_PORT := env_var_or_default("VITE_PORT", "5173")
 DECKD_E2E_PORT := env_var_or_default("DECKD_E2E_PORT", "8975")
 DECKD_SMOKE_PORT := env_var_or_default("DECKD_SMOKE_PORT", "18765")
 
-# Kill whatever is bound to the two ports we use: the daemon (default :8865)
-# and the Vite dev server (default :5173). Handy when a stale daemon still
-# holds the port (deckd now fails fast on that) or a dev server outlived its
-# terminal, leaving the client with no backend. Honours DECKD_PORT /
-# VITE_PORT so multi-worktree `just kill` only tears down the current
-# worktree's processes, not every deckd on the box.
+# Honours DECKD_PORT / VITE_PORT, so it leaves other worktrees' processes alone.
+[doc("Stop this worktree's daemon and Vite dev server")]
 kill:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -112,13 +93,8 @@ kill:
         fi
     done
 
-# Run the whole dev stack with one command: the daemon (LAN, restart-on-edit)
-# plus the Vite client (tailscale HTTPS). Ctrl+C — or either process dying —
-# stops both. This replaces the old Procfile
-# (daemon: dev-daemon-lan / client: dev-client-tailscale). For a plain
-# LAN/HTTP client with no cert, run `just dev-lan` instead. Honours
-# DECKD_PORT / VITE_PORT for multi-worktree setups; the recipe prints which
-# ports it's using so you know where to point the phone.
+# Ctrl+C, or either process exiting, stops both.
+[doc("Daemon (LAN, restart on edit) + Vite over Tailscale HTTPS")]
 dev:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -132,10 +108,8 @@ dev:
     # Fall through (and via the trap, stop the sibling) the moment either exits.
     wait -n
 
-# Same as `just dev` but with the plain-HTTP LAN client (no tailscale cert,
-# no sudo). Reachable at http://<host>:5173/ on the LAN; no PWA install
-# prompt (that needs the HTTPS secure context `just dev` provides).
 # TODO: consider replacing this with overmind/hivemind
+[doc("Daemon (LAN, restart on edit) + Vite over plain HTTP")]
 dev-lan:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -145,24 +119,18 @@ dev-lan:
     just dev-client-lan &
     wait -n
 
-# Run the daemon under a supervisor that restarts it when daemon/**/*.py
-# changes. Deck YAML hot-reload is built into the daemon itself; this is
-# only useful when editing Python.
+# Deck YAML hot-reloads without this; it only matters when editing Python.
+[doc("Run the daemon under a supervisor that restarts it when Python changes")]
 dev-daemon:
     VLC_HTTP_PASSWORD=dummy deckd-dev --port {{DECKD_PORT}} --verbose
 
-# Same, but bind the daemon to all interfaces so a phone on the LAN
-# (or Tailscale) can reach it. deckd-dev forwards unknown args to the
-# child, so --bind, --port, and --verbose end up on the deckd process.
-# Issue #66. --port honours DECKD_PORT so multiple worktrees can coexist.
+# deckd-dev forwards unknown args (--bind, --port, --verbose) to deckd.
+[doc("dev-daemon, bound to all interfaces")]
 dev-daemon-lan:
     VLC_HTTP_PASSWORD=dummy deckd-dev --bind 0.0.0.0 --port {{DECKD_PORT}} --verbose
 
-# Vite dev server on the LAN. Vite proxies /ws and /health to the local
-# daemon (see vite.config.ts), so the client is same-origin at the vite
-# origin. Honours VITE_PORT for multi-worktree setups; --strictPort is
-# dropped when VITE_PORT is overridden so Vite can fall through to the
-# next free port if a sibling worktree grabbed the override.
+# With VITE_PORT overridden, --strictPort is dropped so Vite can fall through to a free port.
+[doc("Vite dev server on the LAN, proxying to the dev daemon")]
 dev-client-lan:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -175,12 +143,9 @@ dev-client-lan:
     fi
     cd client && DECKD_UPSTREAM="http://127.0.0.1:{{DECKD_PORT}}" npm run dev -- --host 0.0.0.0 $port_flag
 
-# Vite dev server with HTTPS via a tailscale-provisioned cert. Required
-# for Chrome's PWA install prompt (secure-context gate). Provisions the
-# cert lazily on first run; caches it under client/.tls (gitignored).
-# Phone opens https://<host>.<tailnet>.ts.net:5173/ (or the override of
-# VITE_PORT). Honours VITE_PORT for multi-worktree setups; --strictPort
-# is dropped when overridden so Vite can fall through if the port is busy.
+# Chrome only offers PWA install in a secure context. The cert is cached in
+# client/.tls (gitignored). --strictPort is dropped when VITE_PORT is overridden.
+[doc("Vite dev server over HTTPS with a Tailscale cert (PWA install)")]
 dev-client-tailscale:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -200,30 +165,25 @@ dev-client-tailscale:
     fi
     cd client && DECKD_TLS_DIR="./.tls" DECKD_TLS_HOST="$host" DECKD_UPSTREAM="http://127.0.0.1:{{DECKD_PORT}}" npm run dev -- --host 0.0.0.0 $port_flag
 
-# Build the client (output: client/dist/).
+[doc("Build the client into client/dist/")]
 build-client:
     cd client && npm run build
 
-# Assemble the GitHub Pages site exactly as the deploy workflow does: the
-# homepage at the root, the client under demo/client/, Ladle under ladle/.
-# Output: _site/deckd/. `just pages` builds and serves it.
+[doc("Assemble the GitHub Pages site into _site/deckd/, as CI deploys it")]
 build-pages:
     scripts/build_pages.sh _site/deckd
 
+[doc("Run the Ladle component explorer")]
 ladle:
     cd client && npm run ladle
 
-# Take phone-framed screenshots of the demo decks. Starts a Vite dev
-# server, opens /screenshots.html in Chromium (Playwright, reuses the
-# nix-store binary from e2e), snaps each configured shot, and saves them
-# to docs/screenshots/. Edit client/src/Screenshots.tsx to curate the list.
+# The shot list is in client/src/Screenshots.tsx.
+[doc("Take phone-framed screenshots of the demo decks into docs/screenshots/")]
 screenshots:
     cd client && node screenshots.mjs
 
-# Build the GitHub Pages site exactly as CI deploys it (homepage at /deckd/,
-# client at /deckd/demo/client/, Ladle at /deckd/ladle/) and serve it on :5290.
-# SKIP_LADLE=1 just pages skips the slow Ladle build; PAGES_HOST=0.0.0.0
-# serves it to other devices too (e.g. over Tailscale).
+# SKIP_LADLE=1 skips the slow Ladle build; PAGES_HOST=0.0.0.0 serves it to other devices.
+[doc("Build and serve the GitHub Pages site on :5290")]
 pages:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -233,11 +193,8 @@ pages:
     echo "Pages preview: http://$shown:5290/deckd/  (demo: /deckd/demo/)"
     node scripts/serve_pages.mjs _site 5290 "$host"
 
-# Preview the homepage mockups (docs/mockups/homepage) over http. The client's
-# Vite dev server on :5288 serves the demo decks the pages embed; a static
-# server on :5289 serves the pages themselves (browsers won't let a file://
-# page frame localhost, so opening the HTML files directly shows blank
-# phones). Ctrl+C stops both.
+# Served over http because browsers won't let a file:// page frame localhost.
+[doc("Preview the homepage mockups (docs/mockups/homepage)")]
 mockups:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -247,12 +204,9 @@ mockups:
     echo "homepage mockups: http://127.0.0.1:5289/docs/mockups/homepage/b-desk.html (also a-notebook.html, c-press.html)"
     wait -n
 
-# Rasterises client/public/icon.svg (the source of truth) into the PWA any +
-# maskable PNGs, the apple-touch-icon, and packaging/macos/deckd.icns. Uses
-# the e2e Chromium, so client/node_modules must be installed; the .icns step
-# is macOS-only (iconutil) and is skipped elsewhere.
-#
-# Regenerate all app icons from the brand SVG
+# Uses the e2e Chromium, so client/node_modules must be installed. The .icns
+# step needs macOS (iconutil) and is skipped elsewhere.
+[doc("Regenerate all app icons from client/public/icon.svg")]
 icons:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -265,19 +219,9 @@ icons:
         echo "iconutil not found (not macOS); skipped .icns, PNGs are up to date."
     fi
 
-# Run the full verification ladder (docs/ONBOARDING.md) in order:
-# typechecks first (cheap gates), then Python unit/integration + the
-# producer/parser shape contracts, then TypeScript compile, client unit
-# tests, Playwright e2e, the daemon smoke test, and finally the lint
-# sweep. Each step must pass before the next. Skips nothing; anything
-# that needs human-on-hardware verification lives above this ladder
-# (see docs/TESTING.md).
-#
-# This mirrors the ubuntu `test` job in `.github/workflows/ci.yml` 1:1 —
-# same steps, same order, same numbering — so a failure there reproduces
-# exactly here. (CI's macOS, Nix, and 3.12 jobs have no local twin; run
-# `just nix-check` for the Nix one.) On failure the ERR trap names the
-# failed subsystem and how to re-run; see #77.
+# tests/test_ci_ladder_parity.py keeps this and ci.yml in lockstep. CI's macOS,
+# Nix and 3.12 jobs have no local twin (`just nix-check` covers Nix).
+[doc("Full verification ladder: the same steps, in the same order, as CI's ubuntu test job")]
 test-all:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -287,9 +231,7 @@ test-all:
     if [ -x .venv/bin/python ]; then
         export PATH="$PWD/.venv/bin:$PATH"
     fi
-    # On any failure, say *which* subsystem broke and how to reproduce it
-    # (#77 AC: failures name the subsystem and remediation, not just a
-    # bare nonzero exit). STEP is reassigned before every step below.
+    # On failure, name the step that broke. STEP is reassigned before every step.
     STEP=""
     trap 'code=$?; if [ -n "${STEP:-}" ]; then echo "" >&2; echo "FAILED: $STEP (exit $code)" >&2; echo "Fix the failure above, then re-run: just test-all" >&2; fi; exit $code' ERR
     STEP="1/8  pyright daemon"; echo "== $STEP =="
@@ -298,10 +240,7 @@ test-all:
     pyright --pythonpath "$(command -v python)" daemon
     STEP="2/8  pytest"; echo "== $STEP =="
     pytest
-    # The GNOME extension and KWin script are the upstream half of the
-    # focus wire protocol; these pure-node contracts guard the producer
-    # shape and parser reconciliation without a compositor (#130). They
-    # run under `just test` too — keep the ladder a superset of it.
+    # Keep the ladder a superset of `just test`, which runs these too.
     STEP="3/8  focus-wire contracts"; echo "== $STEP =="
     node scripts/test_focus_wire_shape.mjs
     node scripts/test_kwin_focus_bridge.mjs
@@ -321,89 +260,58 @@ test-all:
     STEP="8/8  eslint"; echo "== $STEP =="
     (cd client && npm run lint)
 
-# Run the test suite.
+[doc("Python tests plus the focus-wire contracts")]
 test:
     pytest
     node scripts/test_focus_wire_shape.mjs
     node scripts/test_kwin_focus_bridge.mjs
 
-# Protocol drift guard (#76): regenerate the TypeScript wire types from
-# daemon/deckd/protocol.py and fail if the checked-in
-# client/src/protocol.generated.ts has drifted. Edit protocol.py and
-# run `just check-protocol` (or
-# `python scripts/codegen_protocol_ts.py --out client/src/protocol.generated.ts`
-# to regenerate). The companion drift test in
-# tests/test_protocol_ts_drift.py runs the same check in pytest so CI
-# catches drift without needing the Justfile recipe.
+[doc("Fail if client/src/protocol.generated.ts is out of date")]
 check-protocol:
     python scripts/codegen_protocol_ts.py --check --out client/src/protocol.generated.ts
 
-# Regenerate the TypeScript wire types from daemon/deckd/protocol.py (#76).
-# Run after editing the protocol; check-protocol (and CI) will fail until
-# the generated file is in sync.
+[doc("Regenerate the TypeScript wire types from daemon/deckd/protocol.py")]
 gen-protocol:
     python scripts/codegen_protocol_ts.py --out client/src/protocol.generated.ts
 
-# Run the GNOME + KDE focus JSON producer contracts independently.
+[doc("Run the GNOME + KDE focus JSON contracts")]
 test-focus-wire:
     node scripts/test_focus_wire_shape.mjs
     node scripts/test_kwin_focus_bridge.mjs
 
-# Live-bus MPRIS smoke test — NOT part of `test` / CI. Publishes a real
-# MPRIS player on the session bus and asserts the production
-# DbusMprisBackend enumerates it with correct metadata. Needs a desktop
-# session bus; skips (exit 0) on a headless box. See
-# scripts/smoke_mpris_live.py.
+[doc("Live-bus MPRIS smoke test (needs a desktop session bus; not in CI)")]
 smoke-mpris:
     "${VIRTUAL_ENV:-.venv}/bin/python" scripts/smoke_mpris_live.py
 
-# Live-bus GNOME focus smoke test (#129) — NOT part of `test` / CI.
-# Drives the production GnomeShellFocusBackend over the live session bus
-# and asserts GetActiveWindow / ListWindows / RaiseWindow are well-formed
-# — catches extension↔compositor drift daemon-side mocks can't (the
-# e166242 empty-list bug). Needs a GNOME session with deckd-focus@local
-# enabled and a window open; skips (exit 0) when org.deckd.Focus isn't on
-# the bus. See scripts/smoke_focus_live.py.
+# Catches extension/compositor drift that daemon-side mocks can't. Skips when
+# org.deckd.Focus isn't on the bus.
+[doc("Live-bus GNOME focus smoke test (needs the focus extension; not in CI)")]
 smoke-focus:
     "${VIRTUAL_ENV:-.venv}/bin/python" scripts/smoke_focus_live.py
 
-# Run the client test suite (Vitest unit tests + Playwright e2e). The e2e
-# half boots the daemon with PYTHONPATH=scripts/no-evdev so its uinput sink
-# is shadowed to LoggingKeySink — keystrokes are logged, not injected into
-# the host desktop. See client/e2e/kbd-mode.spec.ts for the suite.
+# The e2e daemon's uinput sink is shadowed, so keystrokes are logged, not injected.
+[doc("Client tests: Vitest, then Playwright e2e")]
 test-client:
     cd client && npm run test:unit
     cd client && npm run test:e2e
 
-# End-to-end smoke test (boots daemon in-process, fires every action
-# primitive). Uses a stable fixture deck (scripts/smoke_fixtures/)
-# so shipping-deck edits can't break CI (#77). Pass --decks-dir to
-# point at shipping decks (or anything else) instead. Binds DECKD_SMOKE_PORT
-# (default :18765, well away from any live daemon) so two worktrees can run
-# it concurrently.
+# Uses a fixture deck (scripts/smoke_fixtures/) so deck edits can't break CI;
+# --decks-dir points it elsewhere.
+[doc("Boot the daemon in-process and fire every action primitive")]
 smoke:
     DECKD_SMOKE_PORT={{DECKD_SMOKE_PORT}} python -u scripts/smoke.py
 
-# Check whether this shell can create a uinput scroll device.
+[doc("Check whether this shell can create a uinput device")]
 check-uinput:
     python -u scripts/check_uinput.py
 
-# Install and enable the local GNOME Shell focus extension for Spike #2.
+[doc("Install and enable the GNOME Shell focus extension")]
 install-focus-extension:
     tmpdir="$(mktemp -d)"; gnome-extensions pack -f -o "$tmpdir" packaging/gnome-shell/deckd-focus@local; gnome-extensions install --force --print-uuid "$tmpdir/deckd-focus@local.shell-extension.zip"; rm -rf "$tmpdir"; if gnome-extensions list | grep -qx deckd-focus@local; then gnome-extensions enable deckd-focus@local; else echo "Installed deckd-focus@local. Log out/in, then run: gnome-extensions enable deckd-focus@local"; fi
 
-# Install and enable the deckd-focus KWin script for KDE Plasma Wayland (#31).
-#
-# Mirrors install-focus-extension: installs the script package into
-# ~/.local/share/kwin/scripts/, persists the kwinrc enable flag so it
-# survives relogin, applies the change with reconfigure, and hot-starts
-# the script via org.kde.kwin.Scripting.loadScript so focus events flow
-# immediately without a relogin. Re-run anytime to reload the in-process
-# script (e.g. after editing main.js, or after the daemon restarts later
-# than the script's initial push).
-#
-# Requires: kpackagetool6, kwriteconfig6, qdbus6 (qdbus) on $PATH —
-# stock Plasma 6 dev packages.
+# Re-run to reload the script, e.g. after editing main.js.
+# Needs kpackagetool6, kwriteconfig6 and qdbus6.
+[doc("Install and enable the KWin focus script (KDE Plasma Wayland)")]
 install-focus-kwin:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -428,15 +336,8 @@ install-focus-kwin:
     echo "deckd-focus KWin script installed, enabled, and hot-started."
     echo "Run 'just watch-focus' to confirm focus events land."
 
-# Install deckd as a per-user session service so it starts with your desktop.
-#
-# OS-aware (like `just setup`): on Linux installs the systemd *user* unit
-# (packaging/systemd/deckd.service) to ~/.config/systemd/user and enables it;
-# on macOS installs the launchd LaunchAgent (packaging/launchd/...) to
-# ~/Library/LaunchAgents and loads it. Both substitute this checkout's path in.
-# deckd is a per-user desktop-session daemon, hence a *user* service, not a
-# system one. Run `just setup && just build-client` and set up the focus watcher
-# (`just install-focus-extension` / `install-focus-kwin`) first. Re-run anytime.
+# Run `just setup`, `just build-client` and install the focus watcher first.
+[doc("Install deckd as a per-user login service (systemd or launchd)")]
 install-service:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -457,59 +358,44 @@ install-service:
         echo "Optional: 'sudo loginctl enable-linger $USER' keeps it running when you're logged out."
     fi
 
-# Print active app/window changes for Spike #2.
+[doc("Print active app/window changes")]
 watch-focus:
     python -u scripts/watch_focus.py
 
-# Single snapshot of the active app/window.
+[doc("Print the active app/window once")]
 watch-focus-once:
     python -u scripts/watch_focus.py --once
 
-# Hit /health.
-#
-# These four all target DECKD_PORT — i.e. *this* checkout's daemon (:8865 by
-# default). Without that, deckctl's own default (:8765) is the port an
-# installed deckd service uses, so it would answer from the prod daemon rather
-# than the dev one you just started. To aim at the installed one deliberately:
-# `DECKD_PORT=8765 just status`.
+# status, diag, decks and metrics target DECKD_PORT (this checkout, :8865).
+# deckctl's own default, :8765, is an installed deckd: `DECKD_PORT=8765 just status`.
+[doc("deckctl status against this checkout's daemon")]
 status:
     deckctl --port {{DECKD_PORT}} status
 
-# Hit /diag (issue #70): one-shot machine-readable snapshot of the
-# daemon's focus, input, decks, sessions, and MPRIS state. Open-auth,
-# so it works without the password. Same shape ``deckctl status``
-# uses, just on a richer endpoint.
+[doc("deckctl diag: what the daemon believes about its own state")]
 diag:
     #!/usr/bin/env bash
     set -euo pipefail
     deckctl --port {{DECKD_PORT}} diag
 
-# Hit /decks (issue #70): enumeration of loaded decks and safe
-# widget summaries (no action bodies).
+[doc("deckctl decks: loaded decks and widget summaries")]
 decks:
     #!/usr/bin/env bash
     set -euo pipefail
     deckctl --port {{DECKD_PORT}} decks
 
-# Hit /metrics (issue #71): Prometheus text-format scrape. Open-auth
-# and stdlib-only on the server side; pipe into ``head`` or
-# ``grep deckd_`` for a quick check.
+[doc("deckctl metrics: the Prometheus scrape")]
 metrics:
     #!/usr/bin/env bash
     set -euo pipefail
     deckctl --port {{DECKD_PORT}} metrics
 
-# Print the version (ADR-0013: CalVer from the git tag). Live from git when
-# setuptools-scm is installed (the dev extra); otherwise what the installed
-# package recorded at its last install (`just setup`). Names local artifacts
-# when DECKD_VERSION isn't set.
+[doc("Print the version (CalVer from the git tag; ADR-0013)")]
 version:
     @python -m setuptools_scm 2>/dev/null \
         || python -c 'import sys; sys.path.insert(0, "daemon"); import deckd; print(deckd.__version__)'
 
-# Cut a release (ADR-0013): tag the up-to-date main as the next CalVer version
-# (vYYYYMMDD.N, scripts/next_version.py) and push the tag, which runs both
-# release workflows. Shows the tag and commit and asks before pushing.
+[doc("Tag up-to-date main as the next CalVer version and push it (asks first)")]
 release:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -526,10 +412,8 @@ release:
     git push origin "$tag"
     echo "Pushed $tag. Release runs: gh run list --branch $tag"
 
-# Build the self-contained macOS app bundle (dist/deckd.app, issue #165).
-# macOS only: a .app needs Apple tooling, so this refuses to run elsewhere.
-# Installs the [packaging] extra (PyInstaller) on demand and builds the
-# client first if it's missing. Output is ad-hoc signed, not notarized.
+# Ad-hoc signed unless DECKD_CODESIGN_IDENTITY is set; never notarized.
+[doc("Build dist/deckd.app (macOS only)")]
 build-macos-app:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -555,8 +439,8 @@ build-macos-app:
         just build-client
     fi
     "$pyinstaller" --noconfirm --clean packaging/macos/deckd.spec
-    # Re-sign with the stable certificate when DECKD_CODESIGN_IDENTITY is set
-    # (#194), so permission grants survive upgrades; otherwise stay ad-hoc.
+    # Re-sign with the stable certificate when DECKD_CODESIGN_IDENTITY is set,
+    # so macOS permission grants survive upgrades; otherwise stay ad-hoc.
     packaging/macos/signing/sign-app.sh dist/deckd.app
     if [ -n "${DECKD_CODESIGN_IDENTITY:-}" ]; then
         echo "Built dist/deckd.app (self-signed, not notarized)."
@@ -564,9 +448,8 @@ build-macos-app:
         echo "Built dist/deckd.app (ad-hoc signed, not notarized)."
     fi
 
-# Wrap dist/deckd.app in a distributable DMG for a GitHub release (#165).
-# ``DECKD_VERSION`` names the artifact (the release workflow sets it from the
-# git tag); otherwise it falls back to pyproject's version.
+# DECKD_VERSION names the artifact; otherwise pyproject's version does.
+[doc("Wrap dist/deckd.app in a DMG")]
 build-macos-dmg: build-macos-app
     #!/usr/bin/env bash
     set -euo pipefail
@@ -635,10 +518,7 @@ _stage-linux-integration dest:
     cp packaging/linux/install-system-integration.sh "$d/"
     cp client/public/icon-512.png "$d/deckd.png"
 
-# Build the self-contained Linux AppImage (dist/deckd-<version>-<arch>.AppImage,
-# issue #168). Linux only: appimagetool wraps the PyInstaller onedir tree in a
-# squashfs. The integration assets ride along under usr/share/deckd/integration
-# for the install helper.
+[doc("Build the Linux AppImage (Linux only)")]
 build-linux-appimage: _linux-payload
     #!/usr/bin/env bash
     set -euo pipefail
@@ -676,16 +556,7 @@ build-linux-appimage: _linux-payload
     cp packaging/linux/install-system-integration.sh dist/deckd-install-system-integration.sh
     echo "Built dist/deckd-${version}-${arch}.AppImage (+ dist/deckd-install-system-integration.sh)"
 
-# Build the Linux tarball (dist/deckd-<version>-<arch>.tar.gz, issue #168):
-# the same frozen payload as the AppImage, as a plain directory — no FUSE, and
-# the install helper copies it to ~/.local/opt/deckd and runs it as a systemd
-# user service. Layout:
-#
-#   deckd-<version>-<arch>/
-#     bin/deckd                       frozen launcher (+ bin/_internal)
-#     share/deckd/integration/        udev rule, focus watchers, icon, helper
-#     install-system-integration.sh   run elevated, no args
-#     README.txt
+[doc("Build the Linux tarball (Linux only)")]
 build-linux-tarball: _linux-payload
     #!/usr/bin/env bash
     set -euo pipefail
@@ -703,13 +574,11 @@ build-linux-tarball: _linux-payload
     tar -C "$work" -czf "dist/${name}.tar.gz" "$name"
     echo "Built dist/${name}.tar.gz"
 
-# Both Linux release artifacts from one freeze.
+[doc("Build the AppImage and tarball from one freeze")]
 build-linux: build-linux-appimage build-linux-tarball
 
-# The release build: both Linux artifacts frozen inside a manylinux_2_28
-# container (glibc 2.28), so they run on Debian 10+ / Ubuntu 20.04+ / RHEL 8+
-# rather than only on distros as new as the build host. Exactly what CI runs
-# (scripts/build_linux_manylinux.sh); needs podman or docker.
+# glibc 2.28, so they run on Debian 10+ / Ubuntu 20.04+ / RHEL 8+. Needs podman or docker.
+[doc("Release build: both Linux artifacts in a manylinux_2_28 container")]
 build-linux-portable:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -726,17 +595,13 @@ build-linux-portable:
     "$engine" run --rm "${mounts[@]}" -w "$PWD" -e DECKD_VERSION \
         "quay.io/pypa/manylinux_2_28_$(uname -m)" bash scripts/build_linux_manylinux.sh
 
-# Boot the newest local tarball on old and non-Debian distros in containers
-# (default: debian:10 ubuntu:22.04 debian:12 fedora:latest). A build frozen on
-# too new a glibc fails here. Needs podman or docker.
+# Needs podman or docker.
+[doc("Boot the newest tarball on old and non-Debian distros")]
 test-linux-floor *images:
     scripts/test_linux_floor.sh "$(ls -t dist/deckd-*-"$(uname -m)".tar.gz | head -n1)" {{images}}
 
-# Stage the integration assets from a checkout and run the privileged helper
-# for the current user (issue #168): udev rule + input group (root), plus the
-# focus watcher (user). Prompts for elevation. Useful for a source install and
-# for testing the helper without building an artifact. Extra args pass through
-# (e.g. `--desktop gnome`, `--uninstall`).
+# Extra args pass through (e.g. --desktop gnome, --uninstall).
+[doc("Run the privileged integration helper from a checkout")]
 install-system-integration *args:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -745,11 +610,7 @@ install-system-integration *args:
     just _stage-linux-integration "$stage"
     sudo packaging/linux/install-system-integration.sh --assets "$stage" {{args}}
 
-# Run the Nix flake checks: builds packages.deckd and the focus-watcher
-# bundles, evaluates the NixOS + home-manager modules, unit-tests the
-# activation scripts in a sandbox, and boots the packaged daemon on
-# loopback (health, client dist, bundled decks). Needs Nix with flakes.
-# See docs/GUIDE.md "Nix flake, NixOS, and home-manager".
+[doc("Run the Nix flake checks")]
 nix-check:
     nix flake check -L
 
@@ -759,33 +620,22 @@ nix-check:
 # .envrc, .venv, client/node_modules, TLS certs — plus a port assignment that
 # doesn't collide with its siblings. See docs/ONBOARDING.md#worktrees-git-worktree.
 
-# "Adopt" because the worktree usually already exists: an agent harness
-# (Paseo, Cursor) or a plain `git worktree add` made it, and this claims it
-# afterwards. Assigns free ports -> ./.env, wires .envrc to the primary
-# checkout's flox env, copies over gitignored bits worth sharing (TLS certs),
-# then runs `just setup`. Idempotent, so it's also the repair command. Pass
-# --no-install to skip the slow dependency step, --force to reassign ports.
-#
-# Make THIS worktree dev-ready: ports, env, dependencies. [--no-install] [--force]
+# Idempotent, so it's also the repair command. --no-install skips dependencies;
+# --force reassigns ports.
+[doc("Make this worktree dev-ready: ports, env, dependencies")]
 worktree-adopt *args:
     @bash scripts/worktree.sh adopt {{args}}
 
-# Checks port assignment (including collisions with siblings), .envrc,
-# toolchain on PATH, venv, and client deps. Every failure prints its fix;
-# exits non-zero if the checkout isn't ready.
-#
-# Why isn't this worktree working?
+[doc("Diagnose why this worktree isn't working")]
 worktree-doctor:
     @bash scripts/worktree.sh doctor
 
-# Every worktree with its assigned ports and readiness. `*` marks this one.
+[doc("List worktrees with their ports and readiness")]
 worktree-list:
     @bash scripts/worktree.sh list
 
-# For harness-created worktrees, run `worktree-adopt` inside the checkout
-# instead — this is only for the from-scratch case.
-#
-# Add a worktree at ../deckd-<branch> on a new branch off HEAD, then adopt it.
+# For a harness-created worktree, run worktree-adopt inside it instead.
+[doc("Add a worktree at ../deckd-<branch> and adopt it")]
 worktree-create branch *args:
     #!/usr/bin/env bash
     set -euo pipefail
