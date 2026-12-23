@@ -313,3 +313,131 @@ async def test_watcher_broadcast_and_capability_refusal(srv) -> None:
     srv.server._last = None
     assert srv.server.start_session_state_watcher() is None
 
+
+
+# ---------------------------------------------------------------------------
+# macOS backend: CGSessionCopyCurrentDictionary + display sleep (issue #161)
+# ---------------------------------------------------------------------------
+
+from deckd.platform_macos import (  # noqa: E402
+    MacFocusBackend,
+    _read_session_state,
+    _session_state_from_cg,
+)
+
+# The keys a live, unlocked session dict carries (trimmed). The lock key
+# is *absent* while unlocked; it appears as True under the lock screen.
+_MAC_UNLOCKED = {"kCGSSessionOnConsoleKey": True, "kCGSessionLoginDoneKey": True}
+_MAC_LOCKED = {**_MAC_UNLOCKED, "CGSSessionScreenIsLocked": True}
+
+
+@pytest.mark.parametrize(
+    ("session", "asleep", "expected"),
+    [
+        (_MAC_UNLOCKED, [False], SessionState(locked=False, blanked=False)),
+        (_MAC_LOCKED, [False], SessionState(locked=True, blanked=False)),
+        # Captured live 2026-12-20: locked Mac, display asleep.
+        (_MAC_LOCKED, [True], SessionState(locked=True, blanked=True)),
+        # Display sleep with "require password" delayed: asleep, not locked.
+        (_MAC_UNLOCKED, [True], SessionState(locked=False, blanked=True)),
+        # One of two displays still awake: the session is still on a screen.
+        (_MAC_UNLOCKED, [True, False], SessionState(locked=False, blanked=False)),
+        # Headless (no online displays): nothing to observe, never blanked.
+        (_MAC_UNLOCKED, [], SessionState(locked=False, blanked=False)),
+        # Fast user switch: another user at the console gates like a lock.
+        ({"kCGSSessionOnConsoleKey": False}, [False], SessionState(locked=True)),
+        # Missing keys never lock (absence is "can't tell", not "locked").
+        ({}, [False], SessionState()),
+        ({"CGSSessionScreenIsLocked": False}, [False], SessionState()),
+    ],
+)
+def test_mac_session_state_from_cg(session, asleep, expected) -> None:
+    assert _session_state_from_cg(session, asleep) == expected
+
+
+class _FakeSessionQuartz:
+    """Just the three Quartz calls the session read makes."""
+
+    def __init__(self) -> None:
+        self.session: dict | None = dict(_MAC_UNLOCKED)
+        self.displays: dict[int, bool] = {1: False}
+        self.list_err = 0
+        self.reads = 0
+
+    def CGSessionCopyCurrentDictionary(self):
+        self.reads += 1
+        return self.session
+
+    def CGGetOnlineDisplayList(self, max_displays, _ids, _count):
+        ids = tuple(self.displays)[:max_displays]
+        return self.list_err, ids, len(ids)
+
+    def CGDisplayIsAsleep(self, display_id):
+        return int(self.displays[display_id])
+
+
+def test_mac_read_session_state_walks_every_online_display() -> None:
+    q = _FakeSessionQuartz()
+    q.displays = {1: True, 2: True}
+    assert _read_session_state(q) == SessionState(locked=False, blanked=True)
+    q.displays[2] = False
+    assert _read_session_state(q).blanked is False
+
+
+@pytest.mark.parametrize("broken", ["no_session", "display_list_error"])
+def test_mac_read_session_state_raises_when_unobservable(broken) -> None:
+    q = _FakeSessionQuartz()
+    if broken == "no_session":
+        q.session = None
+    else:
+        q.list_err = 1001
+    with pytest.raises(RuntimeError):
+        _read_session_state(q)
+
+
+@pytest.fixture
+def fake_mac_quartz(monkeypatch):
+    q = _FakeSessionQuartz()
+    monkeypatch.setattr(MacFocusBackend, "_quartz", staticmethod(lambda: q))
+    return q
+
+
+async def test_mac_watch_session_state_dedupes_and_yields_transitions(
+    fake_mac_quartz,
+) -> None:
+    q = fake_mac_quartz
+    gen = MacFocusBackend().watch_session_state(interval_s=0.01)
+    assert await gen.__anext__() == SessionState()
+    reads_at_first = q.reads
+    # Lock: the next yield is the transition, however many identical
+    # polls ran in between (they're deduped, not re-yielded).
+    q.session = dict(_MAC_LOCKED)
+    assert await gen.__anext__() == SessionState(locked=True, blanked=False)
+    q.displays = {1: True}
+    assert await gen.__anext__() == SessionState(locked=True, blanked=True)
+    q.session, q.displays = dict(_MAC_UNLOCKED), {1: False}
+    assert await gen.__anext__() == SessionState()
+    assert q.reads > reads_at_first + 2
+    await gen.aclose()
+
+
+async def test_mac_watch_session_state_survives_failures_and_warns_once(
+    fake_mac_quartz, caplog,
+) -> None:
+    q = fake_mac_quartz
+    q.session = None  # no window-server session (e.g. started over ssh)
+    gen = MacFocusBackend().watch_session_state(interval_s=0.01)
+    task = asyncio.ensure_future(gen.__anext__())
+    with caplog.at_level("DEBUG", logger="deckd.platform_macos"):
+        while q.reads < 4:
+            await asyncio.sleep(0.01)
+        assert not task.done()  # failures yield nothing (no lock-view strand)
+        q.session = dict(_MAC_LOCKED)
+        assert await task == SessionState(locked=True)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "session-state" in warnings[0].getMessage()
+    await gen.aclose()
+
+
+def test_mac_capabilities_advertise_both_session_flags() -> None:
+    assert {"session_lock", "session_blank"} <= MacFocusBackend().capabilities()
