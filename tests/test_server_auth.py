@@ -115,6 +115,25 @@ async def test_http_with_wrong_password_is_401() -> None:
                 assert r.status == 401
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/reload"),
+        ("POST", "/deck/firefox"),
+        ("PUT", "/decks/firefox"),
+        ("POST", "/decks"),
+        ("POST", "/mpris/row/command"),
+        ("GET", "/desktop-apps"),
+    ],
+)
+async def test_each_rejected_request_counts_once(method: str, path: str) -> None:
+    async with _serve(password=PASSWORD) as (port, server):
+        async with aiohttp.ClientSession() as http:
+            async with http.request(method, f"http://127.0.0.1:{port}{path}") as r:
+                assert r.status == 401
+        assert server.metrics.http_auth_failures_total == 1  # type: ignore[attr-defined]
+
+
 async def test_http_with_correct_password_ok() -> None:
     async with _serve(password=PASSWORD) as (port, _):
         headers = {"X-Deckd-Password": PASSWORD}
