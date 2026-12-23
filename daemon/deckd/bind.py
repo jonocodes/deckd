@@ -7,8 +7,7 @@ named interface. The default is ``["127.0.0.1", "::1"]`` — localhost
 only, so a freshly installed daemon is reachable from the local
 machine but invisible on the LAN even before token auth is configured.
 
-The module is intentionally stdlib-only and has no awareness of
-aiohttp: callers translate the resolved addresses into one
+The module has no awareness of aiohttp: callers translate the resolved addresses into one
 ``TCPSite`` per family, the rest of the surface (``/health``,
 ``/diag``, ``deckctl status``) reads ``Server.bind_addresses`` to
 report what's actually listening.
@@ -103,11 +102,8 @@ def parse_bind_specs(specs: Iterable[str] | None) -> tuple[str, ...]:
 def resolve_bind(specs: Iterable[str] | None) -> list[ResolvedBind]:
     """Expand bind specs to concrete ``ResolvedBind`` records.
 
-    Pure function — no I/O beyond ``socket.getaddrinfo`` (for literal
-    addresses, to learn the family) and ``socket.if_nameindex``
-    (for ``iface:<name>``). Interface expansion returns one
-    :class:`ResolvedBind` per IP attached to the named interface
-    that is actually ``up``.
+    Interface expansion returns one :class:`ResolvedBind` per IP
+    attached to the named interface that is actually ``up``.
 
     Resolution errors are surfaced as ``ValueError``; the daemon
     fails fast at startup rather than silently falling back to a
@@ -141,43 +137,32 @@ def resolve_bind(specs: Iterable[str] | None) -> list[ResolvedBind]:
 def _iface_addresses(name: str) -> list[tuple[str, int]]:
     """Return ``[(host, family), ...]`` for every usable address on ``name``.
 
-    Uses ``socket.if_nameindex`` to enumerate interfaces, then
-    ``getaddrinfo`` on each name to learn both the v4/v6 address and
-    the address family. Addresses that the kernel flags down are
-    dropped — a disconnected ``wlan0`` shouldn't make the daemon bind
-    a stale address.
+    A down interface yields nothing: a disconnected ``wlan0`` can keep a
+    stale address, and binding it would advertise a URL nobody can reach.
     """
-    # ``if_nameindex`` returns ``[(idx, name), ...]``; verify the
-    # operator's name is real before we ask getaddrinfo to discover
-    # it (which would silently return loopback on a typo on some
-    # platforms).
-    known = {n for _, n in socket.if_nameindex()}
-    if name not in known:
+    import psutil  # type: ignore[import-untyped]
+
+    table = psutil.net_if_addrs()
+    if name not in table:
         raise ValueError(
             f"interface {name!r} not found; known: "
-            f"{', '.join(sorted(known)) or '(none)'}"
+            f"{', '.join(sorted(table)) or '(none)'}"
         )
+    stats = psutil.net_if_stats().get(name)
+    if stats is not None and not stats.isup:
+        return []
     results: list[tuple[str, int]] = []
-    try:
-        infos = socket.getaddrinfo(
-            name, None, type=socket.SOCK_STREAM
-        )
-    except socket.gaierror as exc:
-        raise ValueError(f"getaddrinfo({name!r}) failed: {exc}") from exc
-    for family, *_rest, sockaddr in infos:
-        raw_host = sockaddr[0]
-        assert isinstance(raw_host, str)
-        host: str = raw_host
-        # Skip ``::`` (the IPv6 any-address) — only the operator
-        # should ask for that explicitly, and only as a literal.
-        if host == "::":
+    for entry in table[name]:
+        if entry.family not in (socket.AF_INET, socket.AF_INET6):
             continue
-        # ``%iface`` scoping on link-local IPv6 addresses is kept so
-        # ``iface:eth0`` resolves to ``fe80::1%eth0`` correctly.
-        if "%" in host:
-            host_part, _, _zone = host.partition("%")
-            host = host_part
-        results.append((host, family))
+        ip = _ip(entry.address.partition("%")[0])
+        if ip is None or ip.is_unspecified:
+            continue
+        # Link-local v6 binds only with a zone, and a zoned URL is
+        # useless to the phone the pairing URL is for.
+        if ip.version == 6 and ip.is_link_local:
+            continue
+        results.append((str(ip), entry.family))
     return results
 
 
