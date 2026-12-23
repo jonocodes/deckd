@@ -325,11 +325,14 @@ export type MediaErrorMessage = {
  *
  *     Sent only to the *requesting* session, like ``media_error``: the
  *     failure is a consequence of one session's press. Today the one
- *     ``reason`` is ``permission_denied`` (macOS refused the keystroke for
- *     want of Accessibility or Automation); the client shows ``message``
- *     as a toast. ``issue_id`` names the :class:`HealthIssue` with the fix
- *     steps, which the daemon raises at the same time. ``id`` is the
- *     pressed widget's id, ``None`` for manual-control keys and typed text.
+ *     ``reason`` is ``permission_denied`` (macOS refused the keystroke or
+ *     an ``applescript:`` action for want of Accessibility or Automation);
+ *     the client shows ``message`` as a toast. ``issue_id`` names the
+ *     :class:`HealthIssue` with the fix steps, which the daemon raises at
+ *     the same time — except ``automation_app_missing`` (a script refused
+ *     Automation of an app other than System Events), which has no banner,
+ *     so its ``message`` says where to fix it. ``id`` is the pressed
+ *     widget's id, ``None`` for manual-control keys and typed text.
  *     
  */
 export type ActionErrorMessage = {

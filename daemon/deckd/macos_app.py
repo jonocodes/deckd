@@ -177,7 +177,8 @@ def bundle_info_plist(version: str) -> dict[str, object]:
         "NSHighResolutionCapable": True,
         "NSAppleEventsUsageDescription": (
             "deckd sends keystrokes and focuses windows through System "
-            "Events when you press buttons on your deck."
+            "Events, and runs the AppleScripts your deck buttons name, "
+            "when you press buttons on your deck."
         ),
     }
 

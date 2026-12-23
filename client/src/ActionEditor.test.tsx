@@ -26,6 +26,7 @@ describe("ActionEditor", () => {
     expect(screen.getByText("Key combo")).toBeTruthy();
     expect(screen.getByText("Shell")).toBeTruthy();
     expect(screen.getByText("D-Bus")).toBeTruthy();
+    expect(screen.getByText("AppleScript")).toBeTruthy();
     expect(screen.getByText("URL")).toBeTruthy();
     expect(screen.getByText("Text")).toBeTruthy();
     expect(screen.getByText("Open terminal")).toBeTruthy();
@@ -52,6 +53,16 @@ describe("ActionEditor", () => {
     const input = screen.getByPlaceholderText("e.g. firefox");
     fireEvent.change(input, { target: { value: "notify-send hello" } });
     expect(onChange).toHaveBeenCalledWith({ shell: "notify-send hello" });
+  });
+
+  it("edits a multi-line AppleScript", () => {
+    const onChange = vi.fn();
+    render(<ActionEditor action={{}} onChange={onChange} />);
+    const input = screen.getByLabelText("AppleScript");
+    expect(input.tagName).toBe("TEXTAREA");
+    const script = 'tell application "Music"\n  playpause\nend tell';
+    fireEvent.change(input, { target: { value: script } });
+    expect(onChange).toHaveBeenCalledWith({ applescript: script });
   });
 
   it("clears empty string fields", () => {

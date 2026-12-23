@@ -60,7 +60,7 @@ class MetricSpec(BaseModel):
 
 MediaControl = Literal["play", "previous", "next", "volume", "position", "speed"]
 
-MacroStepType = Literal["key", "shell", "dbus", "delay", "url", "text"]
+MacroStepType = Literal["key", "shell", "dbus", "applescript", "delay", "url", "text"]
 
 
 class MacroStep(BaseModel):
@@ -350,6 +350,11 @@ class Action(BaseModel):
     key: str | None = None
     shell: str | None = None
     dbus: str | None = None
+    # ``applescript`` runs a script through ``osascript`` on macOS — the
+    # counterpart of ``dbus:``. A YAML block string gives a multi-line
+    # script. Off macOS it loads fine and logs a no-op on press, so one deck
+    # can carry both a ``dbus:`` and an ``applescript:`` button.
+    applescript: str | None = None
     # ``raise`` activates the most recently focused running window matching
     # the configured application identity. Platform support is backend-specific.
     raise_: str | None = Field(default=None, alias="raise", min_length=1)
@@ -393,6 +398,13 @@ class Action(BaseModel):
                 f"got {v!r}. Use shell: for other schemes (e.g. "
                 f"shell: \"xdg-open {v}\")"
             )
+        return v
+
+    @field_validator("applescript")
+    @classmethod
+    def _reject_empty_applescript(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("applescript action must not be empty")
         return v
 
     @field_validator("text")

@@ -5,6 +5,8 @@ export type ActionFields = {
   key?: string | null;
   shell?: string | null;
   dbus?: string | null;
+  /** macOS only: run through osascript. May be multi-line. */
+  applescript?: string | null;
   terminal?: boolean | null;
   url?: string | null;
   text?: string | null;
@@ -125,6 +127,17 @@ export function ActionEditor({ action, onChange }: Props) {
           value={fieldVal(action, "dbus")}
           onChange={(e) => onChange(setAction("dbus", action, e.target.value || null))}
           placeholder="method call string"
+        />
+      </label>
+      <label className="prop-field">
+        <span className="prop-field-label">AppleScript</span>
+        <textarea
+          className="prop-field-input prop-field-textarea"
+          rows={3}
+          value={fieldVal(action, "applescript")}
+          onChange={(e) => onChange(setAction("applescript", action, e.target.value || null))}
+          placeholder={'macOS: tell application "Music" to playpause'}
+          spellCheck={false}
         />
       </label>
       <label className="prop-field">

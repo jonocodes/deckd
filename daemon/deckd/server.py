@@ -204,7 +204,7 @@ def _action_primitive(action: "Action | None", macro: "Macro | None" = None) -> 
     ``action`` diagnostic event. When the widget has a macro, the
     primitive is ``"macro"`` and the command text is the step count.
     For single actions the primitive is ``shell`` / ``key`` /
-    ``dbus`` / ``terminal``; ``"press"`` is the fallback.
+    ``dbus`` / ``applescript`` / ``terminal``; ``"press"`` is the fallback.
     """
     if macro is not None:
         return "macro", f"{len(macro.steps)} steps"
@@ -218,6 +218,8 @@ def _action_primitive(action: "Action | None", macro: "Macro | None" = None) -> 
         return "key", action.key
     if action.dbus is not None:
         return "dbus", action.dbus
+    if action.applescript is not None:
+        return "applescript", action.applescript
     if action.url is not None:
         return "url", action.url
     if action.text is not None:

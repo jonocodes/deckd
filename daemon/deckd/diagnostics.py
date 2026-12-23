@@ -59,7 +59,7 @@ class ActionRecord:
     ts: float
     deck_id: str
     widget_id: str
-    primitive: str  # "shell" | "key" | "dbus" | "terminal"
+    primitive: str  # "shell" | "key" | "dbus" | "applescript" | "terminal"
     # "ok" | "error" | "guard_dropped" | "lock_dropped" | "no_sink" |
     # "no_widget" | "skipped" | "permission_denied" | a macro outcome
     outcome: str
