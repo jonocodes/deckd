@@ -2,9 +2,7 @@ import { useRef } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import { ChevronsUpDown } from "lucide-react";
 
-/** Minimal shape a JogStrip needs. Deck widgets satisfy this via the full
- * ``Widget`` type; the chrome strip supplies an ``id`` only, without the
- * bogus grid placement that a real grid widget requires. */
+/** Lets the chrome strip pass just an id, with no grid placement. */
 export type JogHandle = {
   id: string;
   label?: string | null;
@@ -15,24 +13,16 @@ export type JogStripProps = {
   style?: CSSProperties;
   className?: string;
   variant?: "grid" | "chrome";
-  /** High-resolution wheel units per CSS pixel. Owned by the parent
-   * (``useScrollSettings``) so the setting can be tuned live from the
-   * settings view. */
+  /** High-resolution wheel units per CSS pixel. */
   scale: number;
-  /** Flip the vertical scroll direction. */
   invert: boolean;
   onJog: (id: string, delta: number) => void;
   onJogEnd: (id: string, velocity: number) => void;
 };
 
-/** Wheel-units per arrow-key tap (issue #60). Matches a moderate
- * wheel notch so a single keypress feels like one click of a mouse
- * wheel — the same rhythm a touch user gets from a small flick. */
+/** One mouse-wheel notch, so a keypress feels like one wheel click. */
 const KEY_STEP = 120;
 
-/** Map each keyboard surface to its sign + whether it's a "big"
- * step. Home and End are handled separately (they fire a one-shot
- * jump instead of a stepped delta). */
 const KEY_MAP: Record<string, { sign: number; big: boolean } | undefined> = {
   ArrowUp: { sign: -1, big: false },
   ArrowRight: { sign: -1, big: false },
@@ -58,14 +48,11 @@ export function JogStrip({
   const velocity = useRef(0);
   const pending = useRef(0);
   const raf = useRef<number | null>(null);
-  // Snapshot scale/invert into refs so pointer callbacks read the latest
-  // value without stale-closure risk if React re-renders mid-gesture.
+  // Refs so a mid-gesture re-render can't leave pointer callbacks with stale values.
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
   const signRef = useRef(invert ? -1 : 1);
   signRef.current = invert ? -1 : 1;
-  // Hold auto-repeat timers so a held arrow key streams scroll
-  // deltas, matching the OS convention for held keys.
   const repeatTimer = useRef<number | null>(null);
   const repeatSign = useRef(0);
 
@@ -99,18 +86,8 @@ export function JogStrip({
     repeatSign.current = 0;
   };
 
-  // Keyboard alternative for the pointer-only scroll surface
-  // (issue #60, AC #6). While the strip has focus, ArrowUp /
-  // ArrowDown produce scroll deltas; Page Up / Page Down emit a
-  // larger notch; Home / End jump to the top / bottom (signalled
-  // via a single large delta — the daemon treats big deltas the
-  // same as small ones, just faster scroll). Hold-to-repeat uses
-  // a 250ms delay then a 50ms cadence so a held key streams
-  // smooth deltas without flooding the daemon.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    // Home / End: a single big jump to the top / bottom of the
-    // scroll surface. The daemon treats big deltas as faster scroll,
-    // so a single huge delta reads as "jump to the end".
+    // There is no "scroll to end" message; one huge delta has the same effect.
     if (e.key === "Home") {
       e.preventDefault();
       onJog(widget.id, -10000);
@@ -121,8 +98,6 @@ export function JogStrip({
       onJog(widget.id, 10000);
       return;
     }
-    // Map the key to a (sign, big) pair in one expression so the
-    // linter doesn't flag a useless initial assignment.
     const keySpec = KEY_MAP[e.key];
     if (!keySpec) return;
     e.preventDefault();
@@ -130,10 +105,7 @@ export function JogStrip({
     const effective = rawSign * signRef.current;
     const delta = (big ? KEY_STEP * 8 : KEY_STEP) * effective;
     onJog(widget.id, delta);
-    // Auto-repeat if the user holds the key. 250ms is the OS
-    // convention for the first repeat — fast enough to feel
-    // responsive, slow enough that single taps don't accidentally
-    // double-fire.
+    // Hold-to-repeat: 250 ms initial delay (the OS convention), then every 50 ms.
     if (repeatTimer.current === null || repeatSign.current !== effective) {
       stopRepeat();
       repeatSign.current = effective;

@@ -7,27 +7,20 @@ import {
   CELL_SIZE_STEP,
 } from "./settings-store";
 
-/** Dev-only responsive gallery. Renders the real client (via ``?demo=``) in
- * a set of device-sized iframes side by side, so a deck can be eyeballed
- * across phone / tablet sizes and orientations without a daemon. Not part of
- * the production build — served by ``vite dev`` at ``/gallery.html``. */
-
 type Device = { label: string; w: number; h: number };
 
-// Portrait base dimensions (CSS px); landscape swaps w/h.
+// Portrait, CSS px; landscape swaps w/h.
 const DEVICES: Device[] = [
   { label: "Large phone", w: 430, h: 932 },
   { label: '10" tablet', w: 834, h: 1194 },
 ];
 
-// Scale each frame down to fit a legible tile while the content still renders
-// at its true device pixel size (so orientation / breakpoints behave for real).
+// Frames render at true device size (so breakpoints behave) and are scaled down to fit.
 const MAX_W = 460;
 const MAX_H = 360;
 
 type Orientation = "landscape" | "portrait";
 
-// ``media`` is the showcase now-playing deck; ``mpris`` is the test fixture.
 const DEMO_LABELS: Record<string, string> = { mpris: "MPRIS" };
 
 function Frame({

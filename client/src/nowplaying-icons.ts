@@ -1,10 +1,5 @@
-/** MPRIS bus suffixes that have a client-side icon mapping (issue #53).
- * Add entries here as new players are tested; an unknown ``desktop_entry``
- * falls back to the Lucide ``Disc`` glyph so the row still reads as "a
- * media player". The mapping is the desktop file basename → the Simple
- * Icons slug the client can render (it must exist — see the test; Rhythmbox
- * has no Simple Icons logo, so it takes the disc). Empty / unknown entries
- * fall through. */
+/** Desktop-file basename → Simple Icons slug (which must exist; a test checks).
+ * Unmapped players, Rhythmbox included (no Simple Icons logo), get a disc. */
 export const DESKTOP_ICONS: Record<string, { source: "simple-icons"; name: string }> = {
   vlc: { source: "simple-icons", name: "vlcmediaplayer" },
   spotify: { source: "simple-icons", name: "spotify" },

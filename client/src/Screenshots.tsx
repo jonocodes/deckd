@@ -9,10 +9,6 @@ interface Shot {
   orientation?: Orientation;
 }
 
-/** Configurable list of demo views to screenshot. Edit this to curate what
- * appears on the ``/screenshots.html`` page. Each entry renders as a phone-
- * framed iframe at 390×844. The iframe is scaled so the phone frame with
- * bezel stays within a 600 px max dimension. */
 const SHOTS: Shot[] = [
   { demo: "firefox", label: "firefox", orientation: "landscape" },
   { demo: "trackpad", label: "trackpad", orientation: "landscape" },
