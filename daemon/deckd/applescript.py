@@ -1,17 +1,8 @@
-"""The ``applescript:`` action: run an AppleScript on macOS.
+"""The ``applescript:`` action, macOS's counterpart to ``dbus:``.
 
-macOS's counterpart to ``dbus:``: where a Linux deck calls an app's D-Bus
-method, a Mac deck asks the app through AppleScript
-(``tell application "Music" to playpause``).
-
-The script goes to ``osascript`` as ``-e`` arguments, one per line, never
-through a shell, so quotes in the script need no escaping. Unlike ``shell:``
-this waits for the result, under a timeout, so a refusal can reach the
-client: macOS answers an Apple event it won't allow with ``-1743`` (the
-Automation grant for that target app is off) or, for System Events
-keystrokes, ``1002`` (Accessibility). Those become :class:`PermissionDenied`
-and the server toasts the presser, as for a refused key press (#196). Any
-other failure is the script's own business and is only logged.
+Unlike ``shell:`` it waits for the result, so a permission refusal (-1743
+Automation, 1002 Accessibility) reaches the presser as a toast. Any other
+failure is the script's own business and is only logged.
 """
 from __future__ import annotations
 
@@ -23,15 +14,12 @@ from .input import PermissionDenied
 
 log = logging.getLogger("deckd.applescript")
 
-# Long enough for an app that has to launch first; short enough that a hung
-# app (or an unanswered consent prompt) doesn't hold the press for minutes,
-# which is AppleScript's own default Apple-event timeout.
+# Long enough for an app to launch first; far shorter than AppleScript's own
+# minutes-long Apple-event timeout, which a hung app or unanswered prompt hits.
 OSASCRIPT_TIMEOUT_S = 10.0
 
-# ``action_error.issue_id`` for a script refused Automation of an app other
-# than System Events. There is no health issue (and so no banner) behind it:
-# deckd can't recheck a grant for an arbitrary app without sending it an
-# Apple event, so the toast itself says where to fix it.
+# No health issue (so no banner) behind this one: deckd can't recheck an
+# arbitrary app's grant without sending it an Apple event.
 AUTOMATION_APP_MISSING = "automation_app_missing"
 
 _SYSTEM_EVENTS = "System Events"
@@ -47,13 +35,7 @@ class AppleScriptFailed(RuntimeError):
 
 
 def osascript_argv(script: str) -> list[str]:
-    """``osascript`` argv for ``script``: one ``-e`` per line.
-
-    osascript joins its ``-e`` arguments with newlines, so a YAML block
-    string runs as written. A trailing newline (YAML's ``|`` keeps one) is
-    dropped; blank lines inside the script are kept so osascript's error
-    ranges line up with the deck file.
-    """
+    """Blank lines are kept so osascript's error ranges line up with the deck file."""
     argv = ["osascript"]
     for line in script.rstrip("\n").split("\n"):
         argv += ["-e", line]
@@ -61,7 +43,6 @@ def osascript_argv(script: str) -> list[str]:
 
 
 def _refused_target(script: str, stderr: str) -> str | None:
-    """The app a ``-1743`` refusal was for, or ``None`` if it can't be told."""
     match = _REFUSED_TARGET.search(stderr)
     if match is not None:
         return match.group(1)
@@ -72,13 +53,8 @@ def _refused_target(script: str, stderr: str) -> str | None:
 
 
 def _permission_refusal(script: str, stderr: str) -> PermissionDenied | None:
-    """Map a failed run to :class:`PermissionDenied`, or ``None`` if unrelated.
-
-    Refusals that are about System Events (Automation of it, or its
-    keystrokes needing Accessibility) are the same grants deckd's own keys
-    and focus use, so they go into the shared ledger and raise the banner.
-    Automation of any other app only toasts.
-    """
+    """System Events refusals are the grants deckd's own keys and focus use, so
+    they feed the shared ledger (and banner); other apps only toast."""
     from . import platform_macos as mac
 
     issue = mac.classify_osascript_error(stderr)
@@ -108,12 +84,6 @@ def _permission_refusal(script: str, stderr: str) -> PermissionDenied | None:
 
 
 async def run_applescript(script: str, *, timeout: float | None = None) -> str:
-    """Run ``script`` with osascript and return its stdout, stripped.
-
-    Raises :class:`PermissionDenied` when macOS refused it for want of a
-    grant, and :class:`AppleScriptFailed` for any other non-zero exit or a
-    timeout (osascript is killed). Cancelling the caller kills it too.
-    """
     if timeout is None:
         timeout = OSASCRIPT_TIMEOUT_S
     first_line = script.strip().split("\n", 1)[0]

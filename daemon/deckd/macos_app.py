@@ -1,18 +1,4 @@
-"""Helpers for the packaged macOS app bundle (issue #165).
-
-macOS-specific pieces of the menu-bar wrapper: the bundle id, the writable
-Application Support / Logs locations, the ``Info.plist``, and the
-background-thread server runner the AppKit wrapper needs. The platform-
-independent packaging mechanics (payload discovery, deck seeding, argv and
-version) live in ``deckd.app_bundle`` and are re-exported here so
-``packaging/macos/menubar.py`` keeps importing them from one place.
-
-Everything in this module runs on the Linux dev/CI hosts; AppKit itself does
-not, which is why ``menubar.py`` stays a thin wrapper.
-
-The wrapper that uses them is ``packaging/macos/menubar.py``, frozen by
-``packaging/macos/deckd.spec`` into ``deckd.app``.
-"""
+"""macOS app helpers, kept AppKit-free so they test on Linux; ``packaging/macos/menubar.py`` is the thin wrapper."""
 from __future__ import annotations
 
 import argparse
@@ -58,10 +44,8 @@ log = logging.getLogger("deckd.macos_app")
 
 BUNDLE_ID = "com.deckd.daemon"
 
-# The daemon already defaults its password to ``~/.config/deckd/password``;
-# keep that so the app and a CLI run share one secret. Decks, however,
-# must be writable (the editor saves back to disk) and the bundle is
-# read-only, so they are seeded into Application Support on first run.
+# Decks are seeded here because the bundle is read-only. The password stays
+# at ``~/.config/deckd/password`` so the app and a CLI run share one secret.
 APP_SUPPORT_DIRNAME = "deckd"
 
 # User-defaults key for the menu's "Allow LAN access" choice. Documented
@@ -79,7 +63,6 @@ ACCESSIBILITY_SETTINGS_URL = (
 
 
 def overlay_src(root: Path) -> Path:
-    """Bundled macOS overlay decks (``decks.macos``)."""
     from .app_bundle import overlay_src as _overlay_src
 
     return _overlay_src(root, "macos")
@@ -93,49 +76,28 @@ class _BoolDefaults(Protocol):
 
 
 class LanAccess:
-    """The app's "Allow LAN access" choice, remembered across launches.
-
-    Backed by the app's user defaults (``NSUserDefaults`` in the
-    ``com.deckd.daemon`` domain), so it survives quits, reboots, and in-place
-    upgrades, and can be set without the menu bar at all:
-
-        defaults write com.deckd.daemon AllowLAN -bool false   # localhost-only
-
-    (then relaunch). On by default, so a fresh install is reachable from a
-    phone or tablet straight away; the shared password still gates every
-    non-localhost client. Only an explicit "off" (the menu item, or
-    ``-bool false``) keeps it localhost-only.
-    """
+    """On by default so a fresh install reaches a phone straight away; the
+    password still gates every client."""
 
     def __init__(self, defaults: _BoolDefaults) -> None:
         self._defaults = defaults
 
     @property
     def enabled(self) -> bool:
-        # ``objectForKey_`` is nil for a key never written, which
-        # ``boolForKey_`` would report as False (indistinguishable from
-        # an explicit off).
+        # ``boolForKey_`` would report a never-written key as an explicit off.
         saved = self._defaults.objectForKey_(LAN_DEFAULTS_KEY)
         return True if saved is None else bool(saved)
 
     def toggle(self) -> bool:
-        """Flip and persist the choice; return the new state."""
         new = not self.enabled
         self._defaults.setBool_forKey_(new, LAN_DEFAULTS_KEY)
         return new
 
     def bind(self) -> list[str] | None:
-        """``--bind`` addresses for the daemon: all interfaces, or default."""
         return ["0.0.0.0"] if self.enabled else None
 
 
 def menubar_icon_paths(root: Path) -> tuple[Path, Path] | None:
-    """The ``(1x, 2x)`` menu-bar template PNGs, or ``None`` if not bundled.
-
-    Frozen builds put them at the bundle root (``root`` is ``sys._MEIPASS``);
-    a source checkout keeps them beside the spec in ``packaging/macos``.
-    ``packaging/macos/menubar.py`` loads both reps into one template image.
-    """
     candidates = (root, root / "packaging" / "macos")
     for base in candidates:
         one_x = base / "deckd-menubar.png"
@@ -145,28 +107,17 @@ def menubar_icon_paths(root: Path) -> tuple[Path, Path] | None:
 
 
 def app_support_dir() -> Path:
-    """``~/Library/Application Support/deckd`` — the writable data dir."""
     return Path.home() / "Library" / "Application Support" / APP_SUPPORT_DIRNAME
 
 
 def default_log_file() -> Path:
-    """``~/Library/Logs/deckd.log`` — where the app tees its logs."""
     return Path.home() / "Library" / "Logs" / "deckd.log"
 
 
 def bundle_info_plist(version: str) -> dict[str, object]:
-    """Info.plist entries for ``deckd.app`` (issue #165).
-
-    Kept here (not inline in ``deckd.spec``) so the TCC-relevant keys are
-    unit-testable on the Linux dev/CI hosts.
-
-    ``NSAppleEventsUsageDescription`` is load-bearing: the daemon drives
-    keystrokes and focus by shelling out to ``osascript`` → System Events,
-    and macOS attributes those Apple Events to the *responsible process* —
-    the bundle, not the ``osascript`` child. Without this string the
-    Automation prompt can't be shown, so macOS refuses the event
-    (``errAEEventNotPermitted``, -1743) — the silent failure #165 fixes.
-    """
+    """``NSAppleEventsUsageDescription`` is load-bearing: macOS attributes
+    osascript's Apple Events to the bundle, and without it can't show the
+    Automation prompt, so it silently refuses them (-1743)."""
     return {
         "LSUIElement": True,
         "CFBundleName": "deckd",
@@ -184,13 +135,7 @@ def bundle_info_plist(version: str) -> dict[str, object]:
 
 
 class ServerRunner:
-    """Run the deckd asyncio server on a background thread.
-
-    The macOS app owns the main thread for AppKit, so the server gets its own
-    event loop on a daemon thread. ``start()`` is idempotent while running;
-    ``stop()`` cancels the server task (so ``serve`` runs its ``server.stop()``
-    cleanup) and joins the thread.
-    """
+    """AppKit owns the main thread, so the server gets its own loop on a daemon thread."""
 
     def __init__(self, args: argparse.Namespace) -> None:
         self._args = args
@@ -203,11 +148,10 @@ class ServerRunner:
 
     @property
     def error(self) -> BaseException | None:
-        """The exception that ended the server thread, if any."""
         return self._error
 
     def wait_ready(self, timeout: float | None = None) -> bool:
-        """Block until the server task is created (or the thread exits)."""
+        """Also returns if the thread exits first; check ``error``."""
         return self._ready.wait(timeout)
 
     def start(self) -> None:

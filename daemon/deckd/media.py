@@ -22,81 +22,41 @@ class MediaState:
     duration: float | None = None
     volume: int | None = None
     rate: float | None = None
-    # MPRIS ``MinimumRate`` / ``MaximumRate`` (issue #230): the range the
-    # expanded player's speed chips are filtered to. ``None`` when the
-    # player doesn't publish a usable (positive) bound — Firefox publishes
-    # neither. Chrome and Rhythmbox report a fixed 1/1, relayed as-is; the
-    # client shows speed only when ``minimum_rate < maximum_rate``. The VLC
-    # widget path keeps them ``None``.
+    # ``None`` unless positive (Firefox publishes neither). Chrome and Rhythmbox
+    # report a fixed 1/1, so the client shows speed only when min < max.
     minimum_rate: float | None = None
     maximum_rate: float | None = None
     title: str | None = None
     artist: str | None = None
     album: str | None = None
-    # The track's position on its album, 1-based (issue #231). MPRIS-only
-    # for now: ``None`` when the player doesn't publish one.
+    # 1-based position on its album.
     track_number: int | None = None
-    # A stable token derived from the current artwork, or None when the item
-    # has no art. It changes when the art changes, so the client can point an
-    # <img> at the daemon's art proxy and cache-bust on track change.
+    # Changes with the art, so the client's proxied <img> cache-busts on track change.
     art_token: str | None = None
-    # The art's actual location (a ``file://`` / ``http(s)://`` / ``data:``
-    # URL the daemon's art proxy can fetch). Lives on the same frozen
-    # ``MediaState`` as ``art_token`` so the proxy never has to track a
-    # second cache that could drift out of sync with the state — a track
-    # skip updates both via a single ``dataclasses.replace`` (issue #57).
-    # Stripped from the wire in ``Server._media_message``; the client only
-    # ever sees ``art_token`` and resolves the URL via the proxy.
+    # Server-only (stripped from the wire). Beside ``art_token`` so one
+    # ``replace`` updates both and the proxy keeps no second cache to drift.
     art_url: str | None = None
-    # MPRIS-only fields populated only by :class:`deckd.mpris.DbusMprisBackend`
-    # (issue #52). VLC keeps them ``None``. The browser renders
-    # ``desktop_entry`` as the app badge and uses ``can_go_next`` /
-    # ``can_go_previous`` to gate the matching transport buttons.
+    # MPRIS-only from here on; the VLC widget leaves them ``None``.
     desktop_entry: str | None = None
     can_go_next: bool | None = None
     can_go_previous: bool | None = None
-    # MPRIS ``CanSeek``: false greys out the row's skip-back / skip-forward
-    # (±10 s) buttons, since the spec says ``Seek`` is then a no-op.
+    # False means ``Seek`` is a no-op per the spec, so the ±10 s buttons grey out.
     can_seek: bool | None = None
-    # MPRIS ``CanControl`` / ``CanPlay`` / ``CanPause`` (issue #232).
-    # ``can_control`` false makes the row view-only (every control
-    # disabled); ``can_play`` / ``can_pause`` gate play-pause in the
-    # direction it would act. ``None`` (unknown) leaves controls live.
+    # ``None`` (unknown) leaves controls live.
     can_control: bool | None = None
     can_play: bool | None = None
     can_pause: bool | None = None
-    # The player's human-readable name from the MPRIS root interface's
-    # ``Identity`` property (e.g. "Firefox", "VLC media player"). The
-    # browser renders it as a header line above each row, matching
-    # GNOME's media control. VLC's own ``media`` widget keeps it ``None``.
+    # MPRIS ``Identity``, e.g. "VLC media player".
     app_name: str | None = None
-    # Whether deckd can bring the player's window to the front (#233). The
-    # server sets it on every MPRIS frame: true when the player's desktop
-    # window is in the running-windows list, or the player reports MPRIS
-    # ``CanRaise``. A seeded fake (``DECKD_FAKE_MPRIS``) uses it as the
-    # player's ``CanRaise``. ``None`` for the VLC widget.
+    # True when the player's window is in the running-windows list or it reports ``CanRaise``.
     can_raise: bool | None = None
-    # When ``position`` was sampled, in ``time.monotonic()`` seconds
-    # (issue #226). MPRIS ``Position`` never signals a change, so the
-    # backend samples it now and then and this stamp lets
-    # ``Server._media_message`` send the position *as of the send*
-    # (:func:`position_at`) however old the cached sample is. Server-only
-    # like ``art_url``: stripped from the wire. ``None`` for the VLC
-    # widget, whose position is read fresh every second.
+    # Server-only, ``time.monotonic()``. MPRIS ``Position`` never signals a
+    # change, so sends extrapolate from the sample via :func:`position_at`.
     position_sampled_at: float | None = None
 
 
 def position_at(state: "MediaState", now: float) -> float | None:
-    """The playback position at monotonic time ``now`` (issue #226).
-
-    Extrapolates the sampled ``position`` by the time elapsed since
-    ``position_sampled_at`` times ``rate``, but only while ``playing`` —
-    a paused or stopped player's position is frozen. An unknown or
-    non-positive rate counts as 1x (Firefox reports ``Rate = 0`` while
-    paused, which must not stall a resumed player). The result never
-    runs backwards past the sample and never exceeds a known duration.
-    ``None`` when the position itself is unknown.
-    """
+    """A non-positive rate counts as 1x: Firefox reports ``Rate = 0`` while paused."""
     position = state.position
     if position is None:
         return None
@@ -110,23 +70,18 @@ def position_at(state: "MediaState", now: float) -> float | None:
 
 
 def _art_token(artwork_url: object) -> str | None:
-    """A short, stable id for a piece of art. None when there is no art, so
-    the client falls back to the placeholder rather than requesting a 404."""
     if not isinstance(artwork_url, str) or not artwork_url:
         return None
     return hashlib.sha1(artwork_url.encode()).hexdigest()[:16]
 
 
 def _identity(state: "MediaState") -> str:
-    """A track's identity for online art lookup / caching: artist|album|title."""
     return "|".join(p for p in (state.artist, state.album, state.title) if p)
 
 
 def effective_art_token(state: "MediaState", sources: list[str]) -> str | None:
-    """The token the client should see, given the enabled art sources. VLC's
-    own art wins; otherwise, if online lookup is enabled and the track has any
-    identifying metadata, derive a token from that identity so the client still
-    requests art (the daemon resolves it lazily on that request)."""
+    """With online lookup on, a track without art of its own still gets a token
+    so the client requests art; the daemon resolves it lazily."""
     if state.art_token is not None:
         return state.art_token
     if "itunes" in sources:
@@ -137,9 +92,7 @@ def effective_art_token(state: "MediaState", sources: list[str]) -> str | None:
 
 
 class ItunesArtResolver:
-    """Looks up cover art from the iTunes Search API (no key, no auth). Results
-    are cached in-memory by track identity, including misses (cached as None),
-    so a given track is looked up at most once."""
+    """Misses are cached too, so each track is looked up at most once."""
 
     _USER_AGENT = "deckd/1.0 (+https://github.com/jonocodes/deckd)"
     # iTunes returns 100px thumbs; the mzstatic CDN honours arbitrary sizes in
@@ -164,8 +117,6 @@ class ItunesArtResolver:
 
     def clear(self) -> None:
         self._cache.clear()
-
-    # -- overridable HTTP seams (so tests can stub the network) -------------
 
     def _get_json(self, url: str) -> dict:
         request = Request(url, headers={"User-Agent": self._USER_AGENT})
@@ -199,7 +150,6 @@ class ItunesArtResolver:
         art_url = results[0].get("artworkUrl100")
         if not isinstance(art_url, str) or not art_url:
             return None
-        # iTunes returns a 100px thumb; ask for a larger render.
         art_url = art_url.replace("100x100bb", f"{self._ART_SIZE}x{self._ART_SIZE}bb")
         try:
             return self._get_image(art_url)
@@ -216,8 +166,6 @@ class MediaBackend:
         raise NotImplementedError
 
     async def art(self) -> tuple[str, bytes] | None:
-        """Return ``(content_type, bytes)`` for the current item's art, or
-        None when there is none / it can't be fetched."""
         return None
 
 
@@ -296,8 +244,7 @@ class VlcHttpBackend(MediaBackend):
         elif command == "rate":
             params = {"command": "rate", "val": str(max(0.1, value))}
         elif command == "seek":
-            # VLC's seek takes an absolute time in seconds; the client already
-            # sends the slider value in seconds (min=0, max=duration).
+            # VLC's seek takes an absolute time in seconds.
             params = {"command": "seek", "val": str(max(0, round(value)))}
         else:
             raise ValueError(f"unsupported media command: {command}")
@@ -334,9 +281,6 @@ class MediaManager:
         password_ref: str | None,
         sources: list[str],
     ) -> tuple[str, bytes] | None:
-        """Resolve the current item's art through the enabled sources in
-        order: VLC's own art first (only attempted when the last read reported
-        art), then the online catalogue as a fallback."""
         state = self._latest.get(key)
         if "vlc" in sources and state is not None and state.art_token is not None:
             art = await self.backend_for(key, host=host, port=port, password_ref=password_ref).art()
