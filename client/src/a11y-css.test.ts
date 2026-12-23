@@ -1,13 +1,4 @@
-/** Tests for the accessibility CSS (issues #60 + #62).
- *
- * jsdom doesn't apply CSS media queries, so we can't drive
- * ``prefers-contrast`` / ``prefers-reduced-motion`` from JS. The
- * next-best thing is to lock the rules down: read the stylesheet
- * text and assert the AC-relevant selectors exist. A regression
- * here means the surface silently dropped the focus ring or the
- * reduced-motion fallback — the kind of breakage a user with the
- * OS accessibility setting enabled would see immediately.
- */
+// jsdom doesn't apply media queries, so these assert on the stylesheet text.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -25,9 +16,6 @@ describe("Accessibility CSS — issue #60", () => {
   });
 
   it("thicker focus ring under prefers-contrast: more", () => {
-    // The high-contrast override should push the focus ring wider
-    // than the default — we look for any 5px+ ring inside the
-    // ``prefers-contrast: more`` block.
     expect(css).toMatch(/@media \(prefers-contrast:\s*more\)/);
     expect(css).toMatch(/0\s+0\s+0\s+5px/);
   });

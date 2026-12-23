@@ -1,17 +1,7 @@
 import { test, expect, type Locator } from "@playwright/test";
 
-/** Browser-level touch-target coverage (issue #61).
- *
- * The ticket's acceptance criteria are geometric, so the strongest
- * check is a real layout engine measuring boxes at a phone-sized
- * viewport — not the CSS-text guard in ``touch-targets.test.ts``.
- * Chromium (the e2e browser) uses the same Blink layout as Chrome on
- * Android, so a 44x44 measurement here is the behaviour a phone gets.
- *
- * The fixture daemon serves a default deck plus a seeded fake MPRIS
- * player (see ``playwright.config.ts``), so every surface under test
- * renders without a real desktop.
- */
+// Chromium shares Blink layout with Chrome on Android, so a 44x44 box here is
+// what a phone gets. The fixture daemon seeds a fake MPRIS player (playwright.config.ts).
 
 const MIN = 44;
 /** Allow sub-pixel rounding without letting a genuinely-under control through. */
@@ -35,8 +25,7 @@ function expectMinTarget(box: Box, label: string) {
   expect(box.height, `${label} height`).toBeGreaterThanOrEqual(MIN - EPS);
 }
 
-/** No two controls may overlap — the "tap never lands on a neighbour"
- *  criterion, checked across every pair regardless of row wrapping. */
+// Every pair, regardless of row wrapping, so a tap never lands on a neighbour.
 function expectNoOverlap(boxesToCheck: Box[], label: string) {
   for (let i = 0; i < boxesToCheck.length; i++) {
     for (let j = i + 1; j < boxesToCheck.length; j++) {
@@ -119,8 +108,7 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     const transport = row.locator(".nowplaying-transport button");
     await expect(transport.first()).toBeVisible();
     const measured = await boxes(transport);
-    // previous, play-pause, next — the ±10 s skips moved to the expanded
-    // player (#227).
+    // previous, play-pause, next; the ±10 s skips live in the expanded player.
     expect(measured).toHaveLength(3);
     measured.forEach((box, i) => expectMinTarget(box, `transport button ${i}`));
     const open = (await row.locator(".nowplaying-open").boundingBox()) as Box;
@@ -146,13 +134,12 @@ test.describe("touch targets (issue #61) at 375x667", () => {
     const player = page.locator(".nowplaying-expanded");
     await expect(player).toBeVisible();
     const buttons = await boxes(player.locator("button"));
-    // The app name's bring-to-front button (#233; the seed reports
-    // CanRaise), previous, back 10 s, play-pause, forward 10 s, next, and
-    // the five speed chips (#230; the seed reports VLC's 0.032–32 range).
+    // The app name's bring-to-front button (the seed reports CanRaise),
+    // previous, back 10 s, play-pause, forward 10 s, next, and the five speed
+    // chips (the seed reports VLC's 0.032–32 range).
     expect(buttons).toHaveLength(11);
-    // Plus two sliders, in DOM order: the position scrubber (#228; a 44px
-    // tall hit area, the seed reports a length) and the volume slider
-    // (#229; the seed reports a volume).
+    // Plus two sliders, in DOM order: the position scrubber (the seed reports
+    // a length) and the volume slider (the seed reports a volume).
     const sliders = await boxes(player.locator('input[type="range"]'));
     expect(sliders).toHaveLength(2);
     const measured = [...buttons, ...sliders];

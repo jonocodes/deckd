@@ -1,7 +1,5 @@
-/** #216: a new deck's theme, icon and jogstrip used to be dropped on the
- *  first save (POST /decks sent only match/display_name/widgets/overflow).
- *  Own file because picking an icon needs the virtual-list mock below,
- *  which the rest of the editor tests don't want. */
+// Own file: picking an icon needs the virtual-list mock below, which the
+// other editor tests don't want.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Editor } from "./Editor";
@@ -63,9 +61,7 @@ describe("Editor — new deck keeps its deck-level fields (#216)", () => {
     expect(body.jogstrip).toBe(false);
     expect(body.icon).toEqual({ source: "lucide", name: "rocket" });
 
-    // After save the panel shows the saved deck, still with its fields.
-    // (The editor leaves new-deck mode for the saved deck, re-reading its
-    // fields from the deck list — that re-read is what used to blank them.)
+    // Leaving new-deck mode re-reads the fields from the deck list; that must not blank them.
     await waitFor(() => expect(screen.queryByText("New deck")).toBeNull());
     expect((screen.getByPlaceholderText("e.g. #ff7139 or hsl(...)") as HTMLInputElement).value).toBe("#123456");
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);

@@ -1,11 +1,5 @@
-/** Tests for the Trackpad keyboard alternative (issue #60, AC #6).
- *
- * Arrow keys / numpad emit ``pad`` deltas; Space / Enter emit
- * ``pad_tap`` (left click); Home / End emit big jumps. The keyboard
- * handler must NOT fire while the trackpad isn't focused — its
- * hot path is the pointer gesture, and a stray global handler would
- * also steal keystrokes from the password gate / IME.
- */
+// Keys act only while the trackpad is focused: a global handler would steal
+// keystrokes from the password gate and the IME.
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
