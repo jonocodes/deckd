@@ -88,7 +88,7 @@ The input rows were not re-run; they still date from 2026-08-06 on macOS
 | Focus detection | machine-verified | `/diag` reports app + title |
 | Window enumeration | machine + human | 8 windows over a live `running_windows` frame; human confirms the switcher list renders |
 | Window row → deck match | unit-tested; **unverified on hardware** ([#140](https://github.com/jonocodes/deckd/issues/140)) | was broken (`Firefox` row never matched the `firefox` token; `icon: null` seen live 2026-08-06); matcher is now case-insensitive but nobody has re-read a `running_windows` frame on a Mac to confirm the row carries the icon (superseded 2026-12-20, see above) |
-| Raise window | machine-verified | raised Firefox, confirmed focus moved, restored |
+| Raise window | machine-verified | raised Firefox, confirmed focus moved, restored. Matching the *specific* window was broken until 2026-12-22: `kAXWindowNumberAttribute` doesn't exist, so every raise was declined after the app came forward. It now uses `_AXUIElementGetWindow`, machine-verified on macOS 26.6.2 |
 | Pointer / drag | machine-verified | exact deltas read back off the cursor; drag lock produced 1 `mousedown`, 5 held moves, 1 `mouseup` in a browser echo page |
 | Click (left / right) | machine-verified | `click` / `contextmenu` fired at the exact injected coordinates (#141) |
 | Scroll (jogstrip) — drag phase | machine-verified | `scrollTop` moved on the element under the cursor; 120 hi-res units = one detent, symmetric both directions |
