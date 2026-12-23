@@ -1,8 +1,8 @@
 # Architecture
 
-This document combines the system architecture diagram and the documentation index. The diagram is a [Mermaid](https://mermaid.js.org/) block — text-based, version-controlled, and renderable by any Mermaid viewer (GitHub, `mermaid-cli`, browser extension).
+How the daemon, the client and the platform integrations fit together, and where the boundaries between them are. The diagram is a [Mermaid](https://mermaid.js.org/) block — text-based, version-controlled, and renderable by any Mermaid viewer (GitHub, `mermaid-cli`, browser extension).
 
-For a navigation map and onboarding guide, see [ONBOARDING.md](ONBOARDING.md).
+For the repository map and contributor workflow see [ONBOARDING.md](ONBOARDING.md); the documentation index is the [README](../README.md#documentation).
 
 ## System diagram
 
@@ -102,31 +102,13 @@ graph TB
 
 9. **Diagnostic events**: Client sends `enable_events` → daemon pushes `EventMessage` frames for focus changes, deck reloads, action outcomes, auth events, and MPRIS transitions. Event stream is per-session and opt-in.
 
-## Documentation index
+## Boundaries
 
-| What | Where | Description |
-|---|---|---|
-| **Domain vocabulary** | [CONTEXT.md](../CONTEXT.md) | Ubiquitous language; defines Deck, Widget, Chrome, Action, AppInfo, Match, Bind, etc. |
-| **Operational reference** | [REFERENCE.md](REFERENCE.md) | Canonical CLI flags, env vars, diagnostic endpoints, project status. |
-| **ADR index** | [adr/README.md](adr/README.md) | All architecture decisions with summaries and amend/supersede relationships. |
-| **Spike tracker** | [SPIKES.md](SPIKES.md) | Spike progress and implementation plan (de-risking work). |
-| **KDE focus investigation** | [spike-kde-wayland-focus.md](spike-kde-wayland-focus.md) | KWin/Wayland focus detection paths investigated. |
-| **Research** | [research/](research/) | Research notes (Stream Deck built-in actions catalog, etc.). |
-| **Agent workflows** | [agents/](agents/) | Issue tracker conventions, triage labels, domain doc consumption. |
-| **Onboarding** | [ONBOARDING.md](ONBOARDING.md) | Repository map, read order, protocol locations, development modes, verification ladder. |
-| **Wire protocol (Python)** | [daemon/deckd/protocol.py](../daemon/deckd/protocol.py) | Executable contract: all `ServerMessage` and `ClientMessage` types. |
-| **Wire protocol (TypeScript)** | [client/src/protocol.ts](../client/src/protocol.ts) | TypeScript mirror of the wire protocol. |
-| **Deck schema** | [daemon/deckd/decks.py](../daemon/deckd/decks.py) | Pydantic models for Deck, Widget, Action, Icon, MediaHttp. |
-| **Desktop app icons** | [daemon/deckd/desktop_icons.py](../daemon/deckd/desktop_icons.py), [mac_app_icons.py](../daemon/deckd/mac_app_icons.py) | `source: desktop` resolver: `.desktop` id → `Icon=` → hicolor/pixmaps file (ADR-0014). On macOS: bundle id → `.app` → `.icns` via `sips` (or AppKit) → cached PNG. |
-| **HTTP/WS routes** | [daemon/deckd/server.py](../daemon/deckd/server.py) | All HTTP endpoints and WebSocket dispatch. |
-| **Platform backend** | [daemon/deckd/platform.py](../daemon/deckd/platform.py) | `PlatformBackend`: focus watching, window listing/raising, session state; also sensor sources. Input injection lives in `input.py`. |
-| **Daemon CLI** | [daemon/deckd/__main__.py](../daemon/deckd/__main__.py) | Argparse; `deckd --help` lists the flags. |
-| **deckctl CLI** | [daemon/deckd/cli.py](../daemon/deckd/cli.py) | `deckctl --help` lists the subcommands. |
-| **Build/test commands** | [Justfile](../Justfile) | All common commands: setup, dev, test, build, smoke. |
-| **Testing strategy** | [TESTING.md](TESTING.md) | Testing layers, what each fakes, and the planned desktop-integration tier. |
-| **Platform parity** | [PLATFORM-PARITY.md](PLATFORM-PARITY.md) | What works on GNOME / KDE / X11 / macOS — capability matrix and per-backend notes. |
-| **User & setup guide** | [GUIDE.md](GUIDE.md) | Install, per-platform setup, deck/configuration walkthrough, client features, dev loop. |
-| **README** | [README.md](../README.md) | Human-facing showcase: pitch, screenshots, status, comparison. |
+- **The daemon owns behaviour; the client renders.** The client never interprets an action: it sends semantic events (`press`, `jog`, `pad`, `type`, …) and draws what the daemon pushes. A different client (a future ESP32 panel) only has to speak the same protocol.
+- **Decks are config.** Nothing app-specific is hard-coded; every app's buttons live in YAML ([CONTEXT.md](../CONTEXT.md) → Action).
+- **Two platform axes.** Focus, window listing and raising depend on the *compositor* (a GNOME Shell extension, a KWin script, `xdotool`, macOS System Events), behind the platform backend in `daemon/deckd/platform.py`. Input injection depends on the *OS* (kernel `uinput` on every Linux desktop, Quartz/osascript on macOS), behind the input sinks. A new platform slots in at those seams; see [PLATFORM-PARITY.md](PLATFORM-PARITY.md).
+- **Optional surfaces are capability-gated.** A backend that can't do something doesn't advertise it, and the client shows an "unsupported on this platform" state rather than failing.
+- **One protocol source.** `daemon/deckd/protocol.py` defines every message; the TypeScript types are generated from it.
 
 ## Code owns behavior
 

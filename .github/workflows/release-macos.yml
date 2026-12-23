@@ -4,7 +4,7 @@ name: Release macOS app
 # wrap it in a DMG, and attach it to the GitHub release.
 #
 # The build itself is `just build-macos-dmg` — the same recipe a contributor
-# runs locally (docs/GUIDE.md § "macOS app bundle") — so CI and the documented
+# runs locally (docs/RELEASING.md § "macOS app (DMG)") — so CI and the documented
 # path can't drift. This job only supplies the runner, the toolchain, and the
 # publish step.
 #

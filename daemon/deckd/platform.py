@@ -871,7 +871,7 @@ class UnimplementedCapability(RuntimeError):
 # the same precedent the X11 backend sets with its three-``xdotool``
 # poll — acceptable on a desktop daemon.
 #
-# See docs/spike-kde-wayland-focus.md for the full architecture.
+# Why this shape: docs/PLATFORM-PARITY.md (KDE backend note).
 # ---------------------------------------------------------------------------
 
 

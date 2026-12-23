@@ -5,7 +5,7 @@ name: Release Linux (AppImage + tarball)
 #
 # The build itself is `just build-linux` (build-linux-appimage +
 # build-linux-tarball over one PyInstaller freeze) — the same recipes a
-# contributor runs locally (docs/GUIDE.md § "Linux AppImage" / "Linux
+# contributor runs locally (docs/RELEASING.md § "Linux AppImage and
 # tarball") — so CI and the documented path can't drift. This job only
 # supplies the runner, the toolchain, and the publish step.
 #

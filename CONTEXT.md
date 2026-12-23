@@ -29,6 +29,18 @@ _Avoid_: budget, limit, max widgets
 The persistent UI shell that surrounds every deck. Consists of a bottom strip (app badge, connection indicator, and buttons that switch the main area to other views such as manual control, now playing and running programs) and a right-side jogstrip. Chrome is always visible; decks render in the remaining space. The right-side jogstrip can be disabled per-deck with `jogstrip: false`. The bottom strip's app badge optionally carries a `display_name`, a `theme` colour, and an `icon` (ADR-0007) the daemon relays opaquely from the active deck.
 _Avoid_: global bar, status bar, toolbar
 
+**Chrome view**:
+A full-bleed panel that replaces the deck area when a client opens it from the bottom chrome: manual control, now playing, running programs, settings, the deck editor. The pin is per client — other clients keep following focus — and lasts until the client leaves the view. Views the daemon serves are backed by a synthetic deck addressed by name (`mpris`, `windows`) rather than by a focused app (ADR-0008).
+_Avoid_: mode, page, overlay, screen
+
+**Now playing**:
+The chrome view listing every media player the host exposes over MPRIS, with per-player transport, and a full-screen player for one. Host-wide and independent of focus; enabled by a deck containing a `nowplaying` widget; Linux only. Not the VLC **media widget**, which is per-VLC and lives in the VLC deck.
+_Avoid_: MPRIS browser, media browser, media view
+
+**Running programs**:
+The chrome view listing the host's open windows, each labelled by the deck it would match; tapping a row raises that window. Needs a backend that can enumerate windows (`watch_windows`).
+_Avoid_: switcher, window list, task list
+
 **App badge**:
 The branded app-identity pill in the bottom chrome: optional icon + human-readable display name, optionally tinted by a theme colour. Built from the deck's `display_name` / `theme` / `icon` top-level fields, relayed verbatim by the daemon (ADR-0007). Falls back to the raw match token (`app`) and an un-tinted pill when the deck omits them.
 _Avoid_: app label, app indicator, brand strip
@@ -64,6 +76,14 @@ _Avoid_: touchpad, pad widget
 What the daemon does when a widget is activated: a keystroke, a subprocess, a D-Bus call, an AppleScript, opening a URL, typing text, and so on. The primitives are the fields of `Action` in `daemon/deckd/decks.py`. Nothing app-specific is ever hard-coded; all behavior lives in config.
 _Avoid_: command, handler, binding
 
+**Macro**:
+An ordered list of action steps (plus `delay` steps) that one press runs in sequence. Stops at the first failing step unless `continue_on_error` is set.
+_Avoid_: script, sequence, chain
+
+**Confirm**:
+`confirm: true` on a button or macro: the daemon withholds the press and runs it only once the client confirms; an unanswered prompt expires and the action is dropped. Opt-in, and a guard against accidental taps — not access control.
+_Avoid_: dangerous mode, safety lock, guard
+
 ### App identity
 
 **AppInfo**:
@@ -93,14 +113,14 @@ The single `http://<bind-host>:<port>/` URL a phone types into its browser to re
 _Avoid_: connection URL, daemon URL
 
 **Health issue**:
-Something the daemon knows is wrong on the host that makes input fail silently, today a missing OS permission (macOS Accessibility, or Automation of System Events). Reported by the platform backend (from proactive checks plus refusals seen at action time, #196), pushed to every client as a `health` frame (full list on change; an empty list means healthy), shown as a banner above the grid, and listed under `/diag`'s `health` block. Not the same as `GET /health` (host identity) or `focus.healthy` (is context switching working). See issue #195. An action the OS refuses for the same cause also gets an **Action error**.
+Something the daemon knows is wrong on the host that makes input fail silently, today a missing OS permission (macOS Accessibility, or Automation of System Events). Reported by the platform backend (from proactive checks plus refusals seen at action time), pushed to every client as a `health` frame (full list on change; an empty list means healthy), shown as a banner above the grid, and listed under `/diag`'s `health` block. Not the same as `GET /health` (host identity) or `focus.healthy` (is context switching working). An action the OS refuses for the same cause also gets an **Action error**.
 _Avoid_: warning, alert, permission error
 
 **Action error**:
-The daemon's reply to one session when the OS refused an action that session triggered, today a macOS key press blocked for want of Accessibility or Automation (`reason: "permission_denied"`). Sent as an `action_error` frame to the requesting session only, shown as a toast, recorded as `outcome="permission_denied"` in `/actions/recent` and `/metrics`. Its `issue_id` names the **Health issue** that carries the fix steps. See issue #196.
+The daemon's reply to one session when the OS refused an action that session triggered, today a macOS key press blocked for want of Accessibility or Automation (`reason: "permission_denied"`). Sent as an `action_error` frame to the requesting session only, shown as a toast, recorded as `outcome="permission_denied"` in `/actions/recent` and `/metrics`. Its `issue_id` names the **Health issue** that carries the fix steps.
 _Avoid_: permission error, failure toast
 
-### Session screen state (issue #160)
+### Session screen state
 
 **Screen locked**:
 The desktop session requires credentials (GNOME lock, `loginctl lock-session` — detected via the `login1` session's `LockedHint`; on macOS the lock screen or another user at the console after a fast user switch — `CGSSessionScreenIsLocked` / `kCGSSessionOnConsoleKey` from `CGSessionCopyCurrentDictionary`). The client renders the full lock takeover over focus-targeting surfaces, the app badge reads "Screen locked", and the daemon **refuses** presses, key/type injection, jog/trackpad input, and window raising (with an `error` frame, reason `screen_locked`, recorded as `lock_dropped`). Now playing, settings, and the deck editor keep working. Not the same state as the deckd password gate.
