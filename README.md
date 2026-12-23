@@ -272,6 +272,7 @@ on-screen arrangement (grid/reflow) — see [CONTEXT.md](CONTEXT.md).
 - **[Platform parity](docs/PLATFORM-PARITY.md)** — what's verified working on each OS.
 - **[Testing](docs/TESTING.md)** — the test ladder and integration gaps.
 - **[Agent onboarding](docs/ONBOARDING.md)** — repository map and read order for contributors and agents.
+- **[Contributing](CONTRIBUTING.md)** — what a PR should include, including naming the AI model, if one was used.
 
 ## License
 
