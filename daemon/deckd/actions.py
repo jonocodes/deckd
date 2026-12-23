@@ -163,65 +163,155 @@ def _infer_bus_type(interface: str) -> "BusTypeT":
     return BusType.SESSION
 
 
-def _default_destination_and_path(interface: str) -> tuple[str, str]:
-    parts = interface.split(".")
-    if len(parts) >= 3:
-        destination = ".".join(parts[:2])
-        path = "/" + "/".join(parts[:2])
-    else:
-        destination = interface
-        path = "/" + interface.replace(".", "/")
-    return destination, path
-
-
 def _parse_dbus_action(value: str) -> ParsedDbusCall:
     """``"service:path org.Interface.Method args…"`` or ``"org.Interface.Method args…"``.
 
-    Without ``service:path``, destination and path come from the interface's
-    first two segments.
+    Without ``service:path`` the destination is left empty for
+    :func:`_call_dbus` to find on the bus.
     """
-    stripped = value.strip()
-    if not stripped:
+    tokens = value.split()
+    if not tokens:
         raise ValueError("dbus action value is empty")
 
-    head, _, tail = stripped.partition(" ")
-    tokens = tail.split()
+    destination = path = ""
+    if ":" in tokens[0]:
+        # Split on ":/" so a unique name like ":1.42:/org/x" keeps its colon.
+        destination, sep, rest = tokens[0].partition(":/")
+        if not destination or not sep:
+            raise ValueError(f"dbus action {value!r}: prefix must be 'service:/path'")
+        path = "/" + rest
+        tokens = tokens[1:]
     if not tokens:
         raise ValueError(f"dbus action {value!r} has no method tokens")
 
-    method_token = tokens[0]
-    args = tokens[1:]
-
-    if "." not in method_token:
+    method_token, args = tokens[0], tokens[1:]
+    interface, _, method = method_token.rpartition(".")
+    if "." not in interface or not method:
         raise ValueError(
             f"dbus action {value!r}: method token {method_token!r} is not a "
             f"fully-qualified 'org.Interface.Method'"
         )
 
-    if ":" in head:
-        destination, _, path = head.partition(":")
-    else:
-        destination = ""
-        path = ""
-
-    interface, _, method = method_token.rpartition(".")
-    if not interface:
-        raise ValueError(
-            f"dbus action {value!r}: cannot derive interface from {method_token!r}"
-        )
-
-    if not destination or not path:
-        destination, path = _default_destination_and_path(interface)
-
-    bus_type = _infer_bus_type(interface)
     return ParsedDbusCall(
         destination=destination,
         path=path,
         interface=interface,
         method=method,
         args=args,
-        bus_type=bus_type,
+        bus_type=_infer_bus_type(interface),
     )
+
+
+async def _owner_of(bus: Any, interface: str) -> str:
+    """The longest dotted prefix of ``interface`` that is a name on the bus.
+
+    No fixed rule works: logind's bus name is its interface minus
+    ``.Manager``, Notifications' is the whole interface.
+    """
+    from dbus_fast import Message, MessageType
+
+    names: set[str] = set()
+    for member in ("ListNames", "ListActivatableNames"):
+        reply = await bus.call(
+            Message(
+                destination="org.freedesktop.DBus",
+                path="/org/freedesktop/DBus",
+                interface="org.freedesktop.DBus",
+                member=member,
+            )
+        )
+        if reply is not None and reply.message_type == MessageType.METHOD_RETURN:
+            names.update(reply.body[0])
+    parts = interface.split(".")
+    for n in range(len(parts), 1, -1):
+        candidate = ".".join(parts[:n])
+        if candidate in names:
+            return candidate
+    raise ValueError(
+        f"no bus name owns a prefix of {interface}; "
+        f"write it as 'service:path {interface}.Method'"
+    )
+
+
+_DBUS_INT_TYPES = frozenset("ynqiuxt")
+
+
+def _coerce_dbus_arg(signature: str, raw: str) -> Any:
+    if signature == "b":
+        low = raw.lower()
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+    elif signature in _DBUS_INT_TYPES:
+        try:
+            return int(raw, 0)
+        except ValueError:
+            pass
+    elif signature == "d":
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    elif signature in ("s", "o", "g"):
+        return raw
+    else:
+        raise ValueError(f"argument {raw!r}: D-Bus type {signature!r} can't be written in a deck")
+    raise ValueError(f"argument {raw!r} is not a valid D-Bus {signature!r}")
+
+
+async def _typed_args(
+    bus: Any, destination: str, path: str, parsed: ParsedDbusCall
+) -> tuple[str, list[Any]]:
+    """dbus-fast marshals by signature and silently drops a body without one,
+    so the method's signature is read from introspection."""
+    if not parsed.args:
+        return "", []
+    in_args: list[str] | None = None
+    try:
+        node = await bus.introspect(destination, path)
+    except Exception as exc:
+        log.debug("[dbus] introspecting %s%s failed: %s", destination, path, exc)
+        node = None
+    if node is not None:
+        for iface in node.interfaces:
+            if iface.name != parsed.interface:
+                continue
+            for m in iface.methods:
+                if m.name == parsed.method:
+                    in_args = [a.signature for a in m.in_args]
+    if in_args is None:
+        # Without introspection, strings are the only guess that can't misread a value.
+        in_args = ["s"] * len(parsed.args)
+    if len(in_args) != len(parsed.args):
+        raise ValueError(
+            f"{parsed.interface}.{parsed.method} takes {len(in_args)} args "
+            f"({''.join(in_args)}), got {len(parsed.args)}"
+        )
+    body = [_coerce_dbus_arg(sig, raw) for sig, raw in zip(in_args, parsed.args)]
+    return "".join(in_args), body
+
+
+async def _call_dbus(bus: Any, parsed: ParsedDbusCall) -> tuple[str, str, Any]:
+    """Returns ``(destination, path, reply)``."""
+    from dbus_fast import Message
+
+    destination, path = parsed.destination, parsed.path
+    if not destination:
+        destination = await _owner_of(bus, parsed.interface)
+        path = "/" + destination.replace(".", "/")
+    signature, body = await _typed_args(bus, destination, path, parsed)
+    reply = await bus.call(
+        Message(
+            destination=destination,
+            path=path,
+            interface=parsed.interface,
+            member=parsed.method,
+            signature=signature,
+            body=body,
+        )
+    )
+    return destination, path, reply
 
 
 async def _dispatch_dbus(
@@ -250,17 +340,7 @@ async def _dispatch_dbus(
     try:
         bus = factory(parsed.bus_type)
         await bus.connect()
-        from dbus_fast.message import Message
-
-        reply = await bus.call(
-            Message(
-                destination=parsed.destination,
-                path=parsed.path,
-                interface=parsed.interface,
-                member=parsed.method,
-                body=parsed.args or [],
-            )
-        )
+        destination, path, reply = await _call_dbus(bus, parsed)
         from dbus_fast import MessageType
 
         if reply is not None and reply.message_type == MessageType.ERROR:
@@ -268,7 +348,7 @@ async def _dispatch_dbus(
                 "[dbus] %s.%s on %s returned error: %s",
                 parsed.interface,
                 parsed.method,
-                parsed.destination,
+                destination,
                 reply.body,
             )
         else:
@@ -276,16 +356,15 @@ async def _dispatch_dbus(
                 "[dbus] %s.%s on %s@%s args=%s",
                 parsed.interface,
                 parsed.method,
-                parsed.destination,
-                parsed.path,
+                destination,
+                path,
                 parsed.args,
             )
     except Exception as exc:
         log.warning(
-            "[dbus] %s.%s on %s failed: %s (widget=%s)",
+            "[dbus] %s.%s failed: %s (widget=%s)",
             parsed.interface,
             parsed.method,
-            parsed.destination,
             exc,
             widget_id,
         )
@@ -615,30 +694,20 @@ async def _step_dbus(step: MacroStep, ctx: ActionContext) -> None:
     bus = factory(parsed.bus_type)
     try:
         await bus.connect()
-        from dbus_fast.message import Message
-
-        reply = await bus.call(
-            Message(
-                destination=parsed.destination,
-                path=parsed.path,
-                interface=parsed.interface,
-                member=parsed.method,
-                body=parsed.args or [],
-            )
-        )
+        destination, path, reply = await _call_dbus(bus, parsed)
         from dbus_fast import MessageType
 
         if reply is not None and reply.message_type == MessageType.ERROR:
             raise RuntimeError(
                 f"D-Bus {parsed.interface}.{parsed.method} on "
-                f"{parsed.destination} returned error: {reply.body}"
+                f"{destination} returned error: {reply.body}"
             )
         log.info(
             "[macro dbus] %s.%s on %s@%s args=%s",
             parsed.interface,
             parsed.method,
-            parsed.destination,
-            parsed.path,
+            destination,
+            path,
             parsed.args,
         )
     finally:
