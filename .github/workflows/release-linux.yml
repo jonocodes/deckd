@@ -1,32 +1,17 @@
 name: Release Linux (AppImage + tarball)
 
-# Phase 2 of #168: build the self-contained deckd AppImage and tarball on a
-# Linux runner and attach them to the GitHub release.
+# The build is the same `just` recipes a contributor runs locally, so CI and
+# the documented path can't drift; this workflow only supplies the runner,
+# toolchain and publish step.
 #
-# The build itself is `just build-linux` (build-linux-appimage +
-# build-linux-tarball over one PyInstaller freeze) — the same recipes a
-# contributor runs locally (docs/GUIDE.md § "Linux AppImage" / "Linux
-# tarball") — so CI and the documented path can't drift. This job only
-# supplies the runner, the toolchain, and the publish step.
+# aarch64 has no evdev-binary wheel, so the recipe source-builds python-evdev.
 #
-# Two architectures, one matrix: x86_64 on ubuntu-24.04 (arm64 hosted runners
-# are free for public repos). aarch64 has no evdev-binary wheel, so the recipe
-# source-builds python-evdev before freezing.
+# The freeze runs inside a manylinux_2_28 container (glibc 2.28), not on the
+# runner: a PyInstaller bundle needs a glibc at least as new as its build host,
+# and the runner's 2.39 would lock out Ubuntu 22.04 and Debian 12.
 #
-# The freeze runs inside a manylinux_2_28 container (glibc 2.28) via
-# `just build-linux-portable`, not on the runner itself: a PyInstaller bundle
-# needs a glibc at least as new as its build host, and the runner's 2.39 would
-# lock out Ubuntu 22.04 and Debian 12. `just test-linux-floor` then boots the
-# tarball on debian:10 / ubuntu:22.04 / debian:12 / fedora to prove it. Both
-# arches must pass before anything is published.
-#
-# The AppImage is unsigned; users run it directly (`chmod +x`, then execute).
-# The root-only uinput step rides along as an install helper bundled inside the
-# AppImage at usr/share/deckd/integration/install-system-integration.sh.
-#
-# Pull requests touching Linux packaging run build + floor + smoke tests
-# (never publish), so a packaging break shows up on the PR, not at release
-# time. Releases are cut with `just release` (ADR-0013: CalVer tags).
+# Pull requests touching Linux packaging build and test but never publish, so
+# a packaging break shows up on the PR, not at release time.
 
 on:
   push:
@@ -195,10 +180,7 @@ jobs:
             dist/deckd-install-system-integration.sh
           if-no-files-found: error
 
-  # Publish only once every arch has built and passed its floor test, so a
-  # release never ships half a matrix.
-  # Tag pushes always publish; a manual run can opt out to get a tested,
-  # downloadable build without creating a release. PRs never publish.
+  # Waits for every arch so a release never ships half a matrix.
   publish:
     needs: build
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)

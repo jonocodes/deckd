@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# Prove the Linux tarball runs on old and non-Debian distros (#168).
+# Prove the Linux tarball runs on old and non-Debian distros.
 #
 #   scripts/test_linux_floor.sh dist/deckd-<version>-<arch>.tar.gz [IMAGE...]
 #
 # For each container image: extract the tarball, boot the frozen daemon, and
 # read /health over bash's /dev/tcp (so the image needs only bash, no curl).
 # A missing GLIBC_x.yy symbol fails at exec, so a too-new build base shows up
-# here as a hard failure. Default images span the glibc floor (debian:10 is
-# 2.28, the manylinux_2_28 base) and the distros the old ubuntu-24.04 build
-# locked out. Uses podman if present, else docker.
+# here as a hard failure. debian:10 is glibc 2.28, the manylinux_2_28 floor.
 set -euo pipefail
 
 tarball="${1:?usage: $0 TARBALL [IMAGE...]}"

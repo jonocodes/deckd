@@ -12,10 +12,8 @@
 #     are all gitignored, so a new checkout has no toolchain, no venv, no
 #     dependencies and no TLS cert.
 #
-# `adopt` fixes all of that in one idempotent pass. The name follows the
-# convention in the sibling monorepo: worktrees created by an agent harness
-# (Paseo, Cursor) or a bare `git worktree add` get *adopted* after the fact,
-# rather than being created by a bespoke wrapper.
+# `adopt` fixes all of that in one idempotent pass, after the fact, so it works
+# on worktrees made by an agent harness or a bare `git worktree add`.
 #
 # Bash 3.2 compatible (macOS ships 3.2): no associative arrays, no ${x,,}.
 set -euo pipefail
@@ -109,16 +107,12 @@ offset_of() {
     return 0
 }
 
-# True when nothing is listening on the port. `ss` on Linux, `lsof` on macOS
-# (the Justfile's `kill` recipe already depends on lsof). With neither, skip
-# the liveness check — the .env scan below is the primary mechanism and this
-# is only a guard against ports held by non-worktree processes.
+# With neither ss nor lsof, skip the liveness check: the .env scan is the
+# primary mechanism and this only guards against non-worktree processes.
 port_free() {
     local p="$1"
-    # Test seam: a space-separated list of ports to treat as occupied. When
-    # set (even to ""), it replaces the live check entirely, so the allocator
-    # can be exercised without binding real sockets — and so the tests don't
-    # depend on what happens to be listening on the developer's machine.
+    # Test seam: ports to treat as occupied. When set (even to ""), it
+    # replaces the live check so tests don't depend on what's listening.
     if [ -n "${DECKD_WORKTREE_BUSY_PORTS+set}" ]; then
         case " $DECKD_WORKTREE_BUSY_PORTS " in *" $p "*) return 1 ;; esac
         return 0
@@ -146,7 +140,7 @@ offset_free() {
 # Pick this worktree's offset: an already-written .env wins (adopt is
 # idempotent and must never renumber a worktree out from under a running
 # daemon), then the primary's implicit 0, then the lowest offset not claimed
-# by a sibling .env and whose three ports are all unbound.
+# by a sibling .env and whose ports are all unbound.
 allocate_offset() {
     local self existing other o claimed used
     self="$(repo_root)"

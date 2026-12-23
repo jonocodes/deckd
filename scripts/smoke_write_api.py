@@ -1,16 +1,6 @@
-"""Smoke test: boot a Server against a throwaway copy of the shipping decks,
-then exercise the deck write API (PUT /decks/{id}, POST /decks) end to
-end.
-
-Companion to ``scripts/smoke.py`` (which covers the WS action primitives).
-This one covers the editor's save/create path: it boots the real ``Server``
-code path, runsPUT and POST against the actual ``decks/firefox.yaml``
-comment structure in a temp dir, and prints the resulting files so a human
-can eyeball the comment-preservation round-trip that the synthetic pytest
-fixtures (``tests/test_deck_write.py``) can't fully represent.
-
-Run with:
-    .venv/bin/python scripts/smoke_write_api.py
+"""Smoke-test the deck write API against a throwaway copy of the shipping decks,
+printing the results so a human can eyeball the comment-preservation round-trip
+on real deck files, which the synthetic pytest fixtures can't fully represent.
 """
 from __future__ import annotations
 

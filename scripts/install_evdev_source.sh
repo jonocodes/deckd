@@ -3,15 +3,11 @@
 # prebuilt wheel — notably aarch64/arm64, where `evdev-binary` ships x86_64
 # wheels only and the plain `evdev` package is sdist-only (needs a compiler).
 #
-# On a stock Linux distro `pip install evdev` "just works" because the kernel
-# headers live in /usr/include and evdev's `build_ecodes` step finds them
-# there. Under Nix/flox there is no /usr/include, so build_ecodes (which opens
-# linux/input.h, input-event-codes.h and uinput.h *by path*) can't find them.
-# We therefore locate the header dir via the C compiler's own include search
-# and pass it explicitly with `--evdev-headers`.
+# Under Nix/flox there is no /usr/include, so evdev's build_ecodes step (which
+# opens the kernel input headers *by path*) can't find them. Locate the header
+# dir via the C compiler's own include search and pass it with --evdev-headers.
 #
-# Requires a C toolchain (cc/gcc) on PATH. flox users get it from the `gcc`
-# package (see .flox/env/manifest.toml). No-op if evdev already imports.
+# Requires a C toolchain (cc/gcc) on PATH. No-op if evdev already imports.
 #
 # Usage:  PYTHON=/path/to/venv/python scripts/install_evdev_source.sh
 #         (PYTHON defaults to `python` on PATH.)
@@ -30,8 +26,7 @@ if "$PY" -m pip install -q 'evdev>=1.9' 2>/dev/null && "$PY" -c 'import evdev' 2
     exit 0
 fi
 
-# Slow path (Nix/flox): find the include dir that actually holds the kernel
-# headers and hand it to build_ecodes explicitly.
+# Slow path (Nix/flox).
 if ! command -v cc >/dev/null 2>&1; then
     echo "error: no C compiler (cc) on PATH; cannot build evdev from source." >&2
     echo "  flox: 'flox install gcc'   distro: install gcc + kernel headers." >&2

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Build the Linux release artifacts inside a manylinux_2_28 container (#168).
+# Build the Linux release artifacts inside a manylinux_2_28 container.
 #
 # A PyInstaller bundle needs a glibc at least as new as the one it was frozen
-# against, so the release is frozen on the oldest base we support:
-# manylinux_2_28 (AlmaLinux 8, glibc 2.28) — runs on Debian 10+, Ubuntu
-# 20.04+, RHEL/Alma/Rocky 8+, and anything newer. Building on the stock GitHub
-# runner (ubuntu-24.04, glibc 2.39) would lock out Ubuntu 22.04 and Debian 12.
+# against, so the release is frozen on the oldest base we support (glibc 2.28).
+# The stock GitHub runner (glibc 2.39) would lock out Ubuntu 22.04 and Debian 12.
 #
 # Python comes from python-build-standalone via uv, not manylinux's own
 # /opt/python builds: those are linked statically, and PyInstaller needs the
@@ -14,8 +12,6 @@
 #
 # Runs at the repo root inside the container, with client/dist already built
 # (the client is static and arch-independent, so it is built once outside).
-# Used verbatim by .github/workflows/release-linux.yml and, through
-# `just build-linux-portable`, locally with podman/docker.
 set -euo pipefail
 
 if [ ! -d /opt/python ]; then

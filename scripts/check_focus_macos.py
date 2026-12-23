@@ -1,15 +1,7 @@
 """One-shot diagnostic for the macOS focus watcher.
 
-Prints:
-  - what osascript reports for the frontmost process (and its window title)
-  - whether the auto-ignore rule says "this is the deckd client"
-  - which deck ``resolve_deck`` would pick for that focused app
-
-Useful when the daemon's deck doesn't switch as expected: it answers
-"is osascript failing?", "is auto-ignore wrongly holding?", and
-"is there no matching deck?" without having to read daemon logs.
-
-Requires the flox environment (or any venv with ``pip install -e .``).
+Answers "is osascript failing?", "is auto-ignore wrongly holding?" and "is
+there no matching deck?" without reading daemon logs.
 """
 
 from __future__ import annotations
