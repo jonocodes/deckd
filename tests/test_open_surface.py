@@ -1,4 +1,3 @@
-"""Tests for opening the surface on a GUI launch of the AppImage (issue #168)."""
 from __future__ import annotations
 
 import json
@@ -10,9 +9,6 @@ import pytest
 from deckd import open_surface
 
 GUI = {"WAYLAND_DISPLAY": "wayland-0"}
-
-
-# --- resolve_open -----------------------------------------------------------
 
 
 def test_gui_launch_opens() -> None:
@@ -59,9 +55,6 @@ def test_help_never_opens(flag: str) -> None:
     )
 
 
-# --- surface_url ------------------------------------------------------------
-
-
 def test_surface_url_defaults_to_loopback() -> None:
     assert open_surface.surface_url([]) == "http://127.0.0.1:8765/"
 
@@ -85,9 +78,6 @@ def test_surface_url_none_when_not_on_loopback() -> None:
 
 def test_surface_url_none_for_kernel_picked_port() -> None:
     assert open_surface.surface_url(["--port", "0"]) is None
-
-
-# --- probe ------------------------------------------------------------------
 
 
 def _serve(body: bytes):
@@ -128,9 +118,6 @@ def test_probe_false_when_nothing_listens() -> None:
     assert open_surface.probe(url, timeout=0.5) is False
 
 
-# --- browser_env ------------------------------------------------------------
-
-
 def test_browser_env_restores_original_library_path_when_frozen() -> None:
     env = open_surface.browser_env(
         {"LD_LIBRARY_PATH": "/tmp/_MEI/bundle", "LD_LIBRARY_PATH_ORIG": "/usr/local/lib", "X": "1"},
@@ -147,9 +134,6 @@ def test_browser_env_drops_bundle_library_path_when_frozen() -> None:
 def test_browser_env_untouched_from_source() -> None:
     src = {"LD_LIBRARY_PATH": "/opt/lib"}
     assert open_surface.browser_env(src, frozen=False) == src
-
-
-# --- open_url ---------------------------------------------------------------
 
 
 def test_open_url_runs_xdg_open_detached_with_clean_env() -> None:
@@ -173,9 +157,6 @@ def test_open_url_reports_missing_xdg_open(capsys) -> None:
 
     assert open_surface.open_url("http://x/", environ={}, frozen=False, popen=missing) is False
     assert "http://x/" in capsys.readouterr().err
-
-
-# --- open_when_ready / launch_or_attach -------------------------------------
 
 
 class FakeClock:

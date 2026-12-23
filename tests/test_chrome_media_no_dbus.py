@@ -1,17 +1,5 @@
-"""Chrome-media snapshot on a host with no D-Bus support at all.
-
-Since issue #27 made ``dbus-fast`` an optional extra, ``__main__`` wires
-``dbus_bus_factory=None`` whenever the import fails — every macOS install,
-and any Linux install without the ``[dbus]`` extra. With no factory the
-server never builds a ``DbusMprisBackend``, so the start-failure path that
-marks MPRIS unsupported never runs either, and the daemon used to send no
-``chrome_media`` frame at all: the client's now-playing view sat on
-"Nothing playing" instead of "unsupported on this platform".
-
-Unlike ``test_chrome_media_websocket.py`` this module needs no
-``dbus_fast`` — it's exactly the host shape under test — so it runs on
-macOS too.
-"""
+"""Without ``dbus-fast`` (every macOS install) no MPRIS backend is built, so the
+start-failure path that marks MPRIS unsupported never runs."""
 from __future__ import annotations
 
 import asyncio
@@ -45,8 +33,7 @@ widgets:
 
 
 def _server_without_dbus(decks_dir: Path) -> Server:
-    """A ``Server`` built the way ``__main__`` builds it when
-    ``dbus-fast`` isn't importable: no bus factory, no injected backend."""
+    """Built the way ``__main__`` builds it when ``dbus-fast`` isn't importable."""
     return Server(
         decks_dir=decks_dir,
         host="127.0.0.1",
@@ -67,8 +54,6 @@ async def _next_chrome_media(ws) -> dict:
 async def test_no_dbus_factory_with_nowplaying_deck_says_unsupported(
     tmp_path: Path,
 ) -> None:
-    """A deck asks for now-playing and the host has no way to provide
-    it, so the connect frames carry ``supported=False``."""
     (tmp_path / "default.yaml").write_text(NOWPLAYING_DECK)
     server = _server_without_dbus(tmp_path)
     assert server.mpris is None
@@ -92,9 +77,7 @@ async def test_no_dbus_factory_with_nowplaying_deck_says_unsupported(
 async def test_no_dbus_factory_without_nowplaying_deck_stays_silent(
     tmp_path: Path,
 ) -> None:
-    """No deck uses ``nowplaying``: an unconfigured feature, not an
-    unsupported host. Same silence as the dbus-present case in
-    ``test_chrome_media_websocket``."""
+    """An unconfigured feature, not an unsupported host."""
     (tmp_path / "default.yaml").write_text(BUTTON_DECK)
     server = _server_without_dbus(tmp_path)
     test_server = TestServer(server.app, host="127.0.0.1")

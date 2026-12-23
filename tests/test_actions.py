@@ -1,10 +1,3 @@
-"""Tests for dbus action parsing and dispatch, plus url and text primitives.
-
-Seam under test: pressing a button with a `dbus:` action causes a D-Bus method
-call to be made with the correct destination, path, interface, method, and
-arguments. Errors raised by the bus are caught and logged, never propagated
-back to the client.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -36,11 +29,6 @@ def _widget(dbus_value: str) -> Widget:
         label="dbus",
         action=Action(dbus=dbus_value),
     )
-
-
-# ---------------------------------------------------------------------------
-# Dispatch — correct call shape
-# ---------------------------------------------------------------------------
 
 
 @requires_dbus
@@ -124,11 +112,6 @@ async def test_press_dbus_uses_system_bus_for_systemd_interfaces() -> None:
     assert call["args"] == ["false"]
 
 
-# ---------------------------------------------------------------------------
-# Resource lifecycle
-# ---------------------------------------------------------------------------
-
-
 @requires_dbus
 async def test_press_dbus_disconnects_bus_after_call() -> None:
     factory = FakeDbusBusFactory()
@@ -143,11 +126,6 @@ async def test_press_dbus_disconnects_bus_after_call() -> None:
     assert bus.disconnected is True
 
 
-# ---------------------------------------------------------------------------
-# Error handling — never propagated to the client
-# ---------------------------------------------------------------------------
-
-
 @requires_dbus
 async def test_press_dbus_swallows_errors_and_logs(
     caplog: pytest.LogCaptureFixture,
@@ -159,11 +137,9 @@ async def test_press_dbus_swallows_errors_and_logs(
     )
 
     with caplog.at_level(logging.WARNING, logger="deckd.actions"):
-        # Must not raise — the dispatcher must catch and log.
         await run_action(widget, _ctx(factory))
 
     assert any("dbus" in rec.message.lower() for rec in caplog.records)
-    # the exception itself was swallowed; we shouldn't re-raise it
     assert not any(
         rec.exc_info and rec.exc_info[1] is boom for rec in caplog.records
     )
@@ -172,9 +148,8 @@ async def test_press_dbus_swallows_errors_and_logs(
 async def test_press_dbus_swallows_import_error_and_logs(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When ``dbus-fast`` is not installed (issue #27), parsing raises
-    ``ImportError``. The dispatcher must catch it the same way it catches a
-    malformed-value ``ValueError`` — log a warning, open no bus, never raise."""
+    """Without ``dbus-fast`` parsing raises ``ImportError``, which must be
+    handled like a malformed value."""
     import deckd.actions as actions_mod
 
     def boom(_value: str):
@@ -185,16 +160,10 @@ async def test_press_dbus_swallows_import_error_and_logs(
     widget = _widget("org.example.I.Foo")
 
     with caplog.at_level(logging.WARNING, logger="deckd.actions"):
-        # Must not raise — the dispatcher must catch and log.
         await run_action(widget, _ctx(factory))
 
     assert factory.buses == []
     assert any("dbus" in rec.message.lower() for rec in caplog.records)
-
-
-# ---------------------------------------------------------------------------
-# Malformed action strings — also must not crash the dispatcher
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -215,20 +184,11 @@ async def test_malformed_dbus_action_logged_and_ignored(
     with caplog.at_level(logging.WARNING, logger="deckd.actions"):
         await run_action(widget, _ctx(factory))
 
-    # No bus was ever opened for a malformed call
     assert factory.buses == []
-    # And the error was logged
     assert any(rec.levelno >= logging.WARNING for rec in caplog.records)
 
 
-# ---------------------------------------------------------------------------
-# Shell action: fire-and-forget launcher (does not block on the child).
-# ---------------------------------------------------------------------------
-
-
 async def test_run_shell_does_not_wait_for_the_child() -> None:
-    """A button press returns immediately; a long-running child must not
-    block the dispatch coroutine."""
     import time
 
     from deckd.actions import _run_shell
@@ -242,7 +202,6 @@ async def test_run_shell_does_not_wait_for_the_child() -> None:
 async def test_run_shell_start_failure_is_logged(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A spawn failure (OSError) is caught and logged, never raised."""
     import deckd.actions as actions_mod
 
     async def boom(*_a, **_k):
@@ -252,11 +211,6 @@ async def test_run_shell_start_failure_is_logged(
     with caplog.at_level(logging.ERROR, logger="deckd.actions"):
         await actions_mod._run_shell("whatever")
     assert any(rec.levelno >= logging.ERROR for rec in caplog.records)
-
-
-# ---------------------------------------------------------------------------
-# URL action dispatch
-# ---------------------------------------------------------------------------
 
 
 def _ctx_key_sink(sink: FakePointerSink) -> ActionContext:
@@ -272,7 +226,6 @@ def _ctx_key_sink(sink: FakePointerSink) -> ActionContext:
 async def test_press_url_opens_via_xdg_open(
     monkeypatch: pytest.MonkeyPatch, as_linux: None,
 ) -> None:
-    """A url: action launches the opener with the URL as an argument."""
     import deckd.actions as actions_mod
 
     calls: list[tuple] = []
@@ -299,7 +252,6 @@ async def test_press_url_opens_via_xdg_open(
 async def test_press_url_falls_back_to_gio_open(
     monkeypatch: pytest.MonkeyPatch, as_linux: None,
 ) -> None:
-    """When xdg-open is missing, gio open is tried next."""
     import deckd.actions as actions_mod
 
     calls: list[tuple] = []
@@ -328,7 +280,6 @@ async def test_press_url_falls_back_to_gio_open(
 async def test_press_url_opens_via_open_on_macos(
     monkeypatch: pytest.MonkeyPatch, as_macos: None,
 ) -> None:
-    """On macOS the opener is ``open`` — xdg-open / gio are never tried."""
     import deckd.actions as actions_mod
 
     calls: list[tuple] = []
@@ -351,10 +302,7 @@ async def test_press_url_opens_via_open_on_macos(
 
 
 def test_clipboard_tools_on_macos_are_pbcopy_pbpaste(as_macos: None) -> None:
-    """macOS ships the clipboard pair in the base system, so detection
-    returns it unconditionally — no ``which`` probing, no wl-copy/xclip
-    argument dance (``pbcopy`` / ``pbpaste`` take the selection from
-    argv-free stdin/stdout)."""
+    """macOS ships the pair in the base system, so there is no ``which`` probing."""
     import deckd.actions as actions_mod
 
     assert actions_mod._detect_clipboard_tools() == ("pbcopy", "pbpaste")
@@ -363,25 +311,17 @@ def test_clipboard_tools_on_macos_are_pbcopy_pbpaste(as_macos: None) -> None:
 
 
 async def test_url_scheme_validation_rejects_unknown_schemes() -> None:
-    """Non-http/https/file schemes are rejected at model load time."""
     with pytest.raises(ValueError, match="url action only accepts"):
         Action(url="ftp://example.com")
 
 
 async def test_url_scheme_accepts_http_https_file() -> None:
-    """Valid URL schemes load without error."""
     for url in ("http://example.com", "https://example.com", "file:///tmp/x.html"):
         a = Action(url=url)
         assert a.url == url
 
 
-# ---------------------------------------------------------------------------
-# Text action dispatch — simulate mode
-# ---------------------------------------------------------------------------
-
-
 async def test_press_text_simulate_types_chars() -> None:
-    """text: in simulate mode emits one key combo per character."""
     key_sink = FakePointerSink()
     widget = Widget(
         id="text-btn",
@@ -401,7 +341,6 @@ async def test_press_text_simulate_types_chars() -> None:
 
 
 async def test_press_text_simulate_defaults_to_simulate() -> None:
-    """text without text_mode defaults to simulate."""
     key_sink = FakePointerSink()
     widget = Widget(
         id="text-btn",
@@ -418,7 +357,6 @@ async def test_press_text_simulate_defaults_to_simulate() -> None:
 async def test_press_text_falls_back_to_paste_for_multi_byte(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """When text contains chars not in the key maps, auto-fallback to paste."""
     import deckd.actions as actions_mod
 
     paste_calls: list[tuple] = []
@@ -444,7 +382,6 @@ async def test_press_text_falls_back_to_paste_for_multi_byte(
 
 
 async def test_press_text_explicit_simulate_drops_unknown_chars() -> None:
-    """When text_mode: simulate is forced, unknown chars are dropped."""
     key_sink = FakePointerSink()
     widget = Widget(
         id="text-btn",
@@ -459,20 +396,13 @@ async def test_press_text_explicit_simulate_drops_unknown_chars() -> None:
 
 
 async def test_press_text_empty_string_rejected() -> None:
-    """Empty text is rejected at model load time."""
     with pytest.raises(ValueError, match="text action must not be empty"):
         Action(text="")
-
-
-# ---------------------------------------------------------------------------
-# Text action dispatch — paste mode
-# ---------------------------------------------------------------------------
 
 
 async def test_press_text_paste_writes_clipboard_and_sends_ctrl_v(
     monkeypatch: pytest.MonkeyPatch, as_linux: None,
 ) -> None:
-    """paste mode writes to clipboard, emits ctrl+v, and restores."""
     import deckd.actions as actions_mod
     from unittest.mock import AsyncMock
 
@@ -523,7 +453,6 @@ async def test_press_text_paste_writes_clipboard_and_sends_ctrl_v(
 async def test_press_text_paste_sends_cmd_v_on_macos(
     monkeypatch: pytest.MonkeyPatch, as_macos: None,
 ) -> None:
-    """On a Mac the paste lands with Cmd+V, not Ctrl+V (#251)."""
     import deckd.actions as actions_mod
     from unittest.mock import AsyncMock
 
@@ -556,9 +485,8 @@ async def test_press_text_paste_sends_cmd_v_on_macos(
 async def test_press_text_paste_refused_still_restores_clipboard(
     monkeypatch: pytest.MonkeyPatch, as_linux: None,
 ) -> None:
-    """Issue #196: when the OS refuses the paste keystroke, the user's
-    clipboard is put back (without the restore delay, which only exists to
-    let a paste that happened finish) before the refusal propagates."""
+    """The clipboard is restored before the refusal propagates, skipping the
+    restore delay that only exists to let a real paste finish."""
     import deckd.actions as actions_mod
     from unittest.mock import AsyncMock
 
@@ -611,7 +539,6 @@ async def test_press_text_paste_refused_still_restores_clipboard(
 async def test_press_text_paste_no_clipboard_tool_falls_back_to_simulate(
     monkeypatch: pytest.MonkeyPatch, as_linux: None,
 ) -> None:
-    """When no clipboard tool exists, paste falls back to simulate."""
     import deckd.actions as actions_mod
 
     monkeypatch.setattr(actions_mod.shutil, "which", lambda _name: None)

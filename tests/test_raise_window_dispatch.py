@@ -1,15 +1,5 @@
-"""Daemon-side ``raise_window`` dispatch (issue #122, stage 3).
-
-Seam under test: ``Server._dispatch_raise_window`` routes a validated
-``RaiseWindowMessage`` to the active backend and, on any failure mode,
-emits a diagnostic ``raise_failed`` event (#73) rather than tearing down
-the websocket session. Four paths:
-
-- happy path: backend raises, no event
-- backend declines (``RaiseWindowFailed``): ``reason="declined"``
-- backend lacks the capability: ``reason="unsupported"``
-- backend raises an unexpected error: ``reason="error"``
-"""
+"""A failed raise emits a ``raise_failed`` event rather than tearing down the
+websocket session."""
 from __future__ import annotations
 
 import asyncio
@@ -37,8 +27,6 @@ def _decks_dir(tmp_path: Path) -> Path:
 
 
 class _RaiseBackend:
-    """Minimal backend duck-type exercising the raise_window seam."""
-
     def __init__(self, *, capabilities: frozenset[str], behaviour) -> None:
         self._capabilities = capabilities
         self._behaviour = behaviour
@@ -62,8 +50,7 @@ async def _collect_events(server, coro) -> list[DiagnosticEvent]:
     unsub = server.events.subscribe(_sink)
     try:
         await coro
-        # ``EventBus.emit`` schedules each subscriber as its own task;
-        # yield the loop so those tasks run before we snapshot.
+        # ``EventBus.emit`` schedules each subscriber as its own task.
         await asyncio.sleep(0)
     finally:
         unsub()
@@ -100,7 +87,6 @@ async def test_raise_window_unsupported_backend_emits_raise_failed(tmp_path: Pat
     server, *_ = make_test_server(decks_dir=_decks_dir(tmp_path), focus_backend=backend)
     msg = p.RaiseWindowMessage(type="raise_window", window_id="1")
     events = await _collect_events(server, server._dispatch_raise_window(msg))
-    # Never reaches the backend — the capability gate short-circuits.
     assert backend.calls == []
     failed = [e for e in events if e.name == "raise_failed"]
     assert failed[0].data["reason"] == "unsupported"

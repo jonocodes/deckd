@@ -1,10 +1,3 @@
-"""Issue #66: LAN scope control integration tests.
-
-Covers the end-to-end behaviour of the bind surface — multiple
-addresses sharing one port, the ``/health`` payload, the ``/diag``
-payload, and the failure modes (port collision, unknown interface,
-no addresses on the bound interface).
-"""
 from __future__ import annotations
 
 import asyncio
@@ -27,14 +20,7 @@ from deckd.input import ScrollController
 from deckd.server import PortInUseError, Server
 
 
-# ---------------------------------------------------------------------------
-# Server-level: multi-bind + port=0 share semantics
-# ---------------------------------------------------------------------------
-
-
 async def test_default_bind_is_localhost_only() -> None:
-    """When ``bind`` is ``None`` the daemon defaults to both
-    loopbacks (issue #66 AC #1)."""
     server = Server(
         decks_dir=DECKS_DIR,
         bind=None,
@@ -49,18 +35,14 @@ async def test_default_bind_is_localhost_only() -> None:
 
 
 async def test_host_kwarg_is_legacy_shortcut() -> None:
-    """``host=`` still works as a single-address shortcut so
-    existing test fixtures and the spike module don't break."""
+    """Kept so existing test fixtures and the spike module don't break."""
     from conftest import make_test_server
 
     server, *_ = make_test_server(decks_dir=DECKS_DIR)
-    # The fixture uses host="127.0.0.1" — _bind_specs collapses
-    # the legacy single-string into the same tuple shape.
     assert server._bind_specs == ("127.0.0.1",)
 
 
 async def test_bind_explicit_list_takes_precedence() -> None:
-    """``bind=`` overrides ``host=`` when both are passed."""
     from conftest import make_test_server
 
     # The make_test_server helper doesn't expose bind, so build a
@@ -75,10 +57,8 @@ async def test_bind_explicit_list_takes_precedence() -> None:
 
 
 async def test_start_binds_all_addresses_on_same_port(tmp_path: Path) -> None:
-    """Two resolved binds share the same port even when ``port=0``
-    asks the kernel to pick one. Otherwise ``/diag`` would report
-    different ports for IPv4 and IPv6 and a phone couldn't pair.
-    """
+    """Even with ``port=0``; otherwise ``/diag`` would report different
+    ports for IPv4 and IPv6 and a phone couldn't pair."""
     server = Server(
         decks_dir=DECKS_DIR,
         bind=["127.0.0.1", "::1"],
@@ -98,7 +78,6 @@ async def test_start_binds_all_addresses_on_same_port(tmp_path: Path) -> None:
         assert len(addrs) == 2
         ports = {port for _, port in addrs}
         assert len(ports) == 1, f"binds must share a port, got {addrs}"
-        # Both addresses must be reachable.
         for host, port in addrs:
             family = socket.AF_INET6 if ":" in host else socket.AF_INET
             reader, writer = await asyncio.open_connection(host, port, family=family)
@@ -116,8 +95,7 @@ async def test_start_binds_all_addresses_on_same_port(tmp_path: Path) -> None:
 async def test_start_collapses_default_if_ipv6_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When ``::1`` doesn't resolve (container without IPv6), the
-    daemon must still come up on IPv4 — not crash."""
+    """E.g. a container without IPv6."""
     # Force ``resolve_bind`` (imported inside ``start()``) to drop
     # the IPv6 entry, simulating a host without a working IPv6 stack.
     from deckd.bind import ResolvedBind
@@ -154,9 +132,7 @@ async def test_start_collapses_default_if_ipv6_unavailable(
 
 
 async def test_start_port_in_use_with_multi_bind(tmp_path: Path) -> None:
-    """The first bind against an already-taken port still raises
-    :class:`PortInUseError` so a stale daemon doesn't leak past the
-    startup gate."""
+    """So a stale daemon doesn't leak past the startup gate."""
     blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     blocker.bind(("127.0.0.1", 0))
@@ -178,16 +154,9 @@ async def test_start_port_in_use_with_multi_bind(tmp_path: Path) -> None:
         blocker.close()
 
 
-# ---------------------------------------------------------------------------
-# HTTP-level: /health and /diag payload shape
-# ---------------------------------------------------------------------------
-
-
 async def test_health_reports_bind_and_pairing_url(
     tmp_path: Path,
 ) -> None:
-    """``GET /health`` exposes ``bind``, ``addresses``, ``url``
-    (issue #66 AC #3)."""
     (tmp_path / "default.yaml").write_text(
         "match:\n  - default\nwidgets: []\n"
     )
@@ -207,9 +176,8 @@ async def test_health_reports_bind_and_pairing_url(
             async with http.get(f"http://127.0.0.1:{port}/health") as r:
                 assert r.status == 200
                 body = await r.json()
-        # Issue #66: bind surface exposed on the read-only open-auth
-        # endpoint so a phone pairing in via the same machine can read
-        # the URL it should hit.
+        # On the open-auth endpoint so a phone pairing via this machine
+        # can read the URL it should hit.
         assert body["bind"] == ["127.0.0.1"]
         assert body["addresses"] == [f"127.0.0.1:{port}"]
         assert body["url"] == f"http://127.0.0.1:{port}/"
@@ -221,8 +189,7 @@ async def test_health_reports_bind_and_pairing_url(
 async def test_health_brackets_ipv6_in_addresses(
     tmp_path: Path,
 ) -> None:
-    """IPv6 addresses appear bracketed in the ``addresses`` list
-    so they read as URLs (issue #66)."""
+    """So they read as URLs."""
     (tmp_path / "default.yaml").write_text(
         "match:\n  - default\nwidgets: []\n"
     )
@@ -254,9 +221,8 @@ async def test_health_brackets_ipv6_in_addresses(
 async def test_wildcard_bind_reports_lan_pairing_url(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wildcard: str
 ) -> None:
-    """Issue #206: a wildcard bind must not leak into ``url`` — a phone
-    can't open ``http://0.0.0.0:8765/``. ``addresses`` keeps the raw
-    bound socket because that one is accurate."""
+    """A phone can't open ``http://0.0.0.0:8765/``. ``addresses`` keeps the
+    raw bound socket because that one is accurate."""
     import deckd.bind as bind_mod
 
     lan = {socket.AF_INET: "192.168.1.20", socket.AF_INET6: "2001:db8:1::20"}
@@ -294,9 +260,6 @@ async def test_wildcard_bind_reports_lan_pairing_url(
 
 
 async def test_diag_includes_bind_addresses_url(srv: ServerHandle) -> None:
-    """``/diag`` mirrors the same bind fields as ``/health`` so
-    AI agents and operators get them from the richer surface too
-    (issue #66)."""
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{srv.http_url}/diag") as r:
             body = await r.json()
@@ -305,14 +268,7 @@ async def test_diag_includes_bind_addresses_url(srv: ServerHandle) -> None:
     assert body["url"] == f"http://127.0.0.1:{srv.port}/"
 
 
-# ---------------------------------------------------------------------------
-# deckctl CLI surface
-# ---------------------------------------------------------------------------
-
-
 def test_cli_status_prepends_pairing_line(monkeypatch, capsys) -> None:
-    """``deckctl status`` reads ``/health`` and prepends a one-line
-    pairing summary when ``url`` is present (issue #66 AC #3)."""
     from deckd.cli import _status
 
     fake_body = {

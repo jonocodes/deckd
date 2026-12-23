@@ -1,10 +1,5 @@
-"""Static-file check for the PWA manifest (T7 / issue #13).
-
-Guards against accidental deletion or field-removal — the manifest lives
-in ``client/public/`` and is copied verbatim into ``client/dist/`` at
-Vite build time, so a build-free filesystem read is enough to catch
-regressions without spinning up a daemon or a browser.
-"""
+"""``client/public/`` is copied verbatim into ``client/dist/``, so a build-free
+read of the manifest is enough."""
 from __future__ import annotations
 
 import json
@@ -34,18 +29,16 @@ def manifest() -> dict:
 
 
 def test_manifest_declares_standalone_display(manifest: dict) -> None:
-    """ADR-0004: PWA installs fullscreen with no browser chrome."""
     assert manifest["display"] == "standalone"
 
 
 def test_manifest_does_not_lock_orientation(manifest: dict) -> None:
-    """ADR-0004: both portrait and landscape are supported."""
-    # ``"any"`` or absent both mean "don't lock". Anything else is a regression.
+    """Both portrait and landscape are supported (ADR-0004)."""
     assert manifest.get("orientation", "any") == "any"
 
 
 def test_manifest_has_install_metadata(manifest: dict) -> None:
-    """Fields Chrome uses to decide the install prompt is eligible."""
+    """Chrome needs these to offer the install prompt."""
     assert manifest["name"]
     assert manifest["short_name"]
     assert manifest["start_url"]
@@ -53,8 +46,7 @@ def test_manifest_has_install_metadata(manifest: dict) -> None:
 
 
 def test_manifest_theme_matches_html_meta(manifest: dict) -> None:
-    """Manifest theme colour must match the ``<meta name="theme-color">`` in
-    index.html so the OS status bar doesn't flash on install."""
+    """So the OS status bar doesn't flash on install."""
     assert manifest["theme_color"] in CLIENT_INDEX.read_text()
 
 
@@ -72,6 +64,5 @@ def test_icon_file_exists_and_is_svg() -> None:
     assert ICON_PATH.is_file(), f"missing icon at {ICON_PATH}"
     body = ICON_PATH.read_text()
     assert body.lstrip().startswith("<svg")
-    # Maskable icons need a padded safe zone; the design leaves ~15% margin
-    # around the 512x512 canvas. Guard against someone shrinking it.
+    # The maskable icon's ~15% safe-zone margin is drawn for this canvas.
     assert 'viewBox="0 0 512 512"' in body

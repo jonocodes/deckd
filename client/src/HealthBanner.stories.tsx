@@ -41,7 +41,7 @@ export const Warning: Story = () => (
   </div>
 );
 
-/** The macOS Automation issue (#196), worded like
+/** The macOS Automation issue, worded like
  * ``deckd.platform_macos._automation_missing_issue`` for the packaged app. */
 const AUTOMATION: HealthIssue = {
   id: "automation_system_events_missing",

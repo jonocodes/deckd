@@ -1,11 +1,3 @@
-"""Tests for deck loading and per-app match resolution.
-
-Seam under test: ``load_decks(scan a directory of YAML files)`` returns a
-queryable store that resolves an ``AppInfo`` to the right ``Deck``:
-the first deck whose ``match`` list contains the focused app's ``app_id``
-or ``wm_class``. When no deck matches, the deck with ``match: [default]``
-is returned.
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -118,11 +110,7 @@ def test_media_only_fields_rejected_on_other_widgets(field: str, value: object) 
         Widget.model_validate({"id": "button", "kind": "button", field: value})
 
 
-# --- Reflow schema (ADR-0010): size span, blank, overflow ------------------
-
-
 def test_widget_size_defaults_to_none() -> None:
-    """An absent ``size`` is a plain 1x1 cell; there is no ``grid`` field."""
     w = Widget.model_validate({"id": "b", "kind": "button"})
     assert w.size is None
     assert not hasattr(w, "grid")
@@ -161,9 +149,8 @@ def test_blank_widget_rejects_content_fields(field: str, value: object) -> None:
 
 
 def test_deck_overflow_defaults_to_clip() -> None:
-    """ADR-0011 flipped this from shrink-to-fit: under shrink-to-fit the
-    visible count is always every widget, so the client never consults the
-    reader's minimum button size and that preference goes dead."""
+    """Under shrink-to-fit every widget is always visible, so the reader's minimum
+    button size would never apply (ADR-0011)."""
     deck = Deck.model_validate({"match": ["x"], "widgets": []})
     assert deck.overflow == "clip"
 
@@ -215,11 +202,6 @@ def test_load_decks_missing_directory_raises(tmp_path: Path) -> None:
         load_decks(tmp_path / "nope")
 
 
-# ---------------------------------------------------------------------------
-# Match resolution
-# ---------------------------------------------------------------------------
-
-
 def test_resolve_matches_on_app_id(tmp_path: Path) -> None:
     _write(tmp_path, "firefox.yaml", FIREFOX_DECK)
     _write(tmp_path, "default.yaml", DEFAULT_DECK)
@@ -241,7 +223,6 @@ def test_resolve_matches_on_wm_class_when_app_id_is_none(tmp_path: Path) -> None
 
 
 def test_resolve_matches_identity_case_insensitively(tmp_path: Path) -> None:
-    """Identity matching ignores case — see ``Deck.matches_identity`` (#140)."""
     _write(tmp_path, "firefox.yaml", FIREFOX_DECK)
     _write(tmp_path, "default.yaml", DEFAULT_DECK)
     store = load_decks(tmp_path)
@@ -251,7 +232,6 @@ def test_resolve_matches_identity_case_insensitively(tmp_path: Path) -> None:
 
 
 def test_matches_identity_is_case_insensitive() -> None:
-    """``matches_identity`` compares tokens against identities casefolded."""
     deck = Deck(match=["firefox"])
     assert deck.matches_identity(AppInfo(app_id="Firefox", wm_class=None))
     assert deck.matches_identity(AppInfo(app_id=None, wm_class="FIREFOX"))
@@ -259,19 +239,14 @@ def test_matches_identity_is_case_insensitive() -> None:
 
 
 def test_matches_identity_matches_reverse_dns_short_name() -> None:
-    """A bare token matches its reverse-DNS form — ``konsole`` covers
-    ``org.kde.konsole``, the identity KDE's ``resourceClass`` (and GNOME's
-    ``get_wm_class``) report for Wayland-native windows. Without this,
-    Konsole falls to the default deck on KDE (#133 follow-up field bug)."""
+    """KDE's ``resourceClass`` and GNOME's ``get_wm_class`` report ``org.kde.konsole``
+    for Wayland-native windows."""
     deck = Deck(match=["konsole"])
     assert deck.matches_identity(AppInfo(app_id="org.kde.konsole", wm_class=None))
     assert deck.matches_identity(AppInfo(app_id=None, wm_class="org.kde.konsole"))
 
 
 def test_matches_identity_reverse_dns_does_not_widen_short_token() -> None:
-    """The short-name widening only covers a token that IS the last segment
-    — ``firefox`` never matches an unrelated reverse-DNS id, and a full
-    token still matches only its own exact identity."""
     deck = Deck(match=["firefox"])
     assert not deck.matches_identity(AppInfo(app_id="org.kde.dolphin", wm_class=None))
     assert not deck.matches_identity(AppInfo(app_id=None, wm_class="com.github.firefoxtools"))
@@ -301,7 +276,6 @@ def test_resolve_picks_specific_deck_over_default(tmp_path: Path) -> None:
 
 
 def test_resolve_picks_first_matching_deck_in_load_order(tmp_path: Path) -> None:
-    """When two decks could match the same app, the first loaded wins."""
     body_a = """
 match:
   - firefox
@@ -326,7 +300,6 @@ widgets:
 
     app = AppInfo(app_id="firefox", wm_class="firefox")
     deck = resolve_deck(store, app)
-    # First match wins — deterministic, ordered by file path.
     assert deck.id == "firefox"
     assert deck.widgets[0].id == "a"
 
@@ -336,7 +309,6 @@ def test_resolve_decks_without_match_list_never_resolve(tmp_path: Path) -> None:
     _write(tmp_path, "default.yaml", DEFAULT_DECK)
     store = load_decks(tmp_path)
 
-    # A real app should still fall back to default, not pick the orphan.
     app = AppInfo(app_id="firefox", wm_class="firefox")
     deck = resolve_deck(store, app)
     assert deck is store["default"]
@@ -388,8 +360,6 @@ def test_resolve_title_match_is_case_insensitive(tmp_path: Path) -> None:
 
 
 def test_resolve_title_match_wins_over_generic_app_deck(tmp_path: Path) -> None:
-    """A ``title:`` site deck beats a generic browser deck that also
-    matches, regardless of file load order."""
     # firefox.yaml sorts before youtube.yaml, so without site-priority the
     # generic firefox deck would win first-match-wins.
     _write(tmp_path, "firefox.yaml", FIREFOX_DECK)
@@ -426,16 +396,10 @@ def test_resolve_returns_default_when_app_id_is_unknown(tmp_path: Path) -> None:
     assert deck is store["default"]
 
 
-# ---------------------------------------------------------------------------
-# Deck identity in the DeckMessage
-# ---------------------------------------------------------------------------
-
-
 def test_deck_id_is_first_match_token(tmp_path: Path) -> None:
     _write(tmp_path, "firefox.yaml", FIREFOX_DECK)
     store = load_decks(tmp_path)
     firefox = store["firefox"]
-    # Deck.id is a *content-derived* identity, decoupled from the filename.
     assert firefox.id == "firefox"
 
 
@@ -451,16 +415,13 @@ widgets:
 """
     _write(tmp_path, "code.yaml", body)
     store = load_decks(tmp_path)
-    # The id is the first match token; only one entry is registered.
     assert "code" in store
     assert store["code"].id == "code"
     assert store["code"].match == ["code", "code-insiders"]
 
 
 def test_resolve_id_maps_friendly_names_to_canonical_id(tmp_path: Path) -> None:
-    """The ``?deck=`` demo pin resolves friendly names case-insensitively
-    against id / display_name / match tokens, so ``tilix`` finds the deck
-    whose id is the reverse-DNS token ``com.gexperts.Tilix``."""
+    """Backs the ``?deck=`` demo pin."""
     body = """
 match:
   - com.gexperts.Tilix
@@ -474,19 +435,10 @@ widgets:
     _write(tmp_path, "tilix.yaml", body)
     store = load_decks(tmp_path)
     canonical = "com.gexperts.Tilix"
-    assert store.resolve_id(canonical) == canonical  # exact id
-    assert store.resolve_id("tilix") == canonical  # display_name, case-folded
-    assert store.resolve_id("Tilix") == canonical  # match token
+    assert store.resolve_id(canonical) == canonical
+    assert store.resolve_id("tilix") == canonical
+    assert store.resolve_id("Tilix") == canonical
     assert store.resolve_id("nonexistent") is None
-
-
-# ---------------------------------------------------------------------------
-# Persistent jogstrip flag (T6/issue #12)
-#
-# Each deck may suppress the client's persistent right-side jogstrip with
-# ``jogstrip: false``. Absent, the flag defaults to True so chrome renders
-# the always-on scroll strip by default.
-# ---------------------------------------------------------------------------
 
 
 def test_deck_defaults_jogstrip_enabled_to_true(tmp_path: Path) -> None:
@@ -496,7 +448,6 @@ def test_deck_defaults_jogstrip_enabled_to_true(tmp_path: Path) -> None:
 
 
 def test_widget_color_field_round_trips(tmp_path: Path) -> None:
-    """Optional ``color`` on a widget survives YAML -> Widget -> dump."""
     _write(
         tmp_path,
         "default.yaml",
@@ -515,7 +466,6 @@ widgets:
     store = load_decks(tmp_path)
     widget = store["default"].widgets[0]
     assert widget.color == "#1e3a8a"
-    # And the dumped shape (what the daemon serialises to the client) keeps it.
     assert widget.model_dump()["color"] == "#1e3a8a"
 
 
@@ -541,20 +491,8 @@ widgets:
     assert store["default"].jogstrip is False
 
 
-# ---------------------------------------------------------------------------
-# Chrome app badge (issue #41 / ADR-0007)
-#
-# A deck may carry top-level presentation attributes the daemon relays
-# opaquely to the client for the bottom-chrome app badge: a ``theme``
-# CSS colour, an ``icon`` (the same ``{source, name}`` dispatch widgets
-# use), and a ``display_name`` shown in place of the raw match token.
-# All three are optional and default to ``None``; the daemon never
-# interprets them, exactly like per-widget presentation (ADR-0006).
-# ---------------------------------------------------------------------------
-
-
+# Badge fields are relayed to the client opaquely; the daemon never interprets them (ADR-0006/0007).
 def test_deck_defaults_app_badge_fields_to_none(tmp_path: Path) -> None:
-    """Omitted badge fields round-trip as ``None``."""
     _write(tmp_path, "default.yaml", DEFAULT_DECK)
     store = load_decks(tmp_path)
     deck = store["default"]
@@ -564,7 +502,6 @@ def test_deck_defaults_app_badge_fields_to_none(tmp_path: Path) -> None:
 
 
 def test_deck_round_trips_app_badge_fields(tmp_path: Path) -> None:
-    """All three badge fields survive YAML -> Deck -> dump."""
     body = """
 match:
   - firefox
@@ -586,7 +523,6 @@ widgets:
     assert deck.icon is not None
     assert deck.icon.source == "simple-icons"
     assert deck.icon.name == "firefox"
-    # The dumped shape (what the daemon serialises to the client) keeps each.
     dumped = deck.model_dump()
     assert dumped["display_name"] == "Mozilla Firefox"
     assert dumped["theme"] == "#ff7139"
@@ -594,10 +530,6 @@ widgets:
 
 
 def test_deck_icon_validates_source_and_name_non_empty(tmp_path: Path) -> None:
-    """The top-level ``icon`` reuses the widget ``Icon`` schema: empty
-    ``source`` / ``name`` is a schema violation, surfacing as SystemExit
-    so a bad deck file is reported at load time (consistent with
-    every other invalid-deck case)."""
     body = """
 match:
   - firefox
@@ -614,8 +546,6 @@ widgets:
 
 
 def test_deck_rejects_unknown_top_level_field(tmp_path: Path) -> None:
-    """``extra="forbid"`` keeps the schema open for the sanctioned
-    chrome fields and rejects typos like ``themes`` or ``displayname``."""
     body = """
 match:
   - default
@@ -630,7 +560,6 @@ widgets:
 
 
 def test_action_terminal_true_parses(tmp_path: Path) -> None:
-    """``terminal: true`` opens the auto-detected emulator and loads fine."""
     body = """
 match:
   - default
@@ -646,8 +575,6 @@ widgets:
 
 
 def test_action_terminal_string_rejected_with_guidance(tmp_path: Path) -> None:
-    """A command string on ``terminal`` is a load error that points the user
-    at ``terminal: true`` or a ``shell:`` action (issue: shell/terminal split)."""
     body = """
 match:
   - default
@@ -665,17 +592,7 @@ widgets:
     assert 'shell: "tilix"' in msg
 
 
-# ---------------------------------------------------------------------------
-# Structured load errors (issue #64)
-#
-# The raw pydantic dump is precise but machine-shaped. The client needs the
-# deck name and the offending widget in plain language so its error surface
-# can explain what broke instead of pasting a traceback.
-# ---------------------------------------------------------------------------
-
-
 def test_deck_load_error_names_deck_and_widget(tmp_path: Path) -> None:
-    """A widget field error surfaces the deck name and the widget id."""
     body = """
 match:
   - firefox
@@ -698,7 +615,6 @@ widgets:
 
 
 def test_deck_load_error_names_deck_from_display_name(tmp_path: Path) -> None:
-    """When the authored ``id`` is absent, the display name is used."""
     body = """
 match:
   - firefox
@@ -717,8 +633,7 @@ widgets:
 
 
 def test_deck_load_error_finds_duplicate_widget_id(tmp_path: Path) -> None:
-    """The model-level duplicate-id error has no ``loc``; the id still
-    comes out so the UI can name the culprit."""
+    """The model-level duplicate-id error has no ``loc`` to read the id from."""
     body = """
 match:
   - default
@@ -735,9 +650,7 @@ widgets:
 
 
 def test_yaml_syntax_error_is_a_structured_load_error(tmp_path: Path) -> None:
-    """A malformed YAML document used to escape as a bare yaml error and
-    silently keep the last-good deck live (issue #64). It now surfaces as
-    a ``DeckLoadError`` so the client shows something."""
+    """Otherwise a YAML error silently keeps the last-good deck live."""
     _write(tmp_path, "default.yaml", "match: [default\nwidgets: []\n")
     with pytest.raises(DeckLoadError) as exc:
         load_decks(tmp_path)
@@ -745,18 +658,9 @@ def test_yaml_syntax_error_is_a_structured_load_error(tmp_path: Path) -> None:
     assert exc.value.widget is None
 
 
-# ---------------------------------------------------------------------------
-# Platform overlay
-#
-# The daemon accepts an optional ``overlay_dir`` next to the base decks
-# dir. Overlay entries load first so they shadow base entries with the
-# same id; this is the "platform overrides shared" semantic.
-# ---------------------------------------------------------------------------
-
-
+# Overlay entries load first, so they shadow same-id base entries.
 def test_overlay_dir_is_optional(tmp_path: Path) -> None:
     _write(tmp_path, "default.yaml", DEFAULT_DECK)
-    # No overlay_dir arg at all -> unchanged single-dir behavior.
     store = load_decks(tmp_path)
     assert "default" in store
 
@@ -773,7 +677,7 @@ def test_overlay_replaces_same_id_base_entry(tmp_path: Path) -> None:
     overlay = tmp_path / "overlay"
     base.mkdir()
     overlay.mkdir()
-    _write(base, "firefox.yaml", FIREFOX_DECK)  # id=firefox, key=alt+Left
+    _write(base, "firefox.yaml", FIREFOX_DECK)
     _write(
         overlay,
         "firefox.yaml",
@@ -792,22 +696,16 @@ widgets:
 
     store = load_decks(base, overlay)
     firefox_decks = [l for l in store.decks if l.id == "firefox"]
-    # Overlay replaces base entirely -- no duplicate id left in the store.
     assert len(firefox_decks) == 1
-    # And it's the overlay's action that survives.
     assert firefox_decks[0].widgets[0].action.key == "super+t"
 
 
 def test_overlay_wins_on_match_conflict_with_different_filename(tmp_path: Path) -> None:
-    """When an overlay entry matches the same app as a base entry but has
-    a different filename (so different ``id``), first-match-wins within
-    the combined list resolves it: overlay entries load first, so the
-    overlay wins."""
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
     overlay.mkdir()
-    _write(base, "firefox.yaml", FIREFOX_DECK)  # id=firefox, match=[firefox]
+    _write(base, "firefox.yaml", FIREFOX_DECK)
     _write(
         overlay,
         "macos-firefox.yaml",
@@ -830,7 +728,6 @@ widgets:
 
 
 def test_overlay_can_add_new_decks(tmp_path: Path) -> None:
-    """An overlay file for an app the base doesn't cover is additive."""
     base = tmp_path / "base"
     overlay = tmp_path / "overlay"
     base.mkdir()
@@ -852,17 +749,7 @@ widgets:
     assert "default" in store
 
 
-# ---------------------------------------------------------------------------
-# Overlay directory discovery (__main__._overlay_dir_for)
-#
-# The daemon auto-discovers ``<decks-dir>.<platform-suffix>`` next to
-# the base dir. The suffix is ``macos`` on Darwin, ``linux`` elsewhere.
-# Pure path math, tested by monkeypatching sys.platform.
-# ---------------------------------------------------------------------------
-
-
 def test_overlay_dir_for_darwin(monkeypatch, tmp_path: Path) -> None:
-    """On macOS the overlay path is ``<decks>.macos``."""
     monkeypatch.setattr("deckd.__main__.sys.platform", "darwin")
     from deckd.__main__ import _overlay_dir_for
 
@@ -871,7 +758,6 @@ def test_overlay_dir_for_darwin(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_overlay_dir_for_linux(monkeypatch, tmp_path: Path) -> None:
-    """On Linux (or any non-darwin sys.platform) the suffix is ``linux``."""
     monkeypatch.setattr("deckd.__main__.sys.platform", "linux")
     from deckd.__main__ import _overlay_dir_for
 
@@ -880,8 +766,6 @@ def test_overlay_dir_for_linux(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_overlay_dir_for_unknown_platform_defaults_to_linux(monkeypatch, tmp_path: Path) -> None:
-    """An unmapped sys.platform (e.g. ``freebsd``) falls back to ``linux``
-    suffix -- unknown platforms behave like Linux for overlay purposes."""
     monkeypatch.setattr("deckd.__main__.sys.platform", "freebsd")
     from deckd.__main__ import _overlay_dir_for
 
@@ -890,9 +774,6 @@ def test_overlay_dir_for_unknown_platform_defaults_to_linux(monkeypatch, tmp_pat
 
 
 def test_overlay_dir_preserves_arbitrary_base_name(monkeypatch, tmp_path: Path) -> None:
-    """The base dir can be named anything; only ``<name>.<suffix>`` is
-    computed. Useful for users who keep their decks in
-    ``~/.config/deckd/decks`` or similar."""
     monkeypatch.setattr("deckd.__main__.sys.platform", "darwin")
     from deckd.__main__ import _overlay_dir_for
 
@@ -901,16 +782,7 @@ def test_overlay_dir_preserves_arbitrary_base_name(monkeypatch, tmp_path: Path) 
     assert _overlay_dir_for(base) == base.parent / "deckd-decks.macos"
 
 
-# ---------------------------------------------------------------------------
-# Smoke test: the real shipping decks must actually load.
-#
-# The server behaviour tests run against a stable fixture deck dir
-# (tests/fixtures/decks) so they don't break when the user edits their
-# personal decks. This test is the counterweight — it loads the real
-# ``decks/`` dir so a broken shipping deck is still caught somewhere.
-# ---------------------------------------------------------------------------
-
-
+# Server tests use tests/fixtures/decks; this is what catches a broken shipping deck.
 REPO_DECKS_DIR = Path(__file__).parent.parent / "decks"
 
 
@@ -1007,9 +879,8 @@ def test_shipping_gimp_deck_claims_every_gimp_identity(
 
 
 def test_gimp_deck_serves_macos_without_a_copy() -> None:
-    # GIMP binds <Primary> to Ctrl on Linux and Cmd on macOS, which is what
-    # primary+ sends (#251), so one deck covers both. A raw ctrl+ or super+
-    # here would be wrong on one of the two.
+    # GIMP binds <Primary> to Ctrl on Linux and Cmd on macOS, matching primary+,
+    # so one deck covers both.
     deck = load_deck(REPO_DECKS_DIR / "gimp.yaml")
     keys = [w.action.key for w in deck.widgets if w.action and w.action.key]
     assert any(k.startswith("primary+") for k in keys)
@@ -1039,13 +910,7 @@ def test_shipping_apple_tv_deck_ignores_articles_about_apple_tv() -> None:
     assert resolve_deck(store, app).display_name != "Apple TV"
 
 
-# ---------------------------------------------------------------------------
-# url: action primitive
-# ---------------------------------------------------------------------------
-
-
 def test_action_url_parses(tmp_path: Path) -> None:
-    """A url: action loads without error."""
     body = """
 match:
   - default
@@ -1061,7 +926,6 @@ widgets:
 
 
 def test_action_url_rejects_unknown_scheme(tmp_path: Path) -> None:
-    """A non-http/https/file URL is a load-time error."""
     body = """
 match:
   - default
@@ -1077,7 +941,6 @@ widgets:
 
 
 def test_action_url_accepts_file_scheme(tmp_path: Path) -> None:
-    """file:// URLs are accepted."""
     body = """
 match:
   - default
@@ -1092,13 +955,7 @@ widgets:
     assert store.default().widgets[0].action.url == "file:///tmp/test.html"
 
 
-# ---------------------------------------------------------------------------
-# text: action primitive
-# ---------------------------------------------------------------------------
-
-
 def test_action_text_simulate_mode_parses(tmp_path: Path) -> None:
-    """A text: action with text_mode: simulate loads without error."""
     body = """
 match:
   - default
@@ -1117,7 +974,6 @@ widgets:
 
 
 def test_action_text_paste_mode_parses(tmp_path: Path) -> None:
-    """A text: action with text_mode: paste loads without error."""
     body = """
 match:
   - default
@@ -1137,7 +993,7 @@ widgets:
 
 
 def test_action_text_defaults_to_simulate(tmp_path: Path) -> None:
-    """When text_mode is omitted, it defaults to None (treated as simulate)."""
+    """``None`` is treated as simulate."""
     body = """
 match:
   - default
@@ -1155,7 +1011,6 @@ widgets:
 
 
 def test_action_text_rejects_empty_string(tmp_path: Path) -> None:
-    """An empty text value is a load-time error."""
     body = """
 match:
   - default

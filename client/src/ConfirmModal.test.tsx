@@ -29,7 +29,6 @@ describe("ConfirmModal", () => {
     );
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText(/Confirm action\?/)).toBeTruthy();
-    // Body shows the widget label in bold.
     expect(screen.getByText(/Remove all/).tagName).toBe("STRONG");
     expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -109,7 +108,6 @@ describe("ConfirmModal", () => {
         onCancel={onCancel}
       />,
     );
-    // The Confirm button receives focus on mount.
     const confirmBtn = screen.getByRole("button", { name: "Confirm" });
     expect(document.activeElement).toBe(confirmBtn);
     fireEvent.click(confirmBtn);

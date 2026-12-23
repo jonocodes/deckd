@@ -1,10 +1,3 @@
-/** Reconnect telemetry on the socket hook (issue #64).
- *
- * The App renders the reconnecting overlay from facts the hook owns:
- * the attempt counter, the last error, and whether the user cancelled the
- * auto-retry loop. These tests drive a stub WebSocket so those facts can
- * be asserted without a daemon.
- */
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDeckdSocket } from "./socket";
@@ -157,9 +150,8 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
   });
 
   it("a new connection resets health to empty before the daemon's replay", async () => {
-    // A healthy daemon sends no ``health`` frame on connect, so an issue
-    // that cleared while we were disconnected (e.g. the user quit and
-    // reopened deckd.app after granting) must not leave a stale banner.
+    // A healthy daemon sends no ``health`` frame on connect, so an issue that
+    // cleared while disconnected must not leave a stale banner.
     const onHealth = vi.fn();
     renderHook(() =>
       useDeckdSocket(noop, noop, noop, undefined, undefined, undefined, undefined, undefined, onHealth),

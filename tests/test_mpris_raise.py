@@ -1,12 +1,5 @@
-"""Bring a now-playing player to the front, end to end (issue #233).
-
-The pure matching rules live in ``tests/test_player_raise.py``; this file
-covers the server: the order it tries (deckd's window raise → MPRIS
-``Raise`` → refuse), the locked-screen refusal, both entry points (the
-websocket ``media_command`` and ``POST /mpris/<row>/command``), and the
-``can_raise`` flag every MPRIS ``media_state`` frame carries so the
-client can hide the button.
-"""
+"""Server side of raising a now-playing player; the matching rules are in
+``test_player_raise.py``."""
 from __future__ import annotations
 
 import asyncio
@@ -34,8 +27,6 @@ widgets:
 
 
 class _WindowBackend:
-    """Focus-backend double with the running-windows raise surface."""
-
     def __init__(
         self,
         *,
@@ -96,11 +87,6 @@ def _server(tmp_path: Path, *, focus_backend: Any = None, windows: list[WindowIn
     return server, mpris
 
 
-# ---------------------------------------------------------------------------
-# Order: window → MPRIS Raise → refuse
-# ---------------------------------------------------------------------------
-
-
 async def test_a_matching_window_is_raised_through_deckd(tmp_path: Path) -> None:
     focus = _WindowBackend()
     server, mpris = _server(tmp_path, focus_backend=focus, windows=[_window("w1", "vlc")])
@@ -120,8 +106,7 @@ async def test_mpris_raise_when_no_window_matches_and_can_raise(tmp_path: Path) 
 
 
 async def test_mpris_raise_when_the_backend_cannot_raise_windows(tmp_path: Path) -> None:
-    """X11 / macOS / headless: no ``raise_window`` capability, so even a
-    window in a stale snapshot is ignored."""
+    """X11 / macOS / headless: a window in a stale snapshot is ignored."""
     focus = _WindowBackend(capabilities=frozenset({"watch_active_app"}))
     server, mpris = _server(
         tmp_path, focus_backend=focus, windows=[_window("w2", "rhythmbox")]
@@ -176,11 +161,6 @@ async def test_an_unknown_row_is_a_vanished_player(tmp_path: Path) -> None:
     assert excinfo.value.message == "player disappeared"
 
 
-# ---------------------------------------------------------------------------
-# can_raise on the wire
-# ---------------------------------------------------------------------------
-
-
 async def test_media_state_can_raise_reflects_the_plan(tmp_path: Path) -> None:
     focus = _WindowBackend()
     server, _ = _server(tmp_path, focus_backend=focus, windows=[_window("w1", "vlc")])
@@ -192,7 +172,6 @@ async def test_media_state_can_raise_reflects_the_plan(tmp_path: Path) -> None:
     assert rhythmbox is not None and rhythmbox.can_raise is True  # CanRaise
     assert spotify is not None and spotify.can_raise is False  # neither
 
-    # The VLC window closes: the next frame says it can't be raised.
     server._last_running_windows = []
     vlc = await server._mpris_row_state("vlc")
     assert vlc is not None and vlc.can_raise is False
@@ -221,11 +200,6 @@ async def test_snapshot_frames_carry_can_raise(tmp_path: Path) -> None:
         assert spotify["can_raise"] is False
     finally:
         await ts.close()
-
-
-# ---------------------------------------------------------------------------
-# Websocket entry point + the lock gate
-# ---------------------------------------------------------------------------
 
 
 async def test_websocket_raise_command(tmp_path: Path) -> None:
@@ -287,8 +261,7 @@ async def test_websocket_raise_is_refused_while_locked(tmp_path: Path) -> None:
 
 
 async def test_other_mpris_commands_are_not_lock_gated(tmp_path: Path) -> None:
-    """Only the raise needs the desktop; play / pause keep working from a
-    locked screen, as before."""
+    """Only the raise needs the desktop."""
     server, mpris = _server(tmp_path)
     server._session_locked = True
     ts = TestServer(server.app, host="127.0.0.1")
@@ -309,8 +282,7 @@ async def test_other_mpris_commands_are_not_lock_gated(tmp_path: Path) -> None:
 
 
 async def test_raise_on_a_non_mpris_id_is_ignored(tmp_path: Path) -> None:
-    """``raise`` means nothing for the VLC media widget; it must not reach
-    the VLC HTTP client (or tear down the session)."""
+    """It must not reach the VLC HTTP client (or tear down the session)."""
     focus = _WindowBackend()
     server, mpris = _server(tmp_path, focus_backend=focus, windows=[_window("w1", "vlc")])
     ts = TestServer(server.app, host="127.0.0.1")
@@ -330,11 +302,6 @@ async def test_raise_on_a_non_mpris_id_is_ignored(tmp_path: Path) -> None:
         assert mpris.commands == [("vlc", "play-pause")]
     finally:
         await ts.close()
-
-
-# ---------------------------------------------------------------------------
-# REST entry point
-# ---------------------------------------------------------------------------
 
 
 async def _post(port: int, row: str, command: str) -> tuple[int, dict]:
@@ -383,8 +350,7 @@ async def test_rest_raise_is_refused_while_locked(tmp_path: Path) -> None:
 
 
 async def test_players_endpoint_reports_the_raise_path(tmp_path: Path) -> None:
-    """``GET /mpris/players`` says how each player would be raised — the
-    quickest check when a hand-test raise does nothing."""
+    """The quickest check when a hand-test raise does nothing."""
     focus = _WindowBackend()
     server, _ = _server(tmp_path, focus_backend=focus, windows=[_window("w1", "vlc")])
     ts = TestServer(server.app, host="127.0.0.1")

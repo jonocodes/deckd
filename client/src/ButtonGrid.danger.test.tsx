@@ -32,7 +32,6 @@ describe("ButtonGrid danger affordance", () => {
     const btn = screen.getByRole("button", { name: "Delete" });
     expect(btn.className).toContain("cell-danger");
     expect(btn.getAttribute("data-confirm-dangerous")).toBe("true");
-    // The warning badge lives inside the button as a small marker.
     const badge = btn.querySelector(".cell-danger-badge");
     expect(badge).not.toBeNull();
   });

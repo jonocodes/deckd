@@ -1,27 +1,7 @@
-"""Generate client/src/protocol.generated.ts from daemon/deckd/protocol.py (#76).
+"""Generate client/src/protocol.generated.ts from daemon/deckd/protocol.py.
 
-The Python module is the single authoritative source for the WebSocket
-wire-protocol. This script reads its AST (no runtime imports — the
-daemon's deps aren't safe to pull into a plain ``python`` invocation)
-and emits a TypeScript file with:
-
-- one ``export type Foo = { ... }`` per Pydantic ``BaseModel`` subclass,
-  with the class docstring lifted to JSDoc;
-- ``Literal[...]`` Python types translated to literal unions in TS;
-- ``X | None`` Python types translated to ``X | null`` in TS;
-- ``list[X]`` translated to ``X[]``;
-- module-level constants (``WINDOWS_VIEW_ID`` etc.) emitted as
-  ``export const``;
-- the two ``Annotated[Union[...], Field(discriminator="type")]`` aliases
-  (``ServerMessage``, ``ClientMessage``) emitted as discriminated unions.
-
-Run by hand when you change the protocol:
-
-    python scripts/codegen_protocol_ts.py --out client/src/protocol.generated.ts
-    just check-protocol    # diffs the generated file against the checked-in one
-    just gen-protocol     # regenerates and writes the file in place
-
-The drift guard lives in tests/test_protocol_ts_drift.py.
+Reads the AST rather than importing the module: the daemon's deps aren't safe
+to pull into a plain ``python`` invocation.
 """
 from __future__ import annotations
 
@@ -53,9 +33,6 @@ def _read_source() -> str:
 
 
 def _module(tree: ast.Module) -> list[ast.stmt]:
-    """Skip the ``from __future__ import annotations`` line — it's
-    irrelevant to the generated artifact — and return the rest in
-    order. The emitter walks this list top-to-bottom."""
     return [
         stmt
         for stmt in tree.body
@@ -67,9 +44,6 @@ def _module(tree: ast.Module) -> list[ast.stmt]:
 
 
 def _docstring(stmt: ast.stmt) -> str | None:
-    """Pull the class/module-level docstring. ``ast.get_docstring`` would
-    work too, but going through the AST node directly makes the emitter
-    explicit about which constructs carry prose."""
     if not isinstance(stmt, (ast.ClassDef, ast.Module)):
         return None
     if not stmt.body:
@@ -83,8 +57,6 @@ def _docstring(stmt: ast.stmt) -> str | None:
 
 
 def _emit_jsdoc(text: str, indent: str) -> str:
-    """Convert a Python docstring to a JSDoc block. Indent applies to
-    continuation lines so the block lines up under its anchor."""
     lines = text.splitlines() or [""]
     out = [f"{indent}/**"]
     for line in lines:
@@ -97,22 +69,14 @@ def _emit_jsdoc(text: str, indent: str) -> str:
 
 
 def _annotation_to_ts(node: ast.AST | None) -> str:
-    """Translate a Python type annotation AST to its TS counterpart.
-    Limited to the subset the wire protocol actually uses — Literals,
-    Optional/Union, list, dict, builtin scalars. Anything else falls
-    back to ``unknown`` so the drift guard trips and a human decides
-    how to widen the emitter."""
+    """Unsupported shapes fall back to ``unknown`` so the drift guard trips
+    and a human decides how to widen the emitter."""
     if node is None:
         return "unknown"
     if isinstance(node, ast.Name):
-        # Bare names are primitive types or self-refs we don't model.
-        # ``dict`` shows up as ``list[dict]`` / ``dict`` in the protocol —
-        # it's an opaque blob from the wire's perspective. ``Icon`` lives
-        # in the decks layer (ADR-0006: the daemon relays it opaquely);
-        # the consumer file (``client/src/protocol.ts``) declares the
-        # real shape — the generated file carries the wire types only
-        # and treats icon refs as a Record. The consumer redeclares the
-        # shape where it matters (Widget, etc.).
+        # ``dict`` is an opaque blob on the wire. ``Icon`` is relayed
+        # opaquely too (ADR-0006); client/src/protocol.ts redeclares its
+        # real shape where it matters.
         mapping = {
             "str": "string",
             "int": "number",
@@ -123,12 +87,8 @@ def _annotation_to_ts(node: ast.AST | None) -> str:
         }
         return mapping.get(node.id, node.id)
     if isinstance(node, ast.Constant):
-        # ``Literal["x"]`` shows up as a bare Constant.
         return json.dumps(node.value)
     if isinstance(node, ast.Subscript):
-        # ``list[X]``, ``dict[K, V]``, ``Literal[a, b, ...]``,
-        # ``Optional[X]`` (Union[X, None]), ``Union[A, B]``,
-        # ``tuple[A, ...]`` (treated as a typed list).
         slc = node.slice
         base = ast.unparse(node.value) if hasattr(ast, "unparse") else _name_fallback(node.value)
         if base == "list":
@@ -151,7 +111,6 @@ def _annotation_to_ts(node: ast.AST | None) -> str:
             return "unknown[]"
         return f"unknown /* unparsed: {base} */"
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        # PEP 604 ``X | Y`` unions.
         return " | ".join(_annotation_to_ts(elt) for elt in [node.left, node.right])
     if isinstance(node, ast.Tuple):
         return " | ".join(_annotation_to_ts(elt) for elt in node.elts)
@@ -159,7 +118,6 @@ def _annotation_to_ts(node: ast.AST | None) -> str:
 
 
 def _name_fallback(node: ast.AST) -> str:
-    """Last-resort renderer for ``ast.unparse``-less Python builds."""
     if isinstance(node, ast.Name):
         return node.id
     if isinstance(node, ast.Attribute):
@@ -171,10 +129,6 @@ def _name_fallback(node: ast.AST) -> str:
 
 
 def _field_constraints(field: ast.AnnAssign) -> str:
-    """Lift Pydantic ``Field(ge=…, le=…, min_length=…, …)`` keyword
-    arguments into a short JSDoc hint so the TS consumer can validate
-    at runtime if it wants. We only render the constraints we actually
-    use in the protocol — keep the rule narrow."""
     if field.value is None or not isinstance(field.value, ast.Call):
         return ""
     hints: list[str] = []
@@ -195,9 +149,6 @@ def _literal(node: ast.AST):
 
 
 def _emit_class(cls: ast.ClassDef) -> str:
-    """Render a Pydantic model as a TS interface. The annotation type
-    on each field drives the TS shape; the default value (if any) marks
-    the field optional."""
     out: list[str] = []
     doc = _docstring(cls)
     if doc:
@@ -207,24 +158,15 @@ def _emit_class(cls: ast.ClassDef) -> str:
     for stmt in fields:
         field_name = stmt.target.id
         ts_type = _annotation_to_ts(stmt.annotation)
-        # Pydantic: ``field: Type = "value"`` is a default;
-        # ``field: Type = Field(...)`` is a constraint marker that
-        # may also carry a default via ``default=`` kwarg. Distinguish
-        # by inspecting the AST so:
-        #   - ``field: Type = "literal"`` → has default
-        #   - ``field: Type = Field(constraint=...)`` → no default (required)
-        #   - ``field: Type = Field(default=None, ...)`` → has default (optional)
+        # ``= Field(...)`` only counts as a default when it passes ``default=``.
         has_default = stmt.value is not None
         if isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name) and stmt.value.func.id == "Field":
             has_default = any(
                 kw.arg == "default" and kw.value is not None
                 for kw in stmt.value.keywords
             )
-        # A field with a default value (Python ``= ...``) is optional on
-        # the wire — the daemon may omit it. Emit ``?`` regardless of
-        # whether the type is nullable; the daemon treats absent and
-        # ``None`` interchangeably for nullable fields, so the TS shape
-        # accepts both forms.
+        # Defaulted fields may be omitted on the wire, so emit ``?`` even
+        # when nullable: the daemon treats absent and ``None`` alike.
         optional = has_default
         constraints = _field_constraints(stmt)
         doc_parts = [
@@ -244,14 +186,8 @@ def _emit_class(cls: ast.ClassDef) -> str:
 
 
 def _leading_comment(stmt: ast.AnnAssign) -> str | None:
-    """The ``#`` comment block directly above a field annotation.
-
-    ``ast`` doesn't carry comments, so we re-read the source. protocol.py
-    writes a field's prose as a comment block *above* the field, so walk
-    upward from the line before the annotation and collect contiguous
-    comment lines; the first non-comment line (the previous field, a
-    blank separator, ``model_config``, the docstring) ends the block.
-    Sphinx-style ``#:`` markers are stripped along with the ``#``."""
+    """The ``#`` comment block directly above a field annotation (``ast``
+    drops comments, so this re-reads the source)."""
     lines = _source_lines
     if lines is None:
         return None
@@ -273,16 +209,11 @@ def _leading_comment(stmt: ast.AnnAssign) -> str | None:
     return "\n".join(collected) if collected else None
 
 
-# Populated by ``generate()`` so ``_leading_comment`` can index into
-# the source without re-reading it on every call.
+# Set by ``generate()``.
 _source_lines: list[str] | None = None
 
 
 def _emit_const(stmt: ast.AnnAssign | ast.Assign) -> str | None:
-    """A module-level ``NAME = "value"`` becomes ``export const NAME = "value";``.
-    Works for both ``NAME: str = "value"`` (``AnnAssign``) and bare
-    ``NAME = "value"`` (``Assign``) — the protocol uses the latter for
-    the view-id constants."""
     if not isinstance(stmt, (ast.AnnAssign, ast.Assign)):
         return None
     if isinstance(stmt, ast.Assign):
@@ -301,12 +232,8 @@ def _emit_const(stmt: ast.AnnAssign | ast.Assign) -> str | None:
 
 
 def _emit_union_alias(stmt: ast.AnnAssign | ast.Assign) -> str | None:
-    """``ServerMessage`` and ``ClientMessage`` are
-    ``Annotated[Union[...], Field(discriminator="type")]`` (with
-    ``from __future__ import annotations``) or, in plain-``ast`` form,
-    a bare ``Assign`` whose value is the Annotated expression.
-    Render the inner Union as a TS union of the member types — the
-    discriminant is implicit (``type`` field on each)."""
+    """``Annotated[Union[...], Field(discriminator="type")]`` becomes a plain
+    TS union; the ``type`` field on each member is the discriminant."""
     if isinstance(stmt, ast.Assign):
         if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
             return None
@@ -332,9 +259,6 @@ def _emit_union_alias(stmt: ast.AnnAssign | ast.Assign) -> str | None:
 
 
 def _unwrap_annotated(node: ast.Subscript) -> ast.AST:
-    """``Annotated[X, Y]`` arrives as a Subscript whose value is the
-    Name ``Annotated`` and whose slice is a Tuple ``(X, Y)``. Return
-    the first element (the inner annotation)."""
     if not isinstance(node.slice, ast.Tuple):
         return node
     return node.slice.elts[0]
@@ -362,9 +286,6 @@ def generate() -> str:
                 chunks.append(union)
                 chunks.append("")
                 continue
-        # Ignore imports, the Annotated type alias, and bare
-        # ``MprisCommandRequest`` is a BaseModel subclass so it falls
-        # into the class branch above.
     return "\n".join(chunks).rstrip() + "\n"
 
 
@@ -391,7 +312,6 @@ def main() -> int:
         existing = args.out.read_text()
         if existing == out:
             return 0
-        # Compute a unified diff so the operator sees exactly what drifted.
         import difflib
         diff = difflib.unified_diff(
             existing.splitlines(keepends=True),

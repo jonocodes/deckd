@@ -1,12 +1,4 @@
-"""Tests for ``deckd.platform_macos._build_keystroke_script``.
-
-This is the pure-Python translation that turns an evdev keycode list
-(modifiers + main key) into a one-line AppleScript. The actual
-``osascript`` call is fire-and-forget so we can't integration-test it
-cleanly; the string output is what we assert on.
-
-Runs on any platform -- the function doesn't import Quartz / osascript.
-"""
+"""Runs on any platform: Quartz, AppKit and Accessibility are faked."""
 from __future__ import annotations
 
 import logging
@@ -26,11 +18,6 @@ from deckd.platform_macos import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Printables: keystroke "<char>"
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "combo,expected",
     [
@@ -44,20 +31,10 @@ from deckd.platform_macos import (
     ],
 )
 def test_printable_char_emits_keystroke_literal(combo: str, expected: str) -> None:
-    """Single-character printables go out as ``keystroke "<char>"`` --
-    locale-correct, no HID-code lookup needed. This is the path that
-    fixed the ``super+[`` shortcut regression."""
     assert _build_keystroke_script(parse_key_combo(combo)) == expected
 
 
-# ---------------------------------------------------------------------------
-# Combos: using {<modifier> down}
-# ---------------------------------------------------------------------------
-
-
 def test_super_modifier_maps_to_command() -> None:
-    """``super`` is the Mac "Command" key -- the modifier clause uses
-    ``command down``."""
     script = _build_keystroke_script(parse_key_combo("super+t"))
     assert script == (
         'tell application "System Events" to keystroke "t" '
@@ -74,21 +51,17 @@ def test_ctrl_maps_to_control() -> None:
 def test_alt_maps_to_option() -> None:
     script = _build_keystroke_script(parse_key_combo("alt+Tab"))
     assert 'using {option down}' in script
-    assert "key code 48" in script  # Tab's HID code
+    assert "key code 48" in script  # Tab
 
 
 def test_meta_and_super_both_become_command() -> None:
-    """``meta`` is an alias for ``super`` on Linux; both should yield
-    ``command down`` on macOS."""
+    """``meta`` is an alias for ``super`` on Linux."""
     a = _build_keystroke_script(parse_key_combo("super+a"))
     b = _build_keystroke_script(parse_key_combo("meta+a"))
     assert a == b
 
 
 def test_multiple_modifiers_combine_in_order() -> None:
-    """Modifiers are emitted in the order they appear in the input --
-    the wire protocol always puts them first so the test combo matches
-    the canonical order, but the clause should still emit all of them."""
     script = _build_keystroke_script(parse_key_combo("ctrl+shift+Right"))
     assert script == (
         'tell application "System Events" to key code 124 '
@@ -97,9 +70,7 @@ def test_multiple_modifiers_combine_in_order() -> None:
 
 
 def test_super_plus_bracket_uses_key_code() -> None:
-    """``super+[`` now uses ``key code 33`` instead of ``keystroke "["``
-    for layout-independent key injection. The keystroke path broke on
-    non-US keyboard layouts where ``[`` requires Option."""
+    """``keystroke "["`` broke on non-US layouts where ``[`` needs Option."""
     script = _build_keystroke_script(parse_key_combo("super+["))
     assert script == (
         'tell application "System Events" to key code 33 '
@@ -107,13 +78,7 @@ def test_super_plus_bracket_uses_key_code() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Non-printables: key code <HID>
-# ---------------------------------------------------------------------------
-
-
 def test_function_key_uses_hid_code() -> None:
-    """F1 -> key code 122 (HID usage ID); no modifiers."""
     assert _build_keystroke_script(parse_key_combo("F1")) == (
         'tell application "System Events" to key code 122'
     )
@@ -131,46 +96,24 @@ def test_return_uses_hid_code() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Failure modes
-# ---------------------------------------------------------------------------
-
-
 def test_empty_keycodes_returns_none() -> None:
-    """An empty list (e.g. parsed combo with no known keys) yields
-    None -- the sink logs and skips rather than emitting ``key code``
-    with nothing."""
     assert _build_keystroke_script([]) is None
 
 
 def test_unknown_keycode_returns_none() -> None:
-    """A keycode not in either forward table is untranslatable; the
-    sink logs and skips rather than crashing."""
     assert _build_keystroke_script([29, 999]) is None
 
 
 def test_unknown_main_key_returns_none() -> None:
-    """If the main key isn't printable AND isn't in the HID map, we
-    bail out -- we don't want to emit garbage key codes."""
-    # ``foo`` is not in MODIFIER_MAP or _SINGLE_KEY_MAP.
     assert _build_keystroke_script([20, 9999]) is None
 
 
 def test_only_modifiers_returns_none() -> None:
-    """A combo that ends up modifier-only (e.g. a parse that lost the
-    main key) returns None -- the sink shouldn't emit ``keystroke``
-    with no character."""
-    # Pass a keycode that's only in MODIFIER_MAP, twice.
+    # 29 is left ctrl.
     assert _build_keystroke_script([29, 29]) is None
 
 
-# ---------------------------------------------------------------------------
-# Window enumeration
-# ---------------------------------------------------------------------------
-
-
 def test_cg_window_payload_maps_to_window_info() -> None:
-    """CGWindowList's standard-window fields map to the shared wire shape."""
     assert _window_info_from_cg_payload(
         {
             "kCGWindowNumber": 42,
@@ -205,11 +148,6 @@ def test_mac_focus_backend_advertises_window_surfaces() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# CGWindowList standard-window filter
-# ---------------------------------------------------------------------------
-
-
 def _cg_window(number, pid, layer=0, owner="App", title="w"):
     return {
         "kCGWindowNumber": number,
@@ -221,34 +159,23 @@ def _cg_window(number, pid, layer=0, owner="App", title="w"):
 
 
 def test_is_standard_cg_window_accepts_normal_window() -> None:
-    """A layer-0 window owned by a real PID is a user window the
-    switcher should list."""
     assert _is_standard_cg_window(_cg_window(42, 4242))
 
 
 @pytest.mark.parametrize(
     "payload,reason",
     [
-        # Desktop / menu-bar / dock overlays live on non-zero layers;
-        # filtering them keeps the switcher list to user windows.
+        # Desktop / menu-bar / dock overlays live on non-zero layers.
         (_cg_window(7, 4242, layer=2147483631), "non-zero layer"),
-        # Window numbers must be int (a malformed payload shouldn't crash);
-        # CGWindowList always yields ints so a non-int is a corrupt entry.
         ({"kCGWindowLayer": 0, "kCGWindowNumber": "x", "kCGWindowOwnerPID": 4242}, "non-int number"),
-        # PID 0 is the kernel (LaunchDM / loginwindow internals); not a
-        # user-raisable app, so the gate refuses it.
+        # PID 0 is the kernel (loginwindow internals), not a raisable app.
         ({"kCGWindowLayer": 0, "kCGWindowNumber": 9, "kCGWindowOwnerPID": 0}, "pid 0"),
-        # A missing PID entirely is a corrupt entry, not a window to list.
         ({"kCGWindowLayer": 0, "kCGWindowNumber": 9, "kCGWindowOwnerPID": None}, "missing pid"),
     ],
 )
 def test_is_standard_cg_window_rejects_noise(payload, reason) -> None:
     assert not _is_standard_cg_window(payload)
 
-
-# ---------------------------------------------------------------------------
-# System-agent filter (owner activation policy + denylist fallback)
-# ---------------------------------------------------------------------------
 
 # Shapes taken from a live probe (macOS 26.6.2): the TCC prompt and
 # TickTick (Dock icon hidden) are both *accessory* apps; only the bundle
@@ -310,8 +237,7 @@ def test_denylist_applies_when_lookup_fails(owner) -> None:
 
 
 def test_unknown_owner_listed_when_lookup_fails() -> None:
-    """No AppKit answer and not a known system agent: keep the window, so
-    a lookup outage never empties the switcher."""
+    """A lookup outage must never empty the switcher."""
     assert _is_user_app_window(_cg_window(1, 100, owner="Firefox"), _lookup({}))
 
 
@@ -321,7 +247,7 @@ def test_policy_filter_still_requires_a_standard_window() -> None:
 
 
 def test_user_windows_from_payloads_keeps_order_and_drops_agents() -> None:
-    """The live regression: the TCC prompt sat on top of the window list."""
+    """Regression: the TCC prompt sat on top of the window list."""
     payloads = [
         _cg_window(13957, 5639, owner="universalAccessAuthWarn", title=""),
         _cg_window(9755, 29413, owner="Firefox"),
@@ -352,13 +278,7 @@ def test_window_info_pid_only_when_a_real_pid(pid) -> None:
     assert _window_info_from_cg_payload(payload).pid is None
 
 
-# ---------------------------------------------------------------------------
-# Scroll accumulator (hi-res wire units -> whole wheel detents)
-# ---------------------------------------------------------------------------
-
-
 class _FakeQuartz:
-    """Records the detent count of every wheel event the sink posts."""
 
     kCGScrollEventUnitLine = 1
     kCGHIDEventTap = 0
@@ -374,12 +294,7 @@ class _FakeQuartz:
 
 
 def _scroll_probe():
-    """A real :class:`MacScrollSink` posting into a fake Quartz.
-
-    ``__init__`` probes for PyObjC and logs, so the instance is built
-    without it — but ``emit_scroll`` itself runs unmodified, which is the
-    whole point: these tests must fail if the accumulator regresses.
-    """
+    """A real ``MacScrollSink`` (``__init__`` skipped: it probes PyObjC) posting into a fake Quartz."""
     from deckd.platform_macos import MacScrollSink
 
     sink = MacScrollSink.__new__(MacScrollSink)
@@ -392,28 +307,19 @@ def _scroll_probe():
 
 @pytest.mark.parametrize("sign", [1, -1])
 def test_scroll_accumulates_symmetrically_in_both_directions(sign) -> None:
-    """Up and down must need the same input to produce a detent.
-
-    The wire sends ``REL_WHEEL_HI_RES`` units; 120 of them make one
-    detent. Floor division made this asymmetric — ``-4 // 120`` is
-    ``-1``, so a single downward unit emitted a whole detent while the
-    same magnitude upward emitted nothing, and the +116 remainder it
-    left behind swallowed the next gesture.
-    """
+    """120 hi-res units make one detent. Floor division made ``-4 // 120 == -1``, so one
+    downward unit emitted a whole detent and the +116 remainder swallowed the next gesture."""
     _, emitted, emit = _scroll_probe()
     for _ in range(10):
-        emit(sign * 4)  # 40 units — a third of a detent
+        emit(sign * 4)
     assert emitted == [], f"40 units should not reach a detent, got {emitted}"
 
     for _ in range(20):
-        emit(sign * 4)  # cumulative 120 units — exactly one detent
+        emit(sign * 4)
     assert emitted == [sign], f"120 units should be exactly one detent, got {emitted}"
 
 
 def test_scroll_remainder_carries_across_direction_changes() -> None:
-    """A reversal doesn't leave a phantom backlog: 120 up then 120 down
-    is one detent each way and a zero remainder, so the next gesture
-    starts clean."""
     sink, emitted, emit = _scroll_probe()
     emit(120)
     emit(-120)
@@ -422,15 +328,11 @@ def test_scroll_remainder_carries_across_direction_changes() -> None:
 
 
 def test_scroll_momentum_travel_is_under_one_detent() -> None:
-    """Documents why momentum is invisible on macOS today (#143).
+    """Documents why momentum is invisible on macOS today.
 
-    ``ScrollController`` decays velocity by 0.9 per 1/60s frame, so a
-    flick's whole travel is ``velocity / 6`` hi-res units — 66 units for
-    a fast flick, half of the 120 a single line detent costs. Quantising
-    to ``kCGScrollEventUnitLine`` therefore rounds the entire momentum
-    phase away, while Linux's ``REL_WHEEL_HI_RES`` renders it smoothly.
-    Fixing that means pixel-unit events, which is a feel decision, not a
-    rounding fix — so this pins the arithmetic that makes the case.
+    A flick's whole travel is ``velocity / 6`` hi-res units (66 for a fast one), under
+    the 120 a line detent costs, so ``kCGScrollEventUnitLine`` rounds momentum away.
+    Pixel-unit events would fix it, but that's a feel decision, not a rounding fix.
     """
     from deckd.platform_macos import MacScrollSink
 
@@ -444,16 +346,10 @@ def test_scroll_momentum_travel_is_under_one_detent() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Accessibility-trust warning
-# ---------------------------------------------------------------------------
-
-
 def test_ax_trust_warning_names_the_silent_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """An untrusted process tree drops every Quartz event without an
-    error, so the startup warning is the only signal the user gets."""
+    """An untrusted process tree drops every Quartz event silently."""
     import deckd.platform_macos as mac
 
     monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
@@ -467,8 +363,7 @@ def test_ax_trust_warning_names_the_silent_failure(
 def test_ax_trust_warning_silent_when_trusted_or_unknown(
     trusted, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """``None`` means "can't tell" (no PyObjC / not macOS) — warning only
-    on a definite False, so a Linux checkout stays quiet."""
+    """``None`` means "can't tell" (no PyObjC / not macOS), so a Linux checkout stays quiet."""
     import deckd.platform_macos as mac
 
     monkeypatch.setattr(mac, "_ax_trusted", lambda: trusted)
@@ -479,9 +374,6 @@ def test_ax_trust_warning_silent_when_trusted_or_unknown(
 
 
 def test_cg_window_options_helper_combines_flags() -> None:
-    """The option flags gate the list to on-screen, non-desktop windows
-    — pinning the combination keeps a future edit from accidentally
-    dropping one half of the filter."""
     class _FakeQuartz:
         kCGWindowListOptionOnScreenOnly = 1
         kCGWindowListExcludeDesktopElements = 4
@@ -491,15 +383,8 @@ def test_cg_window_options_helper_combines_flags() -> None:
     assert _cg_window_list_options(_FakeQuartz) == 5
 
 
-# ---------------------------------------------------------------------------
-# Permission hints name the app that needs the grant
-# ---------------------------------------------------------------------------
-
-
 def test_terminal_name_names_the_enclosing_app_bundle(monkeypatch) -> None:
-    """Launched from Finder/the DMG, deckd's parent is launchd, so the
-    parent-process name would tell the user to grant ``/sbin/launchd``.
-    The grant belongs to the .app the executable lives in."""
+    """Launched from Finder, deckd's parent is launchd, but the grant belongs to the .app."""
     import deckd.platform_macos as pm
 
     monkeypatch.delenv("TERM_PROGRAM", raising=False)
@@ -509,13 +394,8 @@ def test_terminal_name_names_the_enclosing_app_bundle(monkeypatch) -> None:
     assert pm._terminal_name() == "deckd.app"
 
 
-# ---------------------------------------------------------------------------
-# raise_window: AX window <-> CG window matching
-# ---------------------------------------------------------------------------
-#
-# The fake Accessibility module deliberately has no ``kAXWindowNumberAttribute``:
-# that constant doesn't exist in the real HIServices API, and a fake that
-# defined it is how the original lookup's AttributeError went unnoticed.
+# The fake has no ``kAXWindowNumberAttribute`` on purpose: the real HIServices API
+# lacks it, and a fake that defined it hid the original lookup's AttributeError.
 
 
 class _FakeAXWindow:
@@ -610,11 +490,7 @@ def _cg_payload(number, title="w", bounds=(0, 0, 800, 600)):
 
 
 def _raise(monkeypatch, ax_windows, cg_payloads, target, *, window_ids=True):
-    """Run the real ``raise_window`` against fakes; return the raised windows.
-
-    ``window_ids=False`` simulates ``_AXUIElementGetWindow`` being
-    unavailable, so only the title/frame fallback can match.
-    """
+    """``window_ids=False`` simulates ``_AXUIElementGetWindow`` being unavailable."""
     import asyncio
 
     import deckd.platform_macos as mac
@@ -633,8 +509,7 @@ def _raise(monkeypatch, ax_windows, cg_payloads, target, *, window_ids=True):
 
 
 def test_raise_window_raises_the_ax_window_with_the_cg_number(monkeypatch) -> None:
-    """The switcher's ``window_id`` is the CG window number; the AX window
-    with that id is the one raised, not merely the app's first window."""
+    """The switcher's ``window_id`` is the CG window number, not the app's first window."""
     front, back = _FakeAXWindow(101), _FakeAXWindow(102)
     raised = _raise(
         monkeypatch, [front, back], [_cg_payload(101), _cg_payload(102)], 102
@@ -655,7 +530,6 @@ def test_raise_window_declines_when_no_ax_window_has_the_number(monkeypatch) -> 
 
 
 def test_raise_window_without_ids_raises_an_apps_only_window(monkeypatch) -> None:
-    """With the private symbol gone, a single-window app is unambiguous."""
     only = _FakeAXWindow(None, title="other", bounds=(5, 5, 10, 10))
     assert _raise(monkeypatch, [only], [_cg_payload(102)], 102, window_ids=False) == [only]
 
@@ -677,8 +551,7 @@ def test_raise_window_without_ids_matches_title_and_frame(monkeypatch) -> None:
 
 
 def test_raise_window_without_ids_declines_an_ambiguous_match(monkeypatch) -> None:
-    """Two windows with the same title and frame: raising either could be
-    wrong, so decline rather than guess."""
+    """Raising either twin could be wrong, so decline rather than guess."""
     from deckd.platform import RaiseWindowFailed
 
     twins = [_FakeAXWindow(None, title="t"), _FakeAXWindow(None, title="t")]
@@ -687,8 +560,7 @@ def test_raise_window_without_ids_declines_an_ambiguous_match(monkeypatch) -> No
 
 
 def test_frame_fallback_tolerates_a_missing_cg_title() -> None:
-    """``kCGWindowName`` is withheld without Screen Recording consent; a
-    bounds match alone still identifies the window."""
+    """``kCGWindowName`` is withheld without Screen Recording consent."""
     from deckd.platform_macos import _cg_window_frame, _frames_match
 
     payload = _cg_payload(102, title="", bounds=(10, 20, 300, 400))
@@ -705,8 +577,6 @@ def test_ax_window_id_is_none_when_the_private_symbol_is_missing(monkeypatch) ->
     assert mac._ax_window_id(object()) is None
 
 
-# raise_app (the ``raise:`` action) — fake AppKit, no real activation
-# ---------------------------------------------------------------------------
 
 _POLICY_REG, _POLICY_ACC = 0, 1
 
@@ -807,9 +677,9 @@ def _thunderbird(**kw):
 @pytest.mark.parametrize(
     "identity",
     [
-        "Thunderbird",  # localized name
+        "Thunderbird",
         "thunderbird",  # casefolded name / executable / bundle-id short name
-        "org.mozilla.thunderbird",  # full bundle id
+        "org.mozilla.thunderbird",
         "ORG.MOZILLA.THUNDERBIRD",
     ],
 )
@@ -826,8 +696,8 @@ async def test_raise_app_activates_the_matching_regular_app(monkeypatch, identit
 
 
 async def test_raise_app_matches_the_executable_name(monkeypatch) -> None:
-    """Deck tokens on macOS are System Events process names, which can
-    differ from the localized name (e.g. ``code`` vs "Visual Studio Code")."""
+    """Deck tokens on macOS are System Events process names, which can differ
+    from the localized name."""
     import deckd.platform_macos as mac
 
     target = _FakeRunningApp(
@@ -894,9 +764,8 @@ async def test_raise_app_declined_activation_raises(monkeypatch) -> None:
 async def test_raise_app_pumps_the_main_run_loop_only_on_the_main_thread(
     monkeypatch, main_thread, pumps
 ) -> None:
-    """``runningApplications`` only refreshes while the main run loop
-    runs; the CLI daemon (asyncio on the main thread) must pump it once,
-    non-blocking. The menu-bar app's worker thread must not touch it."""
+    """``runningApplications`` only refreshes while the main run loop runs; the
+    menu-bar app's worker thread must not touch it."""
     import deckd.platform_macos as mac
 
     appkit = _fake_appkit([_thunderbird()], main_thread=main_thread)

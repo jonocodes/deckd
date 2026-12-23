@@ -1,20 +1,6 @@
-"""Stable code signing for deckd.app (issue #194).
-
-An ad-hoc signature's designated requirement is the build's cdhash, so every
-upgrade looks like a new app to TCC and the user's Accessibility / System
-Events grants stop applying. Signing with one long-lived self-signed cert makes
-the requirement ``identifier "com.deckd.daemon" and certificate leaf = H"…"``,
-which doesn't change between builds.
-
-The scripts under ``packaging/macos/signing/`` are tested here:
-
-* ``make-cert.sh`` — needs only ``openssl``, so it runs on Linux too.
-* ``check-dr.sh`` / ``sign-app.sh`` / ``import-cert.sh`` — their decision logic
-  runs against a stub ``codesign`` on ``PATH``, so it runs anywhere.
-* One end-to-end test signs a real (tiny) bundle with a real self-signed cert
-  in a throwaway keychain. It briefly adds that keychain to the user's search
-  list, so it runs only on macOS CI or with ``DECKD_TEST_CODESIGN=1``.
-"""
+"""An ad-hoc signature's designated requirement is the build's cdhash, so every
+upgrade looks like a new app to TCC and loses the user's grants; one long-lived
+self-signed cert keeps the requirement stable across builds."""
 from __future__ import annotations
 
 import os
@@ -47,12 +33,8 @@ def _run(cmd: list[str], env: dict[str, str] | None = None, **kw) -> subprocess.
 
 @pytest.fixture
 def stub_codesign(tmp_path: Path):
-    """A ``codesign`` on PATH that logs its argv and prints ``$STUB_DR``.
-
-    ``codesign -d -r-`` prints the requirement prefixed ``# `` for an
-    implicit (ad-hoc) one; the stub mimics both forms. check-dr.sh merges
-    stdout and stderr, so the stream doesn't matter.
-    """
+    """``codesign -d -r-`` prefixes an implicit (ad-hoc) requirement with ``# ``;
+    the stub mimics both forms."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "codesign.log"
@@ -77,11 +59,6 @@ def stub_codesign(tmp_path: Path):
     return env, logged
 
 
-# ---------------------------------------------------------------------------
-# make-cert.sh
-# ---------------------------------------------------------------------------
-
-
 @needs_bash
 @needs_openssl
 def test_make_cert_produces_a_long_lived_code_signing_identity(tmp_path: Path) -> None:
@@ -94,24 +71,22 @@ def test_make_cert_produces_a_long_lived_code_signing_identity(tmp_path: Path) -
     cert = out / "deckd-codesign.cert.pem"
     assert p12.is_file() and cert.is_file() and password
 
-    # The secret files are private to the user.
     assert p12.stat().st_mode & 0o077 == 0
     assert (out / "deckd-codesign.p12.password").stat().st_mode & 0o077 == 0
 
     text = _run(["openssl", "x509", "-in", str(cert), "-noout", "-text"]).stdout
     assert "Code Signing" in text
-    # Long-lived: a new cert means every user re-grants, so it must outlast
-    # the project's foreseeable life.
+    # A new cert means every user re-grants, so it must outlast the project.
     assert _run(["openssl", "x509", "-in", str(cert), "-noout", "-checkend", str(10 * 365 * 86400)]).returncode == 0
 
-    # The p12 opens with the recorded password (what CI's import does).
+    # What CI's import does.
     opened = _run(
         ["openssl", "pkcs12", "-in", str(p12), "-nokeys", "-passin", "env:PW"],
         env={"PW": password},
     )
     assert opened.returncode == 0, opened.stderr
 
-    # The printed identity is the cert's SHA-1, the form codesign takes.
+    # codesign takes the cert's SHA-1 as the identity.
     fp = _run(["openssl", "x509", "-in", str(cert), "-noout", "-fingerprint", "-sha1"]).stdout
     sha1 = fp.split("=", 1)[1].strip().replace(":", "")
     assert sha1 in res.stdout
@@ -127,11 +102,6 @@ def test_make_cert_refuses_to_overwrite(tmp_path: Path) -> None:
     res = _run(["bash", str(MAKE_CERT), str(out)])
     assert res.returncode != 0
     assert (out / "deckd-codesign.p12").read_bytes() == before
-
-
-# ---------------------------------------------------------------------------
-# check-dr.sh
-# ---------------------------------------------------------------------------
 
 
 @needs_bash
@@ -177,11 +147,6 @@ def test_check_dr_fails_without_a_requirement(stub_codesign, tmp_path) -> None:
     assert res.returncode == 1
 
 
-# ---------------------------------------------------------------------------
-# sign-app.sh
-# ---------------------------------------------------------------------------
-
-
 @needs_bash
 def test_sign_app_without_identity_keeps_the_ad_hoc_signature(stub_codesign, tmp_path) -> None:
     env, logged = stub_codesign
@@ -221,11 +186,6 @@ def test_sign_app_fails_when_the_result_is_still_cdhash(stub_codesign, tmp_path)
     assert res.returncode != 0
 
 
-# ---------------------------------------------------------------------------
-# import-cert.sh
-# ---------------------------------------------------------------------------
-
-
 @needs_bash
 def test_import_cert_without_a_secret_falls_back_to_ad_hoc(tmp_path) -> None:
     """Fork CI has no secrets: the build must still run, unsigned."""
@@ -244,11 +204,6 @@ def test_import_cert_without_a_secret_falls_back_to_ad_hoc(tmp_path) -> None:
     assert not gh_env.exists() or "DECKD_CODESIGN_IDENTITY" not in gh_env.read_text()
 
 
-# ---------------------------------------------------------------------------
-# End to end on a real Mac
-# ---------------------------------------------------------------------------
-
-
 _E2E = sys.platform == "darwin" and (
     os.environ.get("DECKD_TEST_CODESIGN") == "1" or os.environ.get("CI") == "true"
 )
@@ -262,7 +217,6 @@ def test_real_self_signed_bundle_has_a_stable_requirement(tmp_path: Path) -> Non
     made = _run(["bash", str(MAKE_CERT), str(out)])
     assert made.returncode == 0, made.stderr
 
-    # A minimal bundle: Info.plist + one Mach-O executable.
     app = tmp_path / "deckd.app"
     (app / "Contents" / "MacOS").mkdir(parents=True)
     (app / "Contents" / "Info.plist").write_text(
@@ -303,5 +257,5 @@ def test_real_self_signed_bundle_has_a_stable_requirement(tmp_path: Path) -> Non
         assert 'identifier "com.deckd.daemon"' in dr
         assert f'certificate leaf = H"{identity.lower()}"' in dr
     finally:
-        # Also drops it from the search list.
+        # Also drops it from the user's keychain search list.
         subprocess.run(["security", "delete-keychain", str(keychain)], capture_output=True)

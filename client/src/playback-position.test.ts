@@ -1,16 +1,5 @@
-/** Client-side playhead extrapolation (issue #226).
- *
- * The daemon sends ``position`` / ``duration`` / ``rate`` as of each
- * ``media_state`` frame and stamps nothing else; the client stamps the
- * frame's receive time (``received_at``) and moves the playhead forward
- * from there while ``playing``:
- *
- *     position + (now − received_at) × rate, clamped to duration
- *
- * Each new frame snaps the playhead back to the daemon's value. A
- * non-positive or missing rate counts as 1× (Firefox reports 0 while
- * paused — ``playing`` decides paused vs playing, never the rate).
- */
+// position + (now − received_at) × rate, clamped to duration. A non-positive
+// rate counts as 1×: Firefox reports 0 while paused, so ``playing`` decides.
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,7 +65,7 @@ describe("progressFraction", () => {
 
 describe("hasTrackLength", () => {
   // One predicate for "is there a track length": the progress line, the
-  // scrubber's LIVE tag (#228) and the expanded player's ±10 s (#244).
+  // scrubber's LIVE tag and the expanded player's ±10 s all use it.
   it.each([
     [null, false],
     [undefined, false],

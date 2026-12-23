@@ -1,17 +1,3 @@
-/** Tests for the Tooltip wrapper (issue #59).
- *
- * Verifies the AC:
- *  - hover (after a short delay) and keyboard focus both surface the tooltip
- *  - tooltip text matches the wrapped control's aria-label
- *  - Escape dismisses; pointer leave dismisses
- *  - aria-describedby is wired to the floating tooltip element
- *  - 4-second auto-dismiss keeps the tooltip from lingering
- *  - touch-and-hold shows the tooltip (long-press), touch release hides
- *
- * The App-level integration (every chrome button is wrapped) is
- * covered in App.test.tsx so a regression on the chrome buttons
- * doesn't go unnoticed.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useEffect, useRef, useState } from "react";
@@ -44,7 +30,6 @@ describe("Tooltip", () => {
     fireEvent.focus(button);
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip.textContent).toBe("settings");
-    // aria-describedby must point at the floating tooltip element.
     expect(button.getAttribute("aria-describedby")).toBe(tooltip.id);
   });
 
@@ -57,7 +42,7 @@ describe("Tooltip", () => {
     );
     const button = screen.getByRole("button", { name: "manual control" });
     fireEvent.pointerEnter(button);
-    // Not yet — the hover delay is 200ms.
+    // The hover delay is 200ms.
     expect(screen.queryByRole("tooltip")).toBeNull();
     await vi.advanceTimersByTimeAsync(250);
     expect(screen.getByRole("tooltip").textContent).toBe("manual control");
@@ -75,7 +60,6 @@ describe("Tooltip", () => {
     await screen.findByRole("tooltip");
     fireEvent.pointerLeave(button);
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
-    // aria-describedby clears too — no stale association.
     expect(button.getAttribute("aria-describedby")).toBeNull();
   });
 
@@ -111,10 +95,7 @@ describe("Tooltip", () => {
   });
 
   it("shows the tooltip on touch-and-hold and hides on release", async () => {
-    // Use real timers but with a longer timeout — fake timers
-    // interact poorly with ``waitFor``'s internal polling. The
-    // long-press is 500ms which fits inside vitest's default 5s
-    // timeout.
+    // Real timers: fake timers fight ``waitFor``'s internal polling.
     render(
       <Tooltip label="settings">
         <button aria-label="settings">x</button>
@@ -122,14 +103,10 @@ describe("Tooltip", () => {
     );
     const button = screen.getByRole("button", { name: "settings" });
     fireEvent.touchStart(button);
-    // Wait long enough for the long-press timer to fire (500ms)
-    // and the React state update to flush.
+    // Long-press is 500ms; leave room for the state update to flush.
     await new Promise((r) => setTimeout(r, 600));
     expect(screen.getByRole("tooltip").textContent).toBe("settings");
     fireEvent.touchEnd(button);
-    // Touch-end dispatches ``hide()`` synchronously; the tooltip
-    // unmounts in the same tick. ``waitFor`` covers the React
-    // commit before we assert.
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
   });
 
@@ -161,9 +138,6 @@ describe("Tooltip", () => {
     render(<Wrapper />);
     fireEvent.focus(screen.getByRole("button", { name: "first" }));
     expect((await screen.findByRole("tooltip")).textContent).toBe("first");
-    // Swap the label — the old button is unmounted and a new one
-    // appears with the new label. Focus on it; the new tooltip text
-    // should surface immediately.
     fireEvent.click(screen.getByRole("button", { name: "swap" }));
     const second = screen.getByRole("button", { name: "second" });
     fireEvent.focus(second);
@@ -171,15 +145,6 @@ describe("Tooltip", () => {
   });
 });
 
-/* ---------------------------------------------------------------------
-   Ref forwarding (issue #60).
-
-   The tooltip sits between the parent and the wrapped child, so a
-   parent that passes ``ref={someUseRefObject}`` would otherwise see
-   ``null``. The wrapper uses ``forwardRef`` and chains the ref onto
-   the underlying button via ``cloneElement``'s ``ref`` prop, so the
-   parent gets the resolved DOM node back.
-   --------------------------------------------------------------------- */
 describe("Tooltip — ref forwarding", () => {
   afterEach(cleanup);
 
@@ -190,24 +155,18 @@ describe("Tooltip — ref forwarding", () => {
         <button aria-label="settings">x</button>
       </Tooltip>,
     );
-    // The ref callback receives the actual button DOM node.
     expect(refCb).toHaveBeenCalled();
     const node = refCb.mock.calls[0][0];
     expect(node?.tagName).toBe("BUTTON");
   });
 
   it("forwards a useRef object to the wrapped child", () => {
-    // Render with the ref on the OUTER Tooltip (forwardRef form).
-    // This is the form the chrome buttons use so a parent can
-    // capture the button element for focus restoration.
+    // The chrome buttons put the ref on the Tooltip so a parent can
+    // capture the button for focus restoration.
     function Harness() {
       const ref = useRef<HTMLButtonElement | null>(null);
-      // ``useState`` lets us force a re-render after the ref
-      // commits (refs alone don't trigger re-renders), so the
-      // testid span reads the post-commit value.
+      // Refs don't trigger re-renders; force one so the span reads the committed ref.
       const [, force] = useState(0);
-      // ``useEffect`` runs after the commit; by the time it runs,
-      // the ref callback has fired.
       useEffect(() => {
         if (ref.current) force((n) => n + 1);
       }, []);

@@ -1,13 +1,7 @@
-"""``scripts/worktree.sh`` port allocation and diagnosis, over real worktrees.
+"""``scripts/worktree.sh`` against real git worktrees in a tmp dir.
 
-Worktree support is mostly *absence* management: a fresh ``git worktree`` has
-no ``.env``, no venv and no node_modules, and every checkout defaults to the
-same ports. The allocator is the part with logic worth pinning, so these tests
-build actual git worktrees in a tmp dir and drive the script against them.
-
-``adopt`` is always run with ``--no-install`` here: the dependency step is
-``just setup`` (uv + npm), which needs network and minutes. What's under test
-is the port bookkeeping around it.
+``adopt`` always runs with ``--no-install``: the dependency step needs network
+and minutes.
 """
 from __future__ import annotations
 
@@ -40,14 +34,8 @@ def _git(cwd: Path, *args: str) -> str:
 def _run(
     cwd: Path, *args: str, busy: str = ""
 ) -> subprocess.CompletedProcess[str]:
-    """Drive the script with a pinned view of which ports are occupied.
-
-    Without ``DECKD_WORKTREE_BUSY_PORTS`` the allocator probes real sockets,
-    so results would depend on what happens to be listening on the machine
-    running the suite — a developer with a deckd on :8865 would see different
-    offsets than CI. Default to "nothing is busy" and let individual tests
-    declare otherwise.
-    """
+    """Without ``DECKD_WORKTREE_BUSY_PORTS`` the allocator probes real
+    sockets, so results would depend on what the machine has listening."""
     return subprocess.run(
         ["bash", str(SCRIPT), *args],
         cwd=cwd,
@@ -69,7 +57,6 @@ def _dotenv(path: Path) -> dict[str, str]:
 
 @pytest.fixture
 def primary(tmp_path: Path) -> Path:
-    """A throwaway repo standing in for the primary checkout."""
     root = tmp_path / "deckd"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
@@ -88,8 +75,7 @@ def _add_worktree(primary: Path, name: str) -> Path:
 
 
 def test_primary_keeps_the_default_ports(primary: Path) -> None:
-    """The main checkout must behave exactly as it did before worktree support:
-    no .env, no renumbering, :8865/:5173 as always."""
+    """No .env and no renumbering: :8865/:5173."""
     result = _run(primary, "adopt", "--no-install")
     assert result.returncode == 0, result.stderr
     assert not (primary / ".env").exists()
@@ -161,7 +147,6 @@ def test_adopt_assigns_the_first_free_offset(primary: Path) -> None:
 
 
 def test_siblings_never_collide(primary: Path) -> None:
-    """The whole point: three checkouts, three disjoint port sets."""
     worktrees = [_add_worktree(primary, f"feature-{n}") for n in "abc"]
     for wt in worktrees:
         assert _run(wt, "adopt", "--no-install").returncode == 0
@@ -337,8 +322,8 @@ def test_doctor_flags_a_legacy_env(primary: Path) -> None:
 
 
 def test_primary_drops_a_legacy_env_and_reclaims_the_defaults(primary: Path) -> None:
-    """A primary displaced to 8766 by an installed deckd (the old behaviour)
-    goes back to the bare defaults once dev no longer shares the prod port."""
+    """A primary displaced to 8766 by an installed deckd goes back to the bare
+    defaults once dev no longer shares the prod port."""
     (primary / ".env").write_text(
         f"DECKD_PORT={LEGACY_BASE_DECKD + 1}\nVITE_PORT={BASE_VITE + 1}\n"
     )

@@ -1,18 +1,3 @@
-"""Tests for the deck write API primitives (issues #99 / #84 / #85).
-
-Covers the three unit seams behind the ``PUT /decks/{id}`` (save) and
-``POST /decks`` (create) endpoints:
-
-* ``slugify_deck_id`` — derives a filesystem-safe filename stem from a
-  deck's primary ``match`` token (S1).
-* the deck-level duplicate widget-id validator on :class:`Deck` (S2).
-* ``reconcile_and_write_deck`` — comment-preserving reconcile of a
-  client snapshot onto a fresh on-disk YAML, atomic temp-write +
-  ``os.replace`` (S3).
-
-The HTTP endpoints themselves are integration-tested in
-``tests/test_deck_write_api.py`` (S4).
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,11 +5,6 @@ from pathlib import Path
 import pytest
 
 from deckd.decks import Deck, reconcile_and_write_deck, slugify_deck_id
-
-
-# ---------------------------------------------------------------------------
-# S1 — slugify_deck_id
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -50,11 +30,6 @@ def test_slugify_deck_id_rejects_blank_result() -> None:
         slugify_deck_id("***")
 
 
-# ---------------------------------------------------------------------------
-# S2 — deck-level duplicate widget-id validator
-# ---------------------------------------------------------------------------
-
-
 def _widget(wid: str, kind: str = "button") -> dict:
     return {"id": wid, "kind": kind}
 
@@ -70,7 +45,6 @@ def test_deck_accepts_unique_widget_ids() -> None:
 
 
 def test_deck_rejects_duplicate_widget_ids() -> None:
-    """#85 deck-level duplicate-id validator: two same ids is a schema error."""
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError) as exc_info:
@@ -83,11 +57,6 @@ def test_deck_rejects_duplicate_widget_ids() -> None:
     messages = " ".join(e["msg"] for e in exc_info.value.errors())
     assert "duplicate widget id" in messages
     assert "'back'" in messages
-
-
- # ---------------------------------------------------------------------------
- # S3 — reconcile_and_write_deck (comment-preserving, atomic, canonical)
- # ---------------------------------------------------------------------------
 
 
 import os
@@ -251,18 +220,14 @@ def test_write_reconciles_nested_icon_map(tmp_path: Path) -> None:
         # the writer quotes it.
         "#1e3a8a",
         # The escape hatches the swatch can't represent but the schema
-        # accepts: a CSS named colour and a functional notation (#115).
+        # accepts: a CSS named colour and a functional notation.
         "rebeccapurple",
         "hsl(220, 70%, 40%)",
     ],
 )
 def test_write_round_trips_widget_color_unchanged(tmp_path: Path, color: str) -> None:
-    """#115 AC4: a colour chosen in the editor saves byte-identical.
-
-    The picker is free to normalise what it *shows*; what the client sends
-    is authoritative and must reach disk — and come back out of a re-read —
-    with no rewriting.
-    """
+    """The picker may normalise what it *shows*; what the client sends is
+    authoritative and must reach disk unrewritten."""
     path = tmp_path / "app.yaml"
     path.write_text("match:\n  - app\nwidgets:\n  - id: go\n    kind: button\n")
     widget = _button("go", "Go")
@@ -277,11 +242,8 @@ def test_write_round_trips_widget_color_unchanged(tmp_path: Path, color: str) ->
 
 
 def test_write_clearing_widget_color_drops_the_key(tmp_path: Path) -> None:
-    """#115 AC3: clearing the field sends no `color`, so disk loses it.
-
-    The panel deletes the key rather than sending null, so an unset widget
-    stays unset in the YAML instead of gaining an explicit `color: null`.
-    """
+    """The panel deletes the key rather than sending null, so an unset widget
+    stays unset in the YAML instead of gaining an explicit `color: null`."""
     path = tmp_path / "app.yaml"
     path.write_text(
         "match:\n  - app\n"
@@ -328,10 +290,7 @@ def test_write_removes_top_level_key_dropped_from_snapshot(tmp_path: Path) -> No
 
 
 def test_write_renders_indented_sequences_matching_repo_style(tmp_path: Path) -> None:
-    """A fresh file emits block sequences indented two spaces under their key,
-    matching every shipping deck (``match:\n  - firefox``), not ruamel's
-    default flush-left ``match:\n- firefox``. Valid YAML either way, but the
-    repo's hand-authored style is the convention the editor writes into."""
+    """Match the shipped decks' style, not ruamel's flush-left default."""
     path = tmp_path / "slack.yaml"
     snap = _deck_dict(["Slack"], [_button("snooze", "Snooze")])
     reconcile_and_write_deck(path, snap)
@@ -343,15 +302,8 @@ def test_write_renders_indented_sequences_matching_repo_style(tmp_path: Path) ->
 def test_write_preserves_comments_and_key_order_on_unchanged_widget(
     tmp_path: Path,
 ) -> None:
-    """A shipping-style widget (comment before a key, keys in declaration
-    order) keeps its comment and order when a *different* widget is edited.
-
-    Regression for the reconcile reassigning every scalar key: reassigning
-    an unchanged value drops ruamel's attached comment and reorders the key
-    to the snapshot's order, mangling hand-authored decks on save. The
-    fix skips reassignment when the value is unchanged so the original node
-    (comment + position) rides along untouched.
-    """
+    """Reassigning an unchanged value would drop ruamel's attached comment and
+    reorder the key to the snapshot's order."""
     path = tmp_path / "firefox.yaml"
     path.write_text(
         "match:\n  - firefox\n"
@@ -385,6 +337,5 @@ def test_write_preserves_comments_and_key_order_on_unchanged_widget(
     # ...and its key order is preserved (label before action, not reordered).
     forward_block = text.split("  - id: forward", 1)[1]
     assert forward_block.index("label: Forward") < forward_block.index("action:")
-    # The edited widget carries the new value and still parses.
     assert "label: Backward" in text
     assert _canonical(path)["id"] == "firefox"

@@ -1,25 +1,3 @@
-"""Per-player volume for MPRIS rows (issue #229, epic #225).
-
-The expanded player gets a volume slider for the player's *own* volume
-(not the system volume). The rules under test come from the issue and
-``docs/research/mpris-capabilities.md``:
-
-* MPRIS ``Volume`` is a double in ``[0, 1]``; the wire is an int ``0..100``
-  (the same ``volume`` the VLC widget already uses). VLC reports its stream
-  volume, which can exceed 1 — the wire caps it at 100.
-* A ``media_command`` ``volume`` for an ``mpris.*`` id writes
-  ``Volume = value / 100`` clamped to ``[0, 1]`` (mpv silently ignores
-  out-of-range writes).
-* Browser players (``firefox.*`` / ``chromium.*`` bus names) never get a
-  volume: Chrome's value is a constant and writes are ignored; Firefox can't
-  report the page's volume and a write un-mutes the tab. The daemon drops
-  the value and refuses the write, so the client just hides the slider.
-* A player that doesn't report ``Volume`` has no volume.
-* After a write the daemon re-reads ``Volume`` and caches what it got back,
-  rather than trusting the reply — several players reply OK and do nothing.
-* A ``Volume`` change made in the app (``PropertiesChanged``) reaches the
-  cached state, so the slider follows it.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -52,11 +30,6 @@ from deckd.mpris import (  # noqa: E402
 VLC = "org.mpris.MediaPlayer2.vlc"
 FIREFOX_ROW = "firefox.instance_1_84"
 FIREFOX = f"org.mpris.MediaPlayer2.{FIREFOX_ROW}"
-
-
-# ---------------------------------------------------------------------------
-# Pure rules: scaling, clamping, the browser rule
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -161,11 +134,6 @@ def test_apply_properties_changed_ignores_unusable_volume() -> None:
     assert _apply_properties_changed(previous, {"Volume": "loud"}, now=0.0).volume == 70
 
 
-# ---------------------------------------------------------------------------
-# DbusMprisBackend over the fake bus
-# ---------------------------------------------------------------------------
-
-
 def _backend(bus: Any, *rows: str) -> DbusMprisBackend:
     backend = DbusMprisBackend()
     backend._bus = bus
@@ -209,9 +177,6 @@ async def test_read_state_hides_volume_for_browsers(row_id: str) -> None:
 @requires_dbus
 @pytest.mark.asyncio
 async def test_volume_changed_in_the_app_reaches_the_cache() -> None:
-    """The slider follows a change made in the player itself: a
-    ``PropertiesChanged`` carrying ``Volume`` updates the cached state
-    without another GetAll."""
     from test_mpris_dbus import FakeDbusBus
 
     bus = FakeDbusBus()
@@ -276,8 +241,7 @@ async def test_volume_command_sets_the_scaled_clamped_value(percent: float, writ
 @requires_dbus
 @pytest.mark.asyncio
 async def test_volume_command_reads_the_value_back() -> None:
-    """After the write the daemon re-reads ``Volume`` and caches *that*:
-    here the player rounds 0.55 down to 0.5, and the row says 50."""
+    """Here the player rounds 0.55 down to 0.5, so the row must say 50."""
     from test_mpris_dbus import FakeDbusBus
 
     bus = FakeDbusBus()
@@ -297,8 +261,6 @@ async def test_volume_command_reads_the_value_back() -> None:
 @requires_dbus
 @pytest.mark.asyncio
 async def test_a_write_the_player_ignores_shows_the_real_value() -> None:
-    """A player that replies OK and does nothing keeps showing its real
-    volume, not the value we asked for."""
     from test_mpris_dbus import FakeDbusBus
 
     bus = FakeDbusBus()
@@ -316,9 +278,8 @@ async def test_a_write_the_player_ignores_shows_the_real_value() -> None:
 @requires_dbus
 @pytest.mark.asyncio
 async def test_a_failed_read_back_keeps_the_cached_value() -> None:
-    """The write was accepted but the re-read fails: the cache keeps its
-    last known value (the next ``PropertiesChanged`` corrects it) and the
-    tap doesn't turn into an error toast."""
+    """The next ``PropertiesChanged`` corrects the cache, so the tap shouldn't
+    become an error toast."""
     from test_mpris_dbus import FakeDbusBus
 
     bus = FakeDbusBus()
@@ -387,8 +348,6 @@ async def test_volume_command_without_a_usable_value_is_a_noop(value: Any) -> No
 @requires_dbus
 @pytest.mark.asyncio
 async def test_read_back_after_the_row_left_writes_nothing() -> None:
-    """The row quits while the read-back is in flight: nothing is cached
-    for it (the next appearance starts clean)."""
     from test_mpris_dbus import FakeDbusBus
 
     bus = FakeDbusBus()
@@ -412,11 +371,9 @@ async def test_read_back_after_the_row_left_writes_nothing() -> None:
 @requires_dbus
 @pytest.mark.asyncio
 async def test_a_signal_before_the_first_read_still_gets_the_volume() -> None:
-    """A player that just appeared signals (``PlaybackStatus`` on play)
-    before the media pump's first ``read_state``. The signal alone carries
-    no ``Volume``, so the row must still get a full ``GetAll`` — otherwise
-    the cache keeps ``volume=None`` (and no ``CanSeek`` / ``Rate``) for
-    good, and the slider never shows for a native player."""
+    """A new player can signal before the pump's first ``read_state``; the
+    signal carries no ``Volume``, so without a full ``GetAll`` the slider
+    would never show."""
     from test_mpris_dbus import FakeDbusBus
 
     bus = FakeDbusBus()
@@ -435,7 +392,7 @@ async def test_a_signal_before_the_first_read_still_gets_the_volume() -> None:
     assert state.volume == 70
     assert state.can_seek is True
     assert state.playing is True
-    # Once filled, later reads are cache hits again (issue #52).
+    # Once filled, later reads are cache hits again.
     calls_before = len(bus.calls)
     await backend.read_state("vlc")
     assert [c for c in bus.calls[calls_before:] if c["member"] == "GetAll"] == []
@@ -446,9 +403,7 @@ async def test_a_signal_before_the_first_read_still_gets_the_volume() -> None:
 async def test_a_player_that_never_answers_the_write_does_not_hang(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A player that owns its name but never replies (SIGSTOPped, hung):
-    the ``Set`` gives up after ``COMMAND_TIMEOUT_SECONDS`` with a retryable
-    error, so the session's dispatch loop moves on."""
+    """E.g. a SIGSTOPped player that still owns its bus name."""
     import deckd.mpris as mpris_module
     from test_mpris_dbus import FakeDbusBus
 
@@ -498,11 +453,6 @@ async def test_a_player_that_never_answers_a_transport_verb_does_not_hang(
     assert excinfo.value.message == "player did not answer"
 
 
-# ---------------------------------------------------------------------------
-# Fake backend, server routing and diagnostics
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_fake_backend_applies_a_volume_write() -> None:
     """The seeded fake (Playwright e2e) behaves like a player that honours
@@ -547,7 +497,6 @@ async def test_volume_media_command_reaches_the_backend_with_its_value(tmp_path:
                     {"type": "media_command", "id": "mpris.spotify", "command": "volume", "value": 35}
                 )
             )
-            # The pump picks up the read-back value and broadcasts it.
             for _ in range(5):
                 frame = json.loads(await asyncio.wait_for(ws.recv(), 3))
                 if frame.get("id") == "mpris.spotify" and frame.get("volume") == 35:
