@@ -99,7 +99,7 @@ just build-client
 just run-daemon
 ```
 
-Open `http://127.0.0.1:8765` in any browser. You should see the active deck's buttons filling the main area, an always-on jogstrip pinned to the right edge, and a chrome bottom strip with the app name, a connection status dot, a `manual control` button, and a `settings` button. Drag or flick vertically on the right-side jogstrip to emit `REL_WHEEL_HI_RES` deltas through uinput (log-only when uinput is unavailable). Tap the `manual control` button to swap the button grid for a combined trackpad + IME surface — see the [Manual control mode](#manual-control-mode) section.
+Open `http://127.0.0.1:8865` in any browser. You should see the active deck's buttons filling the main area, an always-on jogstrip pinned to the right edge, and a chrome bottom strip with the app name, a connection status dot, a `manual control` button, and a `settings` button. Drag or flick vertically on the right-side jogstrip to emit `REL_WHEEL_HI_RES` deltas through uinput (log-only when uinput is unavailable). Tap the `manual control` button to swap the button grid for a combined trackpad + IME surface — see the [Manual control mode](#manual-control-mode) section.
 
 > **aarch64 Linux (e.g. Asahi):** `evdev-binary` publishes x86_64 wheels only, so it can't cover aarch64. Instead `just setup-linux` source-builds `python-evdev` via `scripts/install_evdev_source.sh` (the `uinput` extra also declares plain `evdev` on non-x86_64 via a `platform_machine` marker). The source build needs a C compiler and kernel headers — the flox dev env pins `gcc` for exactly this (Nix hides the headers from evdev's `build_ecodes`, so the script locates them via the compiler and passes them explicitly). With that plus `/dev/uinput` write access (see [uinput permissions](#uinput-permissions)), scroll/key/trackpad injection works natively on aarch64, **including KDE Plasma Wayland** — keys are injected at the kernel evdev layer, so the compositor routes them to the focused window. If the build is skipped the sink degrades gracefully to log-only.
 
@@ -245,7 +245,7 @@ If both devices are on a [Tailscale](https://tailscale.com/) tailnet, deckd has 
 
 1. Uses `tailscale cert` to provision (or reuse) a Let's-Encrypt cert for your tailnet hostname.
 2. Runs Vite's dev server on `:5173` with HTTPS backed by that cert.
-3. Configures Vite to proxy `/ws` and `/health` to the local dev daemon on `:8865`, so the whole app is same-origin — no extra `VITE_DECKD_WS` config, HMR still works, PWA install still eligible.
+3. Configures Vite to proxy the daemon's routes (`/ws`, `/health`, …) to the local dev daemon on `:8865`, so the whole app is same-origin — no extra `VITE_DECKD_WS` config, HMR still works, PWA install still eligible.
 
 ```sh
 # One-time: enable HTTPS certs for your tailnet
@@ -508,7 +508,7 @@ just dev-daemon           # daemon under a Python-file-restart supervisor
 just dev-client-lan
 ```
 
-Open `http://lute:5173` on the phone when hostname resolution is available, or use the Network URL printed by Vite. `lute` is listed in Vite's `server.allowedHosts`. Vite proxies `/ws` to the dev daemon on `127.0.0.1:8865`, so the page talks to it with no `VITE_DECKD_WS` setting — and an installed deckd service on lute's `:8765` is left alone.
+Open `http://<hostname>:5173` on the phone, or use the Network URL printed by Vite. Vite proxies `/ws` to the dev daemon on `127.0.0.1:8865`, so the page talks to it with no `VITE_DECKD_WS` setting — and an installed deckd service on `:8765` is left alone.
 
 ### Focus watcher
 
@@ -778,7 +778,7 @@ This works on GitHub's free hosted runners because they have a real logged-in de
 
 #### Code signing (self-signed certificate)
 
-Release builds are signed with a self-signed code-signing certificate that never changes, so users' permission grants survive upgrades (see *Permission grants and upgrades* above). It's free, unlike a Developer ID, but it does **not** clear Gatekeeper's "unidentified developer" warning; that still needs Developer ID + notarization ($99/yr), a later step.
+Release builds are signed with a self-signed code-signing certificate that never changes, so users' permission grants survive upgrades (see [Upgrading](#upgrading) above). It's free, unlike a Developer ID, but it does **not** clear Gatekeeper's "unidentified developer" warning; that still needs Developer ID + notarization ($99/yr), a later step.
 
 The certificate is generated **once** for the project. A new certificate is a new identity to macOS, so every user would have to re-grant; `make-cert.sh` refuses to overwrite an existing one for that reason.
 
@@ -1825,8 +1825,7 @@ than a brand icon: a generic "terminal" Lucide glyph on every xterm
 would imply every xterm is the same xterm, and the list is
 per-window precisely so they're not.
 
-Stage 2 ships display-only — tapping a row is wired but ignored;
-stage 3 (a follow-up ticket) raises the window. The list reflects
+Tapping a row raises that window. The list reflects
 global reality regardless of which view a session has pinned, so
 switching into the view is instant (no spinner, no
 `select_view` round-trip).

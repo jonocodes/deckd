@@ -54,7 +54,7 @@ Pre-alpha, but usable day-to-day. Here's what deckd can do today and what's stil
 - [x] **Now playing** — control any supported media player (Spotify, Firefox, VLC, etc.) from a dedicated chrome view, with album art, per-player transport controls (greyed out when a player says it can't do them, or view-only when it can't be controlled at all), a progress line for each track (kept through Firefox/YouTube forgetting the track length after a seek), and now-playing metadata. Tap a player (or, with just one, open the view) for a full-screen view with a position scrubber (a LIVE tag for live streams), ±10 s skips (hidden for live streams), the album / track number, the player's own volume (not for browser players), playback-speed chips (on players that allow it, like VLC and mpv), and a button that brings the player's window to the front on the desktop.
 - [x] **Session lock awareness** (GNOME and macOS) — when the desktop session locks, the phone swaps to a "Screen locked" takeover and the daemon refuses presses / injection / trackpad / window raising (`--allow-while-locked` opts out); a plain screen blank keeps input live so a press wakes the machine.
 - [x] **Missing-permission warnings** — when an OS permission deckd needs is missing (today: macOS Accessibility and Automation → System Events), the phone shows a banner naming what won't work and how to fix it, and clears it by itself once you grant the permission. A key press (or an `applescript:` button) the OS refuses toasts straight away.
-- [x] **Running programs list** — tap a deck-grid icon in the bottom chrome to open a list of every open window on the host, labeled by the deck the window would match. Tap a row to raise (focus) that window and close the list. Enumeration and raise are GNOME-only today (via the focus extension); other backends show the list's "unsupported on this platform" empty state.
+- [x] **Running programs list** — tap a deck-grid icon in the bottom chrome to open a list of every open window on the host, labeled by the deck the window would match. Tap a row to raise (focus) that window and close the list. Works on GNOME, KDE Plasma and macOS ([platform parity](docs/PLATFORM-PARITY.md)); X11 shows an "unsupported on this platform" empty state.
 - [x] **VLC media widgets** — full VLC control surface with play/pause, seek, volume, album art. Configurable art sources (VLC embedded art + iTunes fallback).
 - [x] **Live sensor widgets** — meter and stats widgets pushed to the client in real time (CPU %, memory %, swap %, root disk %), bound to daemon-side sensor sources.
 - [x] **GUI deck editor** — build and edit decks from the browser without hand-editing YAML: a widget palette, a drag-to-reorder reflow canvas with span and overflow controls, a properties panel (labels, icons via a searchable picker, colours, actions, and which apps or sites a deck shows for), and new-deck creation (including a one-tap deck for the current website) — saved back to disk over the write API. In development, but usable today. See [Deck editor](docs/GUIDE.md#deck-editor).
@@ -72,13 +72,11 @@ Pre-alpha, but usable day-to-day. Here's what deckd can do today and what's stil
 
 **Planned**
 
-- [ ] **Screensaver & suspend sync** — dim/lock the surface when the desktop sleeps.
 - [ ] **Multiple simultaneous clients** with per-device decks and resolutions.
 - [ ] **Soundboard** — trigger sound clips from the deck.
 - [ ] **Multi-daemon chooser** — pair and pick between several desktops.
 - [ ] **Reliable web-app detection** — a browser extension reporting the active tab's real URL, so sites match by domain/path instead of the current window-title heuristic ([#90](https://github.com/jonocodes/deckd/issues/90)).
 - [ ] **Windows support**
-- [ ] **Packing and deployment** — self-contained macOS DMG ([#165](https://github.com/jonocodes/deckd/issues/165)) and Linux AppImage + tarball ([#168](https://github.com/jonocodes/deckd/issues/168)), released as CalVer tags (`vYYYYMMDD.N`, [ADR-0013](docs/adr/0013-calver-versioning.md)) with `just release`
 
 ## Inspiration and Comparison
 
@@ -243,26 +241,6 @@ start it yourself; the classic recipes (`just install-service`,
 
 Options, caveats, and the full output list are in the
 [setup guide](docs/GUIDE.md#nix-flake-nixos-and-home-manager).
-
-## Upgrading from the `layout` era
-
-The per-app control set is now called a **deck**, not a **layout** (issue #105).
-The rename is a hard cutover — there are no aliases and no directory fallback —
-so the daemon and client must be upgraded together, and an existing config
-directory has to move:
-
-```sh
-mv layouts decks             # plus layouts.<platform> → decks.<platform> if present
-```
-
-The wire protocol (`LayoutMessage` → `DeckMessage`, `type: "layout"` →
-`"deck"`), the demo pin (`?layout=<name>` → `?deck=<name>`,
-`HelloMessage.layout` → `.deck`), HTTP endpoints (`/layouts` → `/decks`,
-`/layout/<id>` → `/deck/<id>`), the `/diag` JSON keys (`layouts` → `decks`,
-`layout_id` → `deck_id`), the `deckctl layout|layouts` subcommands, the
-`--decks-dir` flag, the home-manager `decksDir` option, and the Prometheus
-`deckd_layout_*` counters all moved with it. "Layout" now means only the
-on-screen arrangement (grid/reflow) — see [CONTEXT.md](CONTEXT.md).
 
 ## Documentation
 

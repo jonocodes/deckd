@@ -1,5 +1,7 @@
 # Orientation: scaling grid, not locked to portrait
 
+> **Superseded by** [ADR-0010](0010-grid-reflow.md). There is no transpose any more.
+
 The PWA manifest does not lock orientation. The client grid scales to fill the available space after subtracting chrome in whatever orientation the device is held.
 
 Decks are authored in **landscape orientation** (the natural shape of the chrome-excluded area on a horizontally-held phone or tablet). When the viewport is in **portrait**, the client **transposes** every widget's grid coordinates diagonally: `[x, y, w, h] → [y, x, h, w]`. A deck authored as 4×2 (four buttons across, two rows down) renders as 2×4 in portrait — same button count, same relative arrangement, cells sized for the taller-than-wide surface.

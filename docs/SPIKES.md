@@ -33,7 +33,7 @@ Owner context: solo project, planning-first workflow. Spikes come first because 
   - Added smoke coverage for the jog message path with a fake scroll sink.
   - Manual same-machine uinput test works with `sleep 2 && .venv/bin/python -u scripts/send_scroll.py`, using the delay to move the pointer over the target scroll area before events fire.
   - Added LAN testing path: `just build-client`, `just run-daemon-lan`, then open `http://<desktop-lan-ip>:8765` from the phone. The built client uses `window.location.host` for WebSocket reconnect.
-  - Added Vite LAN testing path: `just run-daemon-dev-lan` plus `just dev-client-lan`, then open `http://lute:5173` or Vite's printed Network URL from the phone. Vite binds to `0.0.0.0`; `VITE_DECKD_WS` points back to the daemon on port 8765.
+  - Added Vite LAN testing path: `just run-daemon-lan` plus `just dev-client-lan`, then open `http://lute:5173` or Vite's printed Network URL from the phone. Vite binds to `0.0.0.0`; `VITE_DECKD_WS` points back to the daemon on port 8765.
   - Phone-to-desktop validation succeeded: dragging the jogstrip in the phone browser scrolls desktop apps via uinput.
   - Added udev rule artifact at `packaging/udev/70-deckd-uinput.rules`.
   - Added NixOS spike module at `packaging/nixos/deckd-spike.nix` for uinput, `input` group membership, and a user service.

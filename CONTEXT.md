@@ -1,6 +1,6 @@
 # deckd
 
-An app-aware touch control surface for the Linux desktop. A daemon watches the focused application and pushes decks to a browser-based client that renders touch controls and sends back semantic events.
+An app-aware touch control surface for the desktop (Linux and macOS). A daemon watches the focused application and pushes decks to a browser-based client that renders touch controls and sends back semantic events.
 
 ## Language
 
@@ -10,7 +10,7 @@ An app-aware touch control surface for the Linux desktop. A daemon watches the f
 The per-app configuration of what to show on the client surface: an ordered list of widgets plus the chrome identity (ADR-0007). Defined in a YAML file matched by the focused app's identity; one deck is the default fallback.
 
 **Widget**:
-A single interactive element in a deck. Current kinds: `button`, `jogstrip`, `trackpad`, `meter`, `stats`, `media`. A media widget is a composite surface with internal playback, position, volume, and metadata controls.
+A single interactive element in a deck. The kinds are the `Widget.kind` values in `daemon/deckd/decks.py`. A media widget is a composite surface with internal playback, position, volume, and metadata controls.
 _Avoid_: control, element, tile
 
 **Reflow**:
@@ -26,7 +26,7 @@ How many whole cells the current area holds at the user's minimum button size. U
 _Avoid_: budget, limit, max widgets
 
 **Chrome**:
-The persistent UI shell that surrounds every deck. Consists of a bottom strip (app badge, connection indicator, manual control mode button, settings button) and a right-side jogstrip. Chrome is always visible; decks render in the remaining space. The right-side jogstrip can be disabled per-deck with `jogstrip: false`. The bottom strip's app badge optionally carries a `display_name`, a `theme` colour, and an `icon` (ADR-0007) the daemon relays opaquely from the active deck.
+The persistent UI shell that surrounds every deck. Consists of a bottom strip (app badge, connection indicator, and buttons that switch the main area to other views such as manual control, now playing and running programs) and a right-side jogstrip. Chrome is always visible; decks render in the remaining space. The right-side jogstrip can be disabled per-deck with `jogstrip: false`. The bottom strip's app badge optionally carries a `display_name`, a `theme` colour, and an `icon` (ADR-0007) the daemon relays opaquely from the active deck.
 _Avoid_: global bar, status bar, toolbar
 
 **App badge**:
@@ -55,13 +55,13 @@ A widget for high-resolution relative scroll input. The user drags a finger; the
 _Avoid_: scroll strip, slider
 
 **Trackpad**:
-A widget for relative pointer movement. Finger movement maps to `REL_X`/`REL_Y` deltas. Supports tap (left click), two-finger tap (right click), and tap-and-a-half drag lock.
+The relative-pointer surface in manual control mode. Finger movement maps to `REL_X`/`REL_Y` deltas. Supports tap (left click), two-finger tap (right click), and tap-and-a-half drag lock.
 _Avoid_: touchpad, pad widget
 
 ### Actions
 
 **Action**:
-What the daemon does when a widget is activated. Primitives: `key` (uinput keystroke), `shell` (subprocess), `dbus` (D-Bus method call), `applescript` (macOS `osascript`), `url` (open URL in default browser), `text` (inject typed string). Nothing app-specific is ever hard-coded; all behavior lives in config.
+What the daemon does when a widget is activated: a keystroke, a subprocess, a D-Bus call, an AppleScript, opening a URL, typing text, and so on. The primitives are the fields of `Action` in `daemon/deckd/decks.py`. Nothing app-specific is ever hard-coded; all behavior lives in config.
 _Avoid_: command, handler, binding
 
 ### App identity
@@ -71,13 +71,13 @@ The identity of the currently focused application as reported by the platform ba
 _Avoid_: window info, focus info, app context
 
 **Match**:
-The list of `app_id` / `wm_class` strings in a deck's YAML that determine which focused app activates that deck. The daemon falls back to the `default` deck when no match is found.
+The list of identity strings (`app_id` / `wm_class`, or `title:` globs for web apps) in a deck's YAML that determine which focused app activates that deck. The daemon falls back to the `default` deck when no match is found.
 _Avoid_: trigger, selector, rule
 
 ### System boundary
 
 **Platform backend**:
-The OS-specific implementation of input injection (`inject_scroll`, `inject_pointer`, `click`, `inject_key`) and focus watching (`watch_active_app`). Isolated behind a protocol so macOS or other platforms slot in without touching the rest of the daemon.
+The OS-specific implementation of focus watching, window listing and raising, and session state (`PlatformBackend` in `daemon/deckd/platform.py`; macOS in `platform_macos.py`). Input injection is separate, in the input sinks (`daemon/deckd/input.py`). New platforms slot in without touching the rest of the daemon.
 _Avoid_: OS adapter, backend driver
 
 **Client**:
