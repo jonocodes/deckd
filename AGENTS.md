@@ -1,6 +1,6 @@
 ## Onboarding
 
-Start with [docs/ONBOARDING.md](docs/ONBOARDING.md) — repository map, mandatory read order, protocol locations, development modes, verification ladder, and authoritative artifact guide.
+Start with [docs/ONBOARDING.md](docs/ONBOARDING.md) — repository map, read order, authoritative artifacts, dev loop, worktrees, and verification ladder.
 
 ### Issue tracker
 
