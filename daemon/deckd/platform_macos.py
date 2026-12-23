@@ -1,45 +1,4 @@
-"""macOS backend: focus detection + window enumeration/raise + key/pointer/scroll sinks.
-
-No new native deps, no kernel extensions. Keys + focus shell out to
-``osascript`` (AppleScript); scroll + pointer + click go through
-PyObjC ``Quartz`` so we can do held-button drags the trackpad's
-tap-and-a-half gesture needs. cliclick was an earlier choice for
-pointer / click but couldn't model a held button across multiple
-moves -- Quartz's ``LeftMouseDragged`` is.
-
-Window enumeration + raise (switcher parity, #135) happen in-process
-too: ``Quartz.CGWindowListCopyWindowInfo`` yields on-screen windows
-(front-to-back = MRU proxy), kept only when the owning app's
-``NSRunningApplication`` activation policy marks it a user app, and
-AppKit + ``ApplicationServices`` Accessibility raise the chosen one. Window
-numbers are stable for a window's lifetime and serve as the opaque
-``window_id`` sent to the client. Accessibility consent is gated by
-``MacKeySink._check_system_events`` at keysink startup.
-
-Capability matrix (sketch):
-
-  +-----------------------------+--------+------------------------------+
-  | capability                  | works? | how                          |
-  +-----------------------------+--------+------------------------------+
-  | focus detection             | yes    | osascript + System Events    |
-  | window enumeration          | yes    | Quartz ``CGWindowList``      |
-  | raise window                | yes    | AppKit + Accessibility (AX)  |
-  | raise app (``raise:``)      | yes    | AppKit app activation (no AX)|
-  | key injection (printable)   | yes    | osascript ``keystroke``      |
-  | key injection (non-print)   | partial| osascript ``key code`` (map) |
-  | combo modifiers             | yes    | ``using {command down}``     |
-  | mouse click (left/right)    | yes    | PyObjC Quartz CG mouse event |
-  | mouse relative motion       | yes    | PyObjC Quartz CG mouse event |
-  | mouse drag (held-button)    | yes    | PyObjC Quartz LeftMouseDragged |
-  | high-res wheel scroll       | yes    | PyObjC ``Quartz.CGEvent-     |
-  |                             |        | CreateScrollWheelEvent``     |
-  | session lock / display sleep| yes    | ``CGSessionCopyCurrent-      |
-  |                             |        | Dictionary`` + display sleep |
-  +-----------------------------+--------+------------------------------+
-
-The Linux ``UinputSink`` covers the same wire protocol but emits Linux
-evdev events.
-"""
+"""macOS backend. Capabilities and how each works: docs/PLATFORM-PARITY.md."""
 
 from __future__ import annotations
 
@@ -72,18 +31,11 @@ from .protocol import HealthIssue
 
 log = logging.getLogger("deckd.platform_macos")
 
-# Health-issue ids for the two System Events grants (#195, #196).
 ACCESSIBILITY_MISSING = "accessibility_missing"
 AUTOMATION_MISSING = "automation_system_events_missing"
 
 
 def _load_quartz() -> tuple[ModuleType | None, bool]:
-    """Lazy import of ``pyobjc-framework-Quartz``. Returns ``(module, available)``.
-
-    Both sinks (pointer / click and scroll) need the same module;
-    centralising the try / except avoids the duplicated boilerplate and
-    gives one place to log the install hint.
-    """
     try:
         import Quartz  # type: ignore
 
@@ -93,12 +45,7 @@ def _load_quartz() -> tuple[ModuleType | None, bool]:
 
 
 def _terminal_name() -> str:
-    """Return the name of the terminal app this process runs under.
-
-    Used for permission-setup instructions so the user knows exactly
-    which app to add in System Settings (e.g. iTerm.app, Code, cmux,
-    Terminal).
-    """
+    """The app to name in permission instructions (iTerm.app, Code, ...)."""
     # Inside a .app bundle (the DMG install) the parent is launchd, and
     # the TCC grant belongs to the bundle itself, so name that instead.
     bundle, sep, _ = sys.executable.partition(".app/Contents/MacOS/")
@@ -125,13 +72,9 @@ def _terminal_name() -> str:
 
 
 def _responsible_app_name() -> str:
-    """The app macOS charges this process's permissions to.
-
-    TCC grants follow the *responsible* process: inside the packaged app
-    that is ``deckd.app`` itself (its parent is launchd, which is no help
-    to a user hunting through Settings); from a checkout it is whatever
-    terminal / editor launched the daemon.
-    """
+    """The app macOS charges this process's permissions to: TCC grants
+    follow the *responsible* process, ``deckd.app`` when packaged, else
+    the terminal that launched the daemon."""
     if getattr(sys, "frozen", False):
         return "deckd.app"
     return _terminal_name()
@@ -147,15 +90,11 @@ def _log_input_monitoring_hint(prefix: str) -> None:
 
 
 def _accessibility_missing_issue(app: str, bundle_id: str | None) -> HealthIssue:
-    """The ``accessibility_missing`` health issue, naming ``app`` (#195).
-
-    The re-add step is for a stale grant: an ad-hoc build gets a new code
-    identity on every rebuild, and the first certificate-signed build
-    changes it once (#194), so Settings can show deckd switched on while the
-    grant no longer applies. macOS 26's Settings gives no reliable way to
-    remove that entry, so when the bundle id is known (the packaged app)
-    the step gives the ``tccutil`` command that clears it. From a checkout
-    the grant is the terminal's, whose bundle id we don't know.
+    """The re-add step is for a stale grant: a change of code identity
+    (every ad-hoc rebuild, or the switch to a signed build) leaves deckd
+    shown as on while the grant no longer applies. macOS 26's Settings
+    can't reliably remove that entry, hence ``tccutil`` when the bundle
+    id is known.
     """
     if bundle_id is not None:
         # The packaged app can open the pane itself, and its prompt lists
@@ -195,14 +134,9 @@ def _accessibility_missing_issue(app: str, bundle_id: str | None) -> HealthIssue
 
 
 def _automation_missing_issue(app: str, bundle_id: str | None) -> HealthIssue:
-    """The ``automation_system_events_missing`` health issue (#196).
-
-    Automation entries can't be added with + in Settings: macOS lists an
-    app only after it has asked once. So when the entry is missing (or on
-    but stale, the same story as Accessibility), the way back is to reset
-    the decision and let deckd's next System Events call ask again. The
-    focus poller makes that call within a second, so the prompt appears
-    on its own.
+    """Automation entries can't be added with + in Settings: macOS lists
+    an app only after it has asked once. So the fix is to reset the
+    decision and let the focus poller's next System Events call prompt.
     """
     if bundle_id is not None:
         missing = (
@@ -233,10 +167,6 @@ def _automation_missing_issue(app: str, bundle_id: str | None) -> HealthIssue:
     )
 
 
-# ---------------------------------------------------------------------------
-# Permission failures seen at action time (#196)
-# ---------------------------------------------------------------------------
-
 # AppleScript error numbers that mean "a TCC grant is missing", keyed to
 # the health issue that explains the fix. -1743 is errAEEventNotPermitted
 # (Automation of System Events denied); 1002 is System Events refusing
@@ -266,12 +196,10 @@ class PermissionLedger:
 
     The proactive checks (``AXIsProcessTrusted``, ``AEDeterminePermission-
     ToAutomateTarget``) can be unavailable or disagree with what osascript
-    actually gets, so every System Events call reports its result here
-    too. A denial is held until a later call proves the grant: a focus
-    query that succeeds proves Automation; a keystroke that succeeds
-    proves both. Shared by the key sink (which records) and the focus
-    backend (which records and reports), and read from the health
-    poller's worker thread, hence the lock.
+    actually gets, so every System Events call reports here too. A denial
+    is held until a later call proves the grant: a focus query proves
+    Automation; a keystroke proves both. Locked because the health poller
+    reads it from a worker thread.
     """
 
     def __init__(self) -> None:
@@ -279,18 +207,14 @@ class PermissionLedger:
         self._lock = threading.Lock()
 
     def observe(self, returncode: int, stderr: str, *, keystroke: bool) -> str | None:
-        """Record one finished osascript call. Returns the denied issue id, if any."""
         if returncode == 0:
             self.record_success(keystroke=keystroke)
             return None
         return self.record_failure(stderr)
 
     def record_failure(self, stderr: str) -> str | None:
-        """Record a failed System Events call; only a permission refusal counts.
-
-        Returns the denied issue id, or ``None`` for an unrelated failure,
-        which says nothing about the grants either way.
-        """
+        """Only a permission refusal counts; any other failure says nothing
+        about the grants."""
         issue = classify_osascript_error(stderr)
         if issue is None:
             return None
@@ -302,8 +226,6 @@ class PermissionLedger:
         return issue
 
     def record_success(self, *, keystroke: bool) -> None:
-        """A System Events call worked: Automation is granted, and if it sent
-        a keystroke, Accessibility is too."""
         with self._lock:
             self._denied.discard(AUTOMATION_MISSING)
             if keystroke:
@@ -322,13 +244,7 @@ _KEYSTROKE_PROBE = 'tell application "System Events" to keystroke ""'
 
 
 def _probe_keystroke() -> tuple[int, str]:
-    """Send an empty keystroke through System Events: ``(returncode, stderr)``.
-
-    Exercises both grants without typing anything. Run once at keysink
-    startup, then only while a denial is held (see
-    :meth:`MacFocusBackend.health_issues`), so a healthy host never pays
-    for it in the poll.
-    """
+    """An empty keystroke exercises both grants without typing anything."""
     try:
         proc = subprocess.run(
             ["osascript", "-e", _KEYSTROKE_PROBE],
@@ -340,7 +256,6 @@ def _probe_keystroke() -> tuple[int, str]:
 
 
 def _blocked_message(issue_id: str) -> str:
-    """The toast for a key press the OS refused (#196)."""
     app = _responsible_app_name()
     if issue_id == AUTOMATION_MISSING:
         return (
@@ -349,10 +264,6 @@ def _blocked_message(issue_id: str) -> str:
         )
     return f"Key press blocked: {app} needs Accessibility permission."
 
-
-# ---------------------------------------------------------------------------
-# Proactive Automation check (#196)
-# ---------------------------------------------------------------------------
 
 _SYSTEM_EVENTS_BUNDLE_ID = "com.apple.systemevents"
 _AE_NO_ERR = 0
@@ -384,11 +295,8 @@ def _core_services() -> ctypes.CDLL:
 
 
 def _automation_status(status: int) -> bool | None:
-    """Map ``AEDeterminePermissionToAutomateTarget``'s OSStatus to a verdict.
-
-    Only ``noErr`` and ``errAEEventNotPermitted`` are answers. Not asked
+    """Only ``noErr`` and ``errAEEventNotPermitted`` are answers. Not asked
     yet (-1744) isn't a denial: the first System Events call will prompt.
-    System Events not running (-600) and anything else mean "can't tell".
     """
     if status == _AE_NO_ERR:
         return True
@@ -398,13 +306,10 @@ def _automation_status(status: int) -> bool | None:
 
 
 def _automation_permission() -> bool | None:
-    """May this process send Apple events to System Events?
+    """May this process send Apple events to System Events? Never prompts.
 
-    Asks TCC without showing the consent prompt (``askUserIfNeeded`` is
-    false). Plain ctypes against CoreServices: PyObjC doesn't wrap the
-    ``AEAddressDesc`` the call needs. ``None`` off macOS or on any error.
-    The call can block briefly, so the health poller runs it off the
-    event loop.
+    Plain ctypes because PyObjC doesn't wrap the ``AEAddressDesc`` the
+    call needs. It can block briefly; call it off the event loop.
     """
     if sys.platform != "darwin":
         return None
@@ -426,12 +331,7 @@ def _automation_permission() -> bool | None:
     return _automation_status(status)
 
 
-# ---------------------------------------------------------------------------
-# Focus
-# ---------------------------------------------------------------------------
-
-# AppleScript returns three pipe-delimited fields. Pipe is rare enough in
-# process names / window titles that this is fine as a sketch.
+# ``|||`` is unlikely enough in a process name to split on.
 _FOCUS_SCRIPT = """
 tell application "System Events"
   set frontProc to first process whose frontmost is true
@@ -447,10 +347,6 @@ end tell
 
 
 class MacFocusBackend(PlatformBackend):
-    """Read the frontmost app's process name + front window title via
-    System Events. ``app_id`` is the process name; ``wm_class`` is left
-    None (the Mac concept doesn't map 1:1).
-    """
 
     def __init__(
         self,
@@ -465,8 +361,6 @@ class MacFocusBackend(PlatformBackend):
         try:
             out = await _run("osascript", "-e", _FOCUS_SCRIPT)
         except RuntimeError as exc:
-            # A -1743 here is the focus half of a missing Automation grant
-            # (#196): the deck stops following the front app.
             self._ledger.record_failure(str(exc))
             raise
         self._ledger.record_success(keystroke=False)
@@ -482,9 +376,6 @@ class MacFocusBackend(PlatformBackend):
     _app_name: str | None = None
 
     def capabilities(self) -> frozenset[str]:
-        # ``session_lock`` / ``session_blank`` (#161): both halves come from
-        # Quartz with no permission grant -- see :meth:`watch_session_state`.
-        # ``raise_app``: NSRunningApplication activation, no grant needed.
         return frozenset(
             {
                 "watch_active_app",
@@ -497,16 +388,9 @@ class MacFocusBackend(PlatformBackend):
         )
 
     def health_issues(self) -> list[HealthIssue]:
-        """Report missing Accessibility (#195) and Automation (#196) grants.
-
-        Each grant is missing when its proactive check says so
-        (``AXIsProcessTrusted`` / ``AEDeterminePermissionToAutomateTarget``,
-        re-read on every call so a grant made while the daemon runs clears
-        the issue on the next poll) *or* when an osascript call was refused
-        for it. A refusal held in the ledger is re-checked with an empty
-        keystroke each poll, so it clears on its own too. ``None`` from a
-        proactive check (no way to tell) reports nothing by itself.
-        """
+        """A grant is missing when its proactive check says so or an
+        osascript call was refused for it. A held refusal is re-probed each
+        poll (only then, so a healthy host never pays for the probe)."""
         if self._ledger.denied():
             returncode, stderr = self._keystroke_probe()
             self._ledger.observe(returncode, stderr, keystroke=True)
@@ -528,16 +412,8 @@ class MacFocusBackend(PlatformBackend):
     async def watch_windows(
         self, *, interval_s: float = 0.1
     ) -> AsyncIterator[Sequence[WindowInfo]]:
-        """Poll on-screen app windows in front-to-back order.
-
-        System agents (the TCC prompt, notification and login UI, Control
-        Center…) are filtered out — see :func:`_is_user_app_window`.
-
-        CGWindowList's order is front-to-back, which is the closest native
-        macOS equivalent to the MRU ordering used by the Linux backends.
-        Window numbers are stable for a window's lifetime and become the
-        opaque ``window_id`` sent to the client.
-        """
+        """Poll on-screen app windows, front-to-back: the closest macOS
+        has to the Linux backends' most-recently-used order."""
         last: Sequence[WindowInfo] | None = None
         while True:
             try:
@@ -559,7 +435,6 @@ class MacFocusBackend(PlatformBackend):
         return _user_windows_from_cg_payloads(payloads, _running_app_lookup())
 
     async def raise_window(self, window_id: str) -> None:
-        """Activate the owning app and raise the matching AX window."""
         try:
             quartz = self._quartz()
             target = int(window_id)
@@ -619,19 +494,12 @@ class MacFocusBackend(PlatformBackend):
     async def watch_session_state(
         self, *, interval_s: float = 2.0
     ) -> AsyncIterator[SessionState]:
-        """Poll the session's lock + display-sleep state; yield on change (#161).
+        """Poll the session's lock + display-sleep state; yield on change.
 
-        Mirrors the GNOME backend's poll (same cadence, same failure
-        model): one cheap Quartz read per tick, off the event loop via
-        :func:`asyncio.to_thread`. No permission grant is needed, unlike
-        injection. The push alternative (``com.apple.screenIsLocked`` on
-        ``NSDistributedNotificationCenter``) needs a live ``CFRunLoop``,
-        which costs more to bridge into asyncio than a 2 s poll saves.
-
-        A failing read (no Quartz, no window-server session -- e.g. the
-        daemon started over ssh) is logged once at warning and the
-        watcher keeps polling, so it self-heals and never strands the
-        client in a lock view: no snapshot means no ``state`` frame.
+        Polled because the push alternative (``com.apple.screenIsLocked``)
+        needs a live ``CFRunLoop``, which costs more to bridge into asyncio
+        than a 2 s poll saves. A failed read (e.g. started over ssh) yields
+        nothing, so the client is never stranded in a lock view.
         """
         last: SessionState | None = None
         warned = False
@@ -658,21 +526,9 @@ class MacFocusBackend(PlatformBackend):
     async def raise_app(self, identity: str) -> bool:
         """Activate the running app ``identity`` names (the ``raise:`` action).
 
-        Resolved against ``NSWorkspace.runningApplications`` with the deck
-        matcher's rule (:func:`deckd.decks.identity_matches`: casefolded,
-        and a bare token covers a reverse-DNS id's last segment) over each
-        app's localized name, bundle id and executable name — so
-        ``thunderbird``, ``Thunderbird`` and ``org.mozilla.thunderbird``
-        all find Thunderbird. Only regular (Dock) apps are candidates; an
-        agent or helper process never wins.
-
-        Returns ``False`` when no running app matches (same contract as
-        the GNOME / KDE backends); raises :class:`RaiseAppDeclined` when
-        one matched but macOS refused to activate it. App activation needs
-        no Accessibility grant — unlike :meth:`raise_window`, nothing is
-        raised per-window, so the app comes forward with its own
-        frontmost window (a hidden app is unhidden first; an app whose
-        windows are all minimized comes forward with none showing).
+        Unlike :meth:`raise_window` this needs no Accessibility grant: the
+        app comes forward with its own front window, so one whose windows
+        are all minimized comes forward with none showing.
         """
         appkit = _load_appkit()
         _refresh_running_applications(appkit)
@@ -697,36 +553,25 @@ class MacFocusBackend(PlatformBackend):
         return quartz
 
 
-# ---------------------------------------------------------------------------
-# Session lock / display sleep (#161, #26)
-# ---------------------------------------------------------------------------
-
 # Literal key names (not the PyObjC constants) so the pure mapper runs
 # without Quartz. ``kCGSessionOnConsoleKey``'s *value* carries the extra
 # "S" -- that is the key the dictionary actually uses.
 _CG_SCREEN_IS_LOCKED = "CGSSessionScreenIsLocked"
 _CG_ON_CONSOLE = "kCGSSessionOnConsoleKey"
 
-# Upper bound for ``CGGetOnlineDisplayList``; far beyond any real desk.
 _MAX_DISPLAYS = 32
 
 
 def _session_state_from_cg(
     session: Mapping[str, Any], displays_asleep: Sequence[bool]
 ) -> SessionState:
-    """Map a ``CGSessionCopyCurrentDictionary`` dict + per-display sleep
-    flags to deckd's two-state :class:`SessionState`.
+    """``CGSessionCopyCurrentDictionary`` + per-display sleep flags.
 
-    - ``locked``: ``CGSSessionScreenIsLocked`` is true (the key is
-      *absent* while unlocked), or ``kCGSSessionOnConsoleKey`` is
-      explicitly false -- fast user switching put another user at the
-      console, so nothing deckd does reaches a screen and the
-      command-execution gate has to hold just the same. An absent
-      console key reads as on-console (never lock on missing data).
-    - ``blanked``: every online display is asleep. No displays at all
-      (headless) is *not* blanked -- nothing to observe. A screensaver
-      over an awake display is not detected; with "require password"
-      set it shows up as ``locked`` anyway.
+    - ``locked`` also when ``kCGSSessionOnConsoleKey`` is explicitly false:
+      fast user switching put someone else at the console, so the command
+      gate must hold. A missing key never locks.
+    - ``blanked`` needs every display asleep; no displays (headless) is
+      not blanked. A screensaver over an awake display isn't detected.
     """
     locked = bool(session.get(_CG_SCREEN_IS_LOCKED, False))
     on_console = session.get(_CG_ON_CONSOLE)
@@ -737,11 +582,10 @@ def _session_state_from_cg(
 
 
 def _read_session_state(quartz: Any) -> SessionState:
-    """One blocking Quartz read (call via :func:`asyncio.to_thread`)."""
+    """Blocking; call via :func:`asyncio.to_thread`."""
     session = quartz.CGSessionCopyCurrentDictionary()
     if session is None:
-        # No window-server session for this process (ssh, launchd
-        # daemon context): we can't tell, so don't claim anything.
+        # No window-server session (ssh, launchd daemon context).
         raise RuntimeError("CGSessionCopyCurrentDictionary returned None")
     err, displays, count = quartz.CGGetOnlineDisplayList(_MAX_DISPLAYS, None, None)
     if err != 0:
@@ -751,36 +595,24 @@ def _read_session_state(quartz: Any) -> SessionState:
 
 
 def _ax_trusted() -> bool | None:
-    """Is this process tree trusted for Accessibility?
-
-    ``None`` when the API isn't importable (non-macOS, or PyObjC not
-    installed) — "unknown", not "untrusted".
-    """
+    """``None`` when the API isn't importable: unknown, not untrusted."""
     try:
         import ApplicationServices  # type: ignore[import-not-found]
     except ImportError:
         return None
-    # PyObjC's stubs don't declare the AX namespace, but the symbol is
-    # there at runtime (same story as the kAX* constants used by
-    # raise_window).
+    # PyObjC's stubs don't declare the AX namespace; it exists at runtime.
     return bool(ApplicationServices.AXIsProcessTrusted())  # pyright: ignore[reportAttributeAccessIssue]
 
 
-# The value of ``kAXTrustedCheckOptionPrompt``. Used when PyObjC doesn't
-# export the constant, so the prompt still works on an older PyObjC.
+# ``kAXTrustedCheckOptionPrompt``'s value, for a PyObjC that doesn't export it.
 _AX_PROMPT_OPTION = "AXTrustedCheckOptionPrompt"
 
 
 def request_accessibility() -> bool | None:
-    """Like :func:`_ax_trusted`, but ask macOS to prompt when untrusted.
+    """Like :func:`_ax_trusted`, but prompt when untrusted.
 
-    ``AXIsProcessTrustedWithOptions`` with the prompt option shows the
-    system dialog (*"deckd would like to control this computer using
-    accessibility features"*, with an **Open System Settings** button) and
-    adds the app to the Accessibility list, switched off. The user then only
-    has to flip the switch, not find the app with **+**. When the process is
-    already trusted it shows nothing. Returns the trust state before any
-    grant, or ``None`` when the API isn't importable.
+    The prompt also adds the app to the Accessibility list, switched off,
+    so the user only flips the switch instead of finding the app with +.
     """
     try:
         import ApplicationServices  # type: ignore[import-not-found]
@@ -793,9 +625,7 @@ def request_accessibility() -> bool | None:
 
 
 class RaiseAppDeclined(RuntimeError):
-    """A running app matched a ``raise:`` identity but
-    ``activateWithOptions_`` returned ``NO`` (the app is terminating, or
-    the system refused the activation)."""
+    """A running app matched but macOS refused to activate it."""
 
     def __init__(self, identity: str) -> None:
         super().__init__(f"macOS declined to activate the app matching {identity!r}")
@@ -803,7 +633,6 @@ class RaiseAppDeclined(RuntimeError):
 
 
 def _load_appkit() -> ModuleType:
-    """Load AppKit lazily so Linux can import this module."""
     import AppKit  # type: ignore[import-not-found]
 
     return AppKit
@@ -812,16 +641,11 @@ def _load_appkit() -> ModuleType:
 def _refresh_running_applications(appkit: Any) -> None:
     """Let ``NSWorkspace.runningApplications`` catch up with reality.
 
-    AppKit only updates that list (and each ``NSRunningApplication``'s
-    properties) while the *main* run loop runs. The CLI daemon runs
-    asyncio on the main thread and never spins a Cocoa run loop, so
-    without this the list is frozen at first use: an app launched after
-    the daemon started is invisible, one that quit still looks alive
-    (observed on macOS 26: a freshly launched Calculator only appeared
-    after a pump). One non-blocking pass — ``distantPast`` returns at once
-    — is enough. Off the main thread (the menu-bar app runs the server on
-    a worker thread while AppKit drives the main run loop) the list is
-    already live and the main run loop isn't ours to drive, so skip.
+    AppKit only updates that list while the *main* run loop runs. The CLI
+    daemon runs asyncio on the main thread and never spins one, so without
+    a pump the list is frozen at first use (a newly launched app stays
+    invisible). Off the main thread (the menu-bar app) AppKit already
+    drives the run loop, and it isn't ours to drive.
     """
     if not appkit.NSThread.isMainThread():
         return
@@ -831,8 +655,6 @@ def _refresh_running_applications(appkit: Any) -> None:
 
 
 def _running_app_identities(app: Any) -> tuple[str | None, ...]:
-    """The names a ``raise:`` identity may use for ``app``: its localized
-    name, bundle id, and executable file name."""
     executable = app.executableURL()
     return (
         _str_or_none(app.localizedName()),
@@ -846,7 +668,7 @@ def _str_or_none(value: Any) -> str | None:
 
 
 def _find_running_app(apps: Any, identity: str, *, regular_policy: int) -> Any | None:
-    """First regular, live app in ``apps`` whose identity ``identity`` covers."""
+    """Only regular (Dock) apps, so a helper or agent process never wins."""
     for app in apps:
         if app.activationPolicy() != regular_policy or app.isTerminated():
             continue
@@ -856,14 +678,13 @@ def _find_running_app(apps: Any, identity: str, *, regular_policy: int) -> Any |
 
 
 def _load_raise_apis() -> tuple[ModuleType, ModuleType]:
-    """Load AppKit and Accessibility lazily so Linux can import this module."""
     import AppKit  # type: ignore[import-not-found]
     import ApplicationServices  # type: ignore[import-not-found]
 
     return AppKit, ApplicationServices
 
 
-# ``(title, (x, y, width, height))`` of a window, either side may be unknown.
+# ``(title, (x, y, width, height))``; either may be unknown.
 _WindowFrame = tuple[str | None, tuple[float, float, float, float] | None]
 
 _APPLICATION_SERVICES_PATH = (
@@ -873,14 +694,11 @@ _APPLICATION_SERVICES_PATH = (
 
 @functools.cache
 def _ax_get_window_fn() -> Any:
-    """Load the private ``_AXUIElementGetWindow`` once; ``None`` if missing.
+    """The private ``_AXUIElementGetWindow``, or ``None`` if missing.
 
-    The public AX API has no attribute that maps an AX window to its
-    ``CGWindowID`` (there is no ``kAXWindowNumberAttribute``; the raw
-    ``"AXWindowNumber"`` attribute is unsupported). This private
-    HIServices call is the de-facto way to do it (yabai, AltTab and
-    Hammerspoon all use it). A failure is cached, so a macOS that drops
-    the symbol costs one lookup, not one per raise.
+    The public AX API can't map an AX window to its ``CGWindowID``; this
+    private call is the de-facto way (yabai, AltTab and Hammerspoon use
+    it). Cached, so a macOS without it costs one lookup, not one per raise.
     """
     try:
         lib = ctypes.cdll.LoadLibrary(_APPLICATION_SERVICES_PATH)
@@ -894,7 +712,6 @@ def _ax_get_window_fn() -> Any:
 
 
 def _ax_window_id(window: Any) -> int | None:
-    """The ``CGWindowID`` of an AX window element, or ``None`` if unknown."""
     fn = _ax_get_window_fn()
     if fn is None:
         return None
@@ -911,8 +728,6 @@ def _ax_window_id(window: Any) -> int | None:
 
 
 def _ax_window_frame(accessibility: Any, window: Any) -> _WindowFrame:
-    """``AXTitle`` and ``AXPosition``/``AXSize`` of an AX window."""
-
     def attribute(name: Any) -> Any:
         error, value = accessibility.AXUIElementCopyAttributeValue(window, name, None)
         return value if error == accessibility.kAXErrorSuccess else None
@@ -934,7 +749,6 @@ def _ax_window_frame(accessibility: Any, window: Any) -> _WindowFrame:
 
 
 def _cg_window_frame(payload: dict[str, Any]) -> _WindowFrame:
-    """The CGWindowList counterpart of :func:`_ax_window_frame`."""
     title = payload.get("kCGWindowName")
     raw = payload.get("kCGWindowBounds") or {}
     try:
@@ -950,11 +764,8 @@ def _cg_window_frame(payload: dict[str, Any]) -> _WindowFrame:
 
 
 def _frames_match(ax: _WindowFrame, cg: _WindowFrame) -> bool:
-    """Same bounds (to a point), and same title when CG reports one.
-
-    ``kCGWindowName`` is withheld without Screen Recording consent, so a
-    missing CG title doesn't veto a bounds match.
-    """
+    """``kCGWindowName`` is withheld without Screen Recording consent, so a
+    missing CG title doesn't veto a bounds match."""
     ax_title, ax_bounds = ax
     cg_title, cg_bounds = cg
     if ax_bounds is None or cg_bounds is None:
@@ -974,10 +785,8 @@ def _pick_ax_window(
 ) -> Any | None:
     """The AX window among ``windows`` that is CG window ``target``.
 
-    Matches on the real window id (:func:`_ax_window_id`). Windows whose
-    id is unknown (the private symbol missing or failing) fall back to:
-    the app's only window, else the one window whose title and frame
-    match the CG payload. ``None`` when nothing matches unambiguously.
+    Without a window id (the private symbol missing or failing), fall back
+    to the app's only window, else the one whose title and frame match.
     """
     unknown = []
     for window in windows:
@@ -1004,15 +813,12 @@ def _is_standard_cg_window(payload: dict[str, Any]) -> bool:
     )
 
 
-# NSApplicationActivationPolicy values (AppKit). Spelled out so the
-# filter below stays pure and importable off macOS.
+# NSApplicationActivationPolicy values, spelled out so this imports off macOS.
 _POLICY_REGULAR = 0
 _POLICY_ACCESSORY = 1
 
-# Owners never listed when their app can't be looked up (AppKit missing,
-# or the process exited between the window list and the lookup). With a
-# working lookup, the activation-policy rule in ``_is_user_app_window``
-# already drops all of them.
+# Only consulted when the owning app can't be looked up; otherwise the
+# activation-policy rule in ``_is_user_app_window`` drops these anyway.
 _SYSTEM_OWNER_DENYLIST: frozenset[str] = frozenset(
     {
         "universalAccessAuthWarn",  # TCC "Accessibility Access" prompt
@@ -1033,15 +839,12 @@ _SYSTEM_OWNER_DENYLIST: frozenset[str] = frozenset(
 
 @dataclass(frozen=True)
 class _OwnerApp:
-    """What AppKit knows about a window's owning process."""
-
     policy: int
     bundle_id: str | None = None
     bundle_path: str | None = None
 
     @property
     def is_system(self) -> bool:
-        """Ships with macOS: lives on the sealed system volume, or is Apple's."""
         return bool(
             (self.bundle_path and self.bundle_path.startswith("/System/"))
             or (self.bundle_id and self.bundle_id.startswith("com.apple."))
@@ -1054,18 +857,10 @@ OwnerLookup = Callable[[int], "_OwnerApp | None"]
 def _is_user_app_window(payload: dict[str, Any], lookup: OwnerLookup) -> bool:
     """Is this a window the switcher should list?
 
-    Standard (layer-0, real pid) windows only, then by the owning app's
-    activation policy:
-
-    - **Regular** (has a Dock icon) — listed, Apple's own apps included.
-    - **Accessory** (no Dock icon) — listed unless it ships with macOS.
-      System agents such as the TCC prompt ``universalAccessAuthWarn``,
-      ``UserNotificationCenter`` or ``CoreServicesUIAgent`` are accessory
-      apps under ``/System/``; a third-party app with its Dock icon hidden
-      (TickTick's menu-bar mode) is accessory too and must stay.
-    - **Prohibited** (background-only) — never listed.
-
-    When the owner can't be looked up, fall back to an owner-name denylist.
+    Accessory (no Dock icon) apps are listed unless they ship with macOS:
+    system agents such as the TCC prompt are accessory apps under
+    ``/System/``, but so is a third-party app with its Dock icon hidden
+    (TickTick's menu-bar mode), which must stay.
     """
     if not _is_standard_cg_window(payload):
         return False
@@ -1083,7 +878,6 @@ def _is_user_app_window(payload: dict[str, Any], lookup: OwnerLookup) -> bool:
 def _user_windows_from_cg_payloads(
     payloads: Sequence[dict[str, Any]], lookup: OwnerLookup
 ) -> list[WindowInfo]:
-    """CGWindowList payloads (front-to-back) → the switcher's window rows."""
     cached: dict[int, _OwnerApp | None] = {}
 
     def memo(pid: int) -> _OwnerApp | None:
@@ -1099,11 +893,6 @@ def _user_windows_from_cg_payloads(
 
 
 def _running_app_lookup() -> OwnerLookup:
-    """An :data:`OwnerLookup` over AppKit's ``NSRunningApplication``.
-
-    Returns ``None`` for every pid when AppKit can't be imported, and for
-    a pid AppKit doesn't know (exited, or not an app — e.g. Window Server).
-    """
     try:
         import AppKit  # type: ignore[import-not-found]
     except ImportError:
@@ -1137,7 +926,6 @@ def _cg_window_list_options(quartz: Any) -> int:
 
 
 def _window_info_from_cg_payload(payload: dict[str, Any]) -> WindowInfo:
-    """Map a CGWindowList dictionary to deckd's platform-neutral shape."""
     owner = payload.get("kCGWindowOwnerName")
     title = payload.get("kCGWindowName")
     pid = payload.get("kCGWindowOwnerPID")
@@ -1154,12 +942,6 @@ def _window_info_from_cg_payload(payload: dict[str, Any]) -> WindowInfo:
     )
 
 
-# ---------------------------------------------------------------------------
-# Key sink (osascript keystroke / key code)
-# ---------------------------------------------------------------------------
-
-# AppleScript modifier clauses. ``super``/``meta`` map to Command (the Mac
-# "super" key); ``alt`` maps to Option; ``ctrl`` maps to Control.
 _MOD_CLAUSE: dict[str, str] = {
     "ctrl": "control",
     "shift": "shift",
@@ -1168,12 +950,9 @@ _MOD_CLAUSE: dict[str, str] = {
     "meta": "command",
 }
 
-# AppleScript ``key code`` numbers (HID usage IDs) for keys that need
-# layout-independent key codes. Letters and digits are sent as
-# ``keystroke "x"`` -- easier and locale-correct. But bracket keys
-# (``[`` / ``]``) vary by keyboard layout when sent as characters, so
-# they go through ``key code`` instead so they always hit the same
-# physical key.
+# macOS virtual key codes for ``key code``. Other printable keys go as
+# ``keystroke "x"``, which is layout-correct; the brackets go by key code
+# so they always hit the same physical key.
 _MAC_KEY_CODE: dict[str, int] = {
     "esc": 53, "escape": 53,
     "tab": 48,
@@ -1198,11 +977,7 @@ _MAC_KEY_CODE: dict[str, int] = {
 
 
 def _build_keystroke_script(keycodes: Sequence[int]) -> str | None:
-    """Translate an evdev keycode list into a single AppleScript line.
-
-    Returns ``None`` when the translation can't be expressed (e.g. an
-    unknown keycode); the caller should log and skip.
-    """
+    """``None`` when the combo can't be expressed in AppleScript."""
     if not keycodes:
         return None
 
@@ -1219,8 +994,6 @@ def _build_keystroke_script(keycodes: Sequence[int]) -> str | None:
                 return None
             mods.append(clause)
         else:
-            # ``parse_key_combo`` always puts the main key last, so the last
-            # non-modifier keycode wins.
             main_name = name
 
     if main_name is None:
@@ -1231,7 +1004,6 @@ def _build_keystroke_script(keycodes: Sequence[int]) -> str | None:
     if mods:
         mod_clause = " using {" + ", ".join(f"{m} down" for m in mods) + "}"
 
-    # Printable single-char -> ``keystroke "x"``; everything else -> ``key code N``.
     if len(main_name) == 1 and main_name.isprintable() and main_name not in _MAC_KEY_CODE:
         return f'tell application "System Events" to keystroke "{main_name}"{mod_clause}'
 
@@ -1243,15 +1015,9 @@ def _build_keystroke_script(keycodes: Sequence[int]) -> str | None:
 
 
 class MacKeySink(KeySink):
-    """Emit keys via osascript. Pointer + click + drag via PyObjC Quartz.
-
-    Quartz is needed (over the simpler cliclick path) because the
-    trackpad's tap-and-a-half gesture requires a held-button drag --
-    cliclick only knows ``click`` (down+up in one shot) and ``move``,
-    so it can't model the "press, move with button held, then release"
-    sequence the wire protocol demands. Quartz's CGEvent lets us split
-    those into ``LeftMouseDown`` / ``LeftMouseDragged`` / ``LeftMouseUp``.
-    """
+    """Keys via osascript; pointer, click and drag via Quartz CGEvents,
+    which (unlike cliclick) can hold a button down across moves for the
+    trackpad's tap-and-a-half drag."""
 
     def __init__(self, *, ledger: PermissionLedger | None = None) -> None:
         self._ledger = ledger if ledger is not None else PERMISSIONS
@@ -1264,26 +1030,15 @@ class MacKeySink(KeySink):
             )
         else:
             _log_input_monitoring_hint("[mac key]")
-        # Track the held-button state so emit_pointer emits
-        # ``LeftMouseDragged`` (not ``MouseMoved``) while the user is
-        # mid-drag. The server drives this via pad_drag start/end.
         self._dragging_left = False
         self._check_system_events()
         self._check_ax_trust()
 
-    # -- key -----------------------------------------------------------------
-
     def _check_system_events(self) -> None:
-        """Check that osascript can send keystrokes via System Events.
-
-        Needs both grants: Automation (System Events) and Accessibility.
-        macOS 14+ may silently deny keystroke injection even when the app
-        is listed in Accessibility preferences (a re-add often fixes it).
-        This probe warns at startup with actionable instructions instead
-        of failing silently on the first button press, and records the
-        result in the ledger so the client's banner is up before any
-        button is pressed (#196).
-        """
+        """Probe both System Events grants at startup, so the warning and
+        the client's banner come before the first press, not after it.
+        macOS 14+ may deny keystrokes even for an app listed as granted
+        (a re-add often fixes it)."""
         returncode, stderr = _probe_keystroke()
         issue = self._ledger.observe(returncode, stderr, keystroke=True)
         if returncode == 0:
@@ -1301,16 +1056,8 @@ class MacKeySink(KeySink):
 
     @staticmethod
     def _check_ax_trust() -> None:
-        """Warn when Accessibility is missing — the *silent* failure.
-
-        The osascript probe above covers the System Events grant, which is
-        separate: keystrokes and focus can work perfectly while every
-        Quartz event is dropped without an error and ``raise_window``
-        fails at ``AXRaise``. Both grants follow the responsible process
-        (the terminal / launchd agent), so this is worth saying at
-        startup rather than leaving the user to wonder why the trackpad
-        does nothing.
-        """
+        """Without Accessibility, keys and focus can still work while every
+        Quartz event is dropped with no error, so say so at startup."""
         if _ax_trusted() is not False:
             return
         log.warning(
@@ -1336,16 +1083,13 @@ class MacKeySink(KeySink):
         err = err or ""
         issue = self._ledger.observe(proc.returncode or 0, err, keystroke=True)
         if issue is not None:
-            # Refused for want of a grant (#196): raise so the server can
-            # toast the requesting client instead of the press vanishing.
+            # Raise so the client gets a toast instead of the press vanishing.
             log.warning("[mac key] osascript refused (%s): %s", issue, err.strip())
             raise PermissionDenied(issue, _blocked_message(issue))
         if err:
             log.warning("[mac key] osascript stderr: %s", err.strip())
         else:
             log.debug("[mac key] %s", script)
-
-    # -- pointer / click (Quartz) -------------------------------------------
 
     def emit_pointer(self, dx: int, dy: int) -> None:
         if not self._has_quartz:
@@ -1356,22 +1100,12 @@ class MacKeySink(KeySink):
         Q = self._Q
         if Q is None:
             return
-        # ``LeftMouseDragged`` keeps the left button logically held in the
-        # event stream; ``MouseMoved`` is plain cursor motion with no
-        # button. Picking the right one is what makes the tap-and-a-half
-        # drag-lock feel native (selections / windows actually drag).
+        # Moves during a held left button must be ``LeftMouseDragged`` or
+        # selections and windows don't drag.
         event_type = Q.kCGEventLeftMouseDragged if self._dragging_left else Q.kCGEventMouseMoved
-        # Compute the new absolute cursor position rather than setting the
-        # delta fields. ``CGEventCreateMouseEvent`` with a (0, 0) cursor
-        # position is read by Quartz as "warp the cursor to (0, 0)"; the
-        # deltaX / deltaY fields are then ignored (or applied in addition
-        # to the warp), so the cursor snaps to a screen corner on every
-        # event instead of moving relative to where it was. Posting at
-        # ``current + delta`` is the reliable path.
-        #
-        # Quartz mouse-event coordinates use top-left origin with Y down,
-        # same as CSS / iOS / Windows -- so dy from the wire (screen-down)
-        # maps directly to positive Y on the cursor.
+        # Post at an absolute ``current + delta``: Quartz reads a (0, 0)
+        # position as "warp to the corner" and ignores the delta fields.
+        # Quartz's Y grows downward, like the wire's dy.
         current = _cursor_pos(Q)
         new_pos = Q.CGPoint(current.x + dx, current.y + dy)
         event = Q.CGEventCreateMouseEvent(
@@ -1397,11 +1131,7 @@ class MacKeySink(KeySink):
             log.warning("[mac click] unknown button %r", button)
             return
         event_type = down_type if pressed else up_type
-        # Use the current cursor position, not (0, 0). Same trap as
-        # emit_pointer: a (0, 0) position warps the cursor to the top-left
-        # before the down / up registers, so taps feel like the cursor
-        # snapped away. The user's last emit_pointer already placed the
-        # cursor where they want the click; reuse that.
+        # The current position, not (0, 0), which would warp the cursor.
         current = _cursor_pos(Q)
         event = Q.CGEventCreateMouseEvent(None, event_type, current, button_code)
         Q.CGEventPost(Q.kCGHIDEventTap, event)
@@ -1414,31 +1144,13 @@ class MacKeySink(KeySink):
 
 
 def _cursor_pos(Q: ModuleType):
-    """Read the current cursor position. Wraps the CGEventCreate + CGEventGetLocation
-    pair so emit_pointer / emit_click don't repeat the dance."""
     return Q.CGEventGetLocation(Q.CGEventCreate(None))
 
 
-# ---------------------------------------------------------------------------
-# Scroll sink
-# ---------------------------------------------------------------------------
-
-
 class MacScrollSink(ScrollSink):
-    """Synthetic-wheel sink via PyObjC + Quartz.
+    """Wheel events via Quartz (AppleScript can't scroll). The wire's
+    hi-res deltas (1/120 detent) accumulate into one line event per detent."""
 
-    macOS doesn't expose wheel injection through AppleScript. Quartz's
-    ``CGEventCreateScrollWheelEvent`` is the only path that reaches the
-    focused window's scroll view the same way a real trackpad or mouse
-    wheel does. Requires ``pyobjc-framework-Quartz``; the sink falls
-    back to log-only if it's not importable.
-
-    The wire protocol emits ``REL_WHEEL_HI_RES`` deltas (1/120 of a
-    wheel detent). We accumulate them and emit one ``kCGScrollEventUnitLine``
-    event per detent, matching the Linux ``UinputSink`` behaviour.
-    """
-
-    # 1 detent (line) == 120 REL_WHEEL_HI_RES units, the same ratio Linux uses.
     DETENT = 120
 
     def __init__(self) -> None:
@@ -1461,12 +1173,8 @@ class MacScrollSink(ScrollSink):
             log.info("[mac scroll log] delta=%s (no Quartz)", delta)
             return
         self._wheel_remainder += delta
-        # Truncate toward zero, not floor. ``-4 // 120`` is ``-1``, so
-        # floor division fired a full detent on the first downward tick
-        # of a gesture and then set the remainder to +116 — which ate the
-        # next 120 units. Downward scrolling over-fired, upward scrolling
-        # under-fired, and momentum (small decaying deltas either side of
-        # zero) mostly emitted nothing at all.
+        # Truncate toward zero, not floor: ``-4 // 120`` is ``-1``, which
+        # fires a detent on the first downward tick and skews the remainder.
         detents = int(self._wheel_remainder / self.DETENT)
         if detents == 0:
             return
