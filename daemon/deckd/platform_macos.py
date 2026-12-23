@@ -574,16 +574,17 @@ class MacFocusBackend(PlatformBackend):
             )
             if error != accessibility.kAXErrorSuccess or windows is None:
                 raise RaiseWindowFailed(window_id)
-            for window in windows:
-                error, number = accessibility.AXUIElementCopyAttributeValue(
-                    window, accessibility.kAXWindowNumberAttribute, None
-                )
-                if error == accessibility.kAXErrorSuccess and number == target:
-                    if accessibility.AXUIElementPerformAction(
-                        window, accessibility.kAXRaiseAction
-                    ) == accessibility.kAXErrorSuccess:
-                        return
-                    break
+            window = _pick_ax_window(
+                list(windows),
+                target,
+                payload,
+                describe=functools.partial(_ax_window_frame, accessibility),
+                window_id=_ax_window_id,
+            )
+            if window is not None and accessibility.AXUIElementPerformAction(
+                window, accessibility.kAXRaiseAction
+            ) == accessibility.kAXErrorSuccess:
+                return
             raise RaiseWindowFailed(window_id)
         except Exception as exc:
             log.debug("macOS raise_window(%s): %s", window_id, exc)
@@ -647,6 +648,138 @@ def _load_raise_apis() -> tuple[ModuleType, ModuleType]:
     import ApplicationServices  # type: ignore[import-not-found]
 
     return AppKit, ApplicationServices
+
+
+# ``(title, (x, y, width, height))`` of a window, either side may be unknown.
+_WindowFrame = tuple[str | None, tuple[float, float, float, float] | None]
+
+_APPLICATION_SERVICES_PATH = (
+    "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+)
+
+
+@functools.cache
+def _ax_get_window_fn() -> Any:
+    """Load the private ``_AXUIElementGetWindow`` once; ``None`` if missing.
+
+    The public AX API has no attribute that maps an AX window to its
+    ``CGWindowID`` (there is no ``kAXWindowNumberAttribute``; the raw
+    ``"AXWindowNumber"`` attribute is unsupported). This private
+    HIServices call is the de-facto way to do it (yabai, AltTab and
+    Hammerspoon all use it). A failure is cached, so a macOS that drops
+    the symbol costs one lookup, not one per raise.
+    """
+    try:
+        lib = ctypes.cdll.LoadLibrary(_APPLICATION_SERVICES_PATH)
+        fn = lib._AXUIElementGetWindow
+    except (OSError, AttributeError) as exc:
+        log.debug("_AXUIElementGetWindow unavailable: %s", exc)
+        return None
+    fn.restype = ctypes.c_int32
+    fn.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    return fn
+
+
+def _ax_window_id(window: Any) -> int | None:
+    """The ``CGWindowID`` of an AX window element, or ``None`` if unknown."""
+    fn = _ax_get_window_fn()
+    if fn is None:
+        return None
+    try:
+        import objc  # type: ignore[import-not-found]
+
+        out = ctypes.c_uint32(0)
+        ref = objc.pyobjc_id(window)  # pyright: ignore[reportAttributeAccessIssue]
+        error = fn(ctypes.c_void_p(ref), ctypes.byref(out))
+    except Exception as exc:  # noqa: BLE001 - any failure means "unknown"
+        log.debug("_AXUIElementGetWindow failed: %s", exc)
+        return None
+    return int(out.value) if error == 0 else None
+
+
+def _ax_window_frame(accessibility: Any, window: Any) -> _WindowFrame:
+    """``AXTitle`` and ``AXPosition``/``AXSize`` of an AX window."""
+
+    def attribute(name: Any) -> Any:
+        error, value = accessibility.AXUIElementCopyAttributeValue(window, name, None)
+        return value if error == accessibility.kAXErrorSuccess else None
+
+    title = attribute(accessibility.kAXTitleAttribute)
+    position = attribute(accessibility.kAXPositionAttribute)
+    size = attribute(accessibility.kAXSizeAttribute)
+    bounds = None
+    if position is not None and size is not None:
+        ok_p, point = accessibility.AXValueGetValue(
+            position, accessibility.kAXValueCGPointType, None
+        )
+        ok_s, extent = accessibility.AXValueGetValue(
+            size, accessibility.kAXValueCGSizeType, None
+        )
+        if ok_p and ok_s:
+            bounds = (point.x, point.y, extent.width, extent.height)
+    return (title if isinstance(title, str) else None), bounds
+
+
+def _cg_window_frame(payload: dict[str, Any]) -> _WindowFrame:
+    """The CGWindowList counterpart of :func:`_ax_window_frame`."""
+    title = payload.get("kCGWindowName")
+    raw = payload.get("kCGWindowBounds") or {}
+    try:
+        bounds = (
+            float(raw["X"]),
+            float(raw["Y"]),
+            float(raw["Width"]),
+            float(raw["Height"]),
+        )
+    except (KeyError, TypeError, ValueError):
+        bounds = None
+    return (title if isinstance(title, str) and title else None), bounds
+
+
+def _frames_match(ax: _WindowFrame, cg: _WindowFrame) -> bool:
+    """Same bounds (to a point), and same title when CG reports one.
+
+    ``kCGWindowName`` is withheld without Screen Recording consent, so a
+    missing CG title doesn't veto a bounds match.
+    """
+    ax_title, ax_bounds = ax
+    cg_title, cg_bounds = cg
+    if ax_bounds is None or cg_bounds is None:
+        return False
+    if any(abs(a - c) > 1 for a, c in zip(ax_bounds, cg_bounds)):
+        return False
+    return cg_title is None or ax_title == cg_title
+
+
+def _pick_ax_window(
+    windows: Sequence[Any],
+    target: int,
+    payload: dict[str, Any],
+    *,
+    describe: Callable[[Any], _WindowFrame],
+    window_id: Callable[[Any], int | None],
+) -> Any | None:
+    """The AX window among ``windows`` that is CG window ``target``.
+
+    Matches on the real window id (:func:`_ax_window_id`). Windows whose
+    id is unknown (the private symbol missing or failing) fall back to:
+    the app's only window, else the one window whose title and frame
+    match the CG payload. ``None`` when nothing matches unambiguously.
+    """
+    unknown = []
+    for window in windows:
+        number = window_id(window)
+        if number == target:
+            return window
+        if number is None:
+            unknown.append(window)
+    if not unknown:
+        return None
+    if len(windows) == 1:
+        return windows[0]
+    cg = _cg_window_frame(payload)
+    matches = [window for window in unknown if _frames_match(describe(window), cg)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _is_standard_cg_window(payload: dict[str, Any]) -> bool:

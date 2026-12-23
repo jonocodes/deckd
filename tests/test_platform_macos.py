@@ -390,3 +390,199 @@ def test_terminal_name_names_the_enclosing_app_bundle(monkeypatch) -> None:
         pm.sys, "executable", "/Applications/deckd.app/Contents/MacOS/deckd"
     )
     assert pm._terminal_name() == "deckd.app"
+
+
+# ---------------------------------------------------------------------------
+# raise_window: AX window <-> CG window matching
+# ---------------------------------------------------------------------------
+#
+# The fake Accessibility module deliberately has no ``kAXWindowNumberAttribute``:
+# that constant doesn't exist in the real HIServices API, and a fake that
+# defined it is how the original lookup's AttributeError went unnoticed.
+
+
+class _FakeAXWindow:
+    def __init__(self, number, title="w", bounds=(0, 0, 800, 600)) -> None:
+        self.number = number
+        self.title = title
+        self.bounds = bounds
+
+
+class _FakePoint:
+    def __init__(self, x, y) -> None:
+        self.x, self.y = x, y
+
+
+class _FakeSize:
+    def __init__(self, width, height) -> None:
+        self.width, self.height = width, height
+
+
+class _FakeAccessibility:
+    kAXErrorSuccess = 0
+    kAXErrorAttributeUnsupported = -25205
+    kAXWindowsAttribute = "AXWindows"
+    kAXTitleAttribute = "AXTitle"
+    kAXPositionAttribute = "AXPosition"
+    kAXSizeAttribute = "AXSize"
+    kAXRaiseAction = "AXRaise"
+    kAXValueCGPointType = 1
+    kAXValueCGSizeType = 2
+
+    def __init__(self, windows) -> None:
+        self.windows = windows
+        self.raised: list[_FakeAXWindow] = []
+
+    def AXUIElementCreateApplication(self, pid):
+        return ("app", pid)
+
+    def AXUIElementCopyAttributeValue(self, element, attribute, _out):
+        if element == ("app", 4242) and attribute == self.kAXWindowsAttribute:
+            return self.kAXErrorSuccess, list(self.windows)
+        if isinstance(element, _FakeAXWindow):
+            x, y, w, h = element.bounds
+            value = {
+                self.kAXTitleAttribute: element.title,
+                self.kAXPositionAttribute: ("point", _FakePoint(x, y)),
+                self.kAXSizeAttribute: ("size", _FakeSize(w, h)),
+            }.get(attribute)
+            if value is not None:
+                return self.kAXErrorSuccess, value
+        return self.kAXErrorAttributeUnsupported, None
+
+    def AXValueGetValue(self, value, _type, _out):
+        return True, value[1]
+
+    def AXUIElementPerformAction(self, element, action):
+        assert action == self.kAXRaiseAction
+        self.raised.append(element)
+        return self.kAXErrorSuccess
+
+
+class _FakeRunningApp:
+    def activateWithOptions_(self, _options):
+        return True
+
+
+class _FakeAppKit:
+    NSApplicationActivateIgnoringOtherApps = 2
+
+    class NSRunningApplication:
+        @staticmethod
+        def runningApplicationWithProcessIdentifier_(_pid):
+            return _FakeRunningApp()
+
+
+class _FakeWindowQuartz:
+    kCGWindowListOptionOnScreenOnly = 1
+    kCGWindowListExcludeDesktopElements = 16
+    kCGNullWindowID = 0
+
+    def __init__(self, payloads) -> None:
+        self.payloads = payloads
+
+    def CGWindowListCopyWindowInfo(self, _options, _relative):
+        return self.payloads
+
+
+def _cg_payload(number, title="w", bounds=(0, 0, 800, 600)):
+    x, y, w, h = bounds
+    payload = _cg_window(number, 4242, title=title)
+    payload["kCGWindowBounds"] = {"X": x, "Y": y, "Width": w, "Height": h}
+    return payload
+
+
+def _raise(monkeypatch, ax_windows, cg_payloads, target, *, window_ids=True):
+    """Run the real ``raise_window`` against fakes; return the raised windows.
+
+    ``window_ids=False`` simulates ``_AXUIElementGetWindow`` being
+    unavailable, so only the title/frame fallback can match.
+    """
+    import asyncio
+
+    import deckd.platform_macos as mac
+
+    accessibility = _FakeAccessibility(ax_windows)
+    monkeypatch.setattr(mac, "_load_raise_apis", lambda: (_FakeAppKit, accessibility))
+    monkeypatch.setattr(
+        mac, "_ax_window_id",
+        (lambda w: w.number) if window_ids else (lambda _w: None),
+    )
+    monkeypatch.setattr(
+        MacFocusBackend, "_quartz", staticmethod(lambda: _FakeWindowQuartz(cg_payloads))
+    )
+    asyncio.run(MacFocusBackend().raise_window(str(target)))
+    return accessibility.raised
+
+
+def test_raise_window_raises_the_ax_window_with_the_cg_number(monkeypatch) -> None:
+    """The switcher's ``window_id`` is the CG window number; the AX window
+    with that id is the one raised, not merely the app's first window."""
+    front, back = _FakeAXWindow(101), _FakeAXWindow(102)
+    raised = _raise(
+        monkeypatch, [front, back], [_cg_payload(101), _cg_payload(102)], 102
+    )
+    assert raised == [back]
+
+
+def test_raise_window_declines_when_no_ax_window_has_the_number(monkeypatch) -> None:
+    from deckd.platform import RaiseWindowFailed
+
+    with pytest.raises(RaiseWindowFailed):
+        _raise(
+            monkeypatch,
+            [_FakeAXWindow(101), _FakeAXWindow(103)],
+            [_cg_payload(102)],
+            102,
+        )
+
+
+def test_raise_window_without_ids_raises_an_apps_only_window(monkeypatch) -> None:
+    """With the private symbol gone, a single-window app is unambiguous."""
+    only = _FakeAXWindow(None, title="other", bounds=(5, 5, 10, 10))
+    assert _raise(monkeypatch, [only], [_cg_payload(102)], 102, window_ids=False) == [only]
+
+
+def test_raise_window_without_ids_matches_title_and_frame(monkeypatch) -> None:
+    a = _FakeAXWindow(None, title="Inbox", bounds=(0, 25, 1200, 800))
+    b = _FakeAXWindow(None, title="Compose", bounds=(300, 200, 700, 500))
+    raised = _raise(
+        monkeypatch,
+        [a, b],
+        [
+            _cg_payload(101, "Inbox", (0, 25, 1200, 800)),
+            _cg_payload(102, "Compose", (300, 200, 700, 500)),
+        ],
+        102,
+        window_ids=False,
+    )
+    assert raised == [b]
+
+
+def test_raise_window_without_ids_declines_an_ambiguous_match(monkeypatch) -> None:
+    """Two windows with the same title and frame: raising either could be
+    wrong, so decline rather than guess."""
+    from deckd.platform import RaiseWindowFailed
+
+    twins = [_FakeAXWindow(None, title="t"), _FakeAXWindow(None, title="t")]
+    with pytest.raises(RaiseWindowFailed):
+        _raise(monkeypatch, twins, [_cg_payload(102, "t")], 102, window_ids=False)
+
+
+def test_frame_fallback_tolerates_a_missing_cg_title() -> None:
+    """``kCGWindowName`` is withheld without Screen Recording consent; a
+    bounds match alone still identifies the window."""
+    from deckd.platform_macos import _cg_window_frame, _frames_match
+
+    payload = _cg_payload(102, title="", bounds=(10, 20, 300, 400))
+    assert _frames_match(("Anything", (10.4, 20, 300, 399.6)), _cg_window_frame(payload))
+    assert not _frames_match(("Anything", (10, 20, 300, 450)), _cg_window_frame(payload))
+    named = _cg_payload(102, title="Compose", bounds=(10, 20, 300, 400))
+    assert not _frames_match(("Inbox", (10, 20, 300, 400)), _cg_window_frame(named))
+
+
+def test_ax_window_id_is_none_when_the_private_symbol_is_missing(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    monkeypatch.setattr(mac, "_ax_get_window_fn", lambda: None)
+    assert mac._ax_window_id(object()) is None
