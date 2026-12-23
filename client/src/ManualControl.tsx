@@ -10,7 +10,7 @@ type Props = {
   onPad: (dx: number, dy: number) => void;
   onTap: (fingers: number) => void;
   onDrag: (state: "start" | "end") => void;
-  /** Trackpad sensitivity multiplier (px → uinput units). */
+  /** px → uinput units. */
   sensitivity: number;
 };
 
@@ -48,10 +48,8 @@ export function ManualControl({
   const prevValue = useRef("");
   const composing = useRef(false);
   const [imeOpen, setImeOpen] = useState(false);
-  // Sticky one-shot Ctrl: arm it, then the next named key or typed
-  // character is sent as a `ctrl+<key>` combo and the modifier clears.
-  // A ref mirrors the state so the `beforeinput` listener (registered
-  // once per `sendKey`) reads the live value without re-subscribing.
+  // Sticky one-shot Ctrl. The ref lets the `beforeinput` listener read the
+  // live value without re-subscribing.
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const ctrlArmedRef = useRef(false);
   ctrlArmedRef.current = ctrlArmed;
@@ -63,8 +61,6 @@ export function ManualControl({
     return true;
   }, []);
 
-  /** Emit a named key combo, prefixing `ctrl+` when the sticky Ctrl is
-   * armed (and disarming it). */
   const sendKey = useCallback(
     (combo: string) => {
       if (consumeCtrl()) onKey(`ctrl+${combo}`);
@@ -73,9 +69,7 @@ export function ManualControl({
     [consumeCtrl, onKey],
   );
 
-  /** Emit typed text. With Ctrl armed, the first character rides as a
-   * `ctrl+<char>` combo (so Ctrl+C works from the IME/keydown path) and
-   * any remainder is typed normally. */
+  // With Ctrl armed only the first character becomes a combo, so Ctrl+C works from the IME.
   const sendType = useCallback(
     (text: string) => {
       if (text.length > 0 && consumeCtrl()) {

@@ -11,10 +11,7 @@ import { getAuthHeaders } from "./http-auth";
 import { siteOptions } from "./siteTitle";
 import type { SiteOption } from "./siteTitle";
 
-/** Mint a collision-free id for a new widget: ``<kind>-<n>`` with the
- * lowest free ``n`` (#87: "``button-<n>`` minted by the palette"). The id
- * is editable afterwards; the daemon's #85 uniqueness validator backstops
- * hand-edited duplicates at save time. */
+/** The daemon's uniqueness validator backstops hand-edited duplicates at save time. */
 function mintWidgetId(kind: PaletteKind, existing: Widget[]): string {
   const ids = new Set(existing.map((w) => w.id));
   let n = 1;
@@ -57,8 +54,7 @@ interface EditorProps {
   deck: ServerDeck | null;
   send: (msg: { type: "select_view"; view: string } | { type: "clear_view" }) => void;
   onExit: () => void;
-  /** When provided, the editor skips the GET /decks fetch and uses
-   * these entries instead — used by the demo fixture. */
+  /** Replaces the GET /decks fetch (demo mode). */
   mockDecks?: DeckEntry[];
 }
 
@@ -68,21 +64,16 @@ interface CreationFormState {
   kind: CreationFormKind;
   match: string;
   displayName: string;
-  /** Browser branch: one "deck for this site" option per part of the tab
-   * title, site name first (see ``siteTitle.ts``). */
   siteOptions?: SiteOption[];
   label: string;
 }
 
 const NEW_DECK_SENTINEL = "__new__";
 
-/** Trim patterns and drop blank ones (an "Add pattern" row left empty). */
 function cleanMatch(match: string[]): string[] {
   return match.map((m) => m.trim()).filter(Boolean);
 }
 
-/** Derive a display name from a match token: title-prefix tokens get the
- * window title part; plain identity tokens are used as-is. */
 function displayNameFromMatch(match: string): string {
   if (match.startsWith("title:")) {
     const pattern = match.slice("title:".length);
@@ -91,9 +82,6 @@ function displayNameFromMatch(match: string): string {
   return match;
 }
 
-/** Build a creation-form state for an automatic detect-and-offer prompt
- * based on the focused app info. Returns null when there is nothing to
- * prefill (no app identity available). */
 function buildCreationForm(
   focusedApp: FocusedAppInfo | null | undefined,
 ): CreationFormState | null {
@@ -123,51 +111,40 @@ function buildCreationForm(
 
 export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProps) {
   const activeId = activeDeck && activeDeck.app !== EDITOR_VIEW_ID ? activeDeck.app : null;
-  // With mock decks (demo mode) the active deck's ``app`` may not be one of
-  // the entries (``"Firefox (demo)"``); fall back to the first real deck so
-  // the canvas isn't left on "No deck selected".
+  // In demo mode the active deck (e.g. "Firefox (demo)") may not be a mock
+  // entry; don't leave the canvas on "No deck selected".
   const initialSelectedId = mockDecks
     ? (mockDecks.some((entry) => entry.id === activeId)
       ? activeId
       : (mockDecks.find((entry) => entry.id !== EDITOR_VIEW_ID)?.id ?? mockDecks[0]?.id ?? null))
     : activeId;
   const [decks, setDecks] = useState<DeckEntry[]>(mockDecks ?? []);
-  // ``initialSelectedId``'s ternary resolves to ``string | null | undefined``
-  // (the ``mockDecks?.find(...)?.id`` branch is ``undefined`` when no
-  // match exists); normalise to ``string | null`` so useState's setter
-  // typechecks against the React setter contract.
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState<string>("");
 
-  // Editable widget state: derived from the active deck on mount / selection.
   const [editWidgets, setEditWidgets] = useState<Widget[]>([]);
   const [editOverflow, setEditOverflow] = useState<OverflowMode>("shrink-to-fit");
   const initialisedRef = useRef(false);
   const pickerSkipRef = useRef(false);
   const dirtyRef = useRef(false);
 
-  // Editable deck-level presentation fields.
   const [editDisplayName, setEditDisplayName] = useState<string>("");
   const [editTheme, setEditTheme] = useState<string>("");
   const [editIcon, setEditIcon] = useState<Icon | null>(null);
   const [editJogstrip, setEditJogstrip] = useState<boolean>(true);
-  // ``null`` = unedited: save sends the deck's own pattern list from the
-  // deck list. (Seeding it from ``activeDeck.app`` — the deck id, i.e. only
-  // ``match[0]`` — used to drop every other pattern on save.)
+  // ``null`` = unedited, so save sends the deck's full pattern list.
+  // ``activeDeck.app`` is only ``match[0]`` and would drop the rest.
   const [editMatch, setEditMatch] = useState<string[] | null>(null);
 
-  // Widget selection: index into editWidgets, or null for deck-level.
+  // null selects the deck-level fields.
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
-  // New-deck creation state (#104).
   const [draft, setDraft] = useState<{ match: string[]; displayName: string }>({ match: [], displayName: "" });
 
-  // Detect-and-offer: when the editor opens and the resolved deck is
-  // "default" (no real match), pre-seed the creation form from props.
-  // Lazy initializer so it runs exactly once during the first render,
-  // before the widget-initialization effect fires.
+  // Opening on the "default" deck (no real match) offers to create one. A lazy
+  // initializer, so it's set before the widget-initialization effect fires.
   const [creationForm, setCreationForm] = useState<CreationFormState | null>(() => {
     if (!activeDeck) return null;
     if (activeDeck.app !== "default") return null;
@@ -178,8 +155,6 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
 
   const isNewDeck = selectedId === NEW_DECK_SENTINEL;
 
-  // Initialise editable state from the active deck when it first arrives
-  // and no creation prompt is showing.
   useEffect(() => {
     if (initialisedRef.current) return;
     if (creationForm) return;
@@ -197,10 +172,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     pickerSkipRef.current = true;
   }, [activeDeck, creationForm]);
 
-  // Re-init when the user switches decks via the picker.
-  // The first fire is skipped when activeDeck already supplied data
-  // (first effect set pickerSkipRef = true). Subsequent fires when the
-  // user picks a different deck are handled normally.
+  // Skips its first fire when the effect above already loaded the active deck.
   useEffect(() => {
     if (creationForm) return;
     if (!selectedId || isNewDeck) return;
@@ -243,8 +215,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
         if (!cancelled) console.error("failed to fetch decks", err);
       });
     return () => { cancelled = true; };
-    // selectedId is intentionally excluded from deps: we only want the
-    // initial auto-select on first fetch, not on every user pick change.
+    // selectedId excluded: auto-select only on the first fetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mockDecks]);
 
@@ -275,8 +246,6 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
           body: JSON.stringify({
             match: cleanMatch(draft.match),
             display_name: draft.displayName || undefined,
-            // Same deck-level fields as the PUT save; these used to be
-            // dropped on create (#216).
             theme: editTheme || undefined,
             icon: editIcon ?? undefined,
             jogstrip: editJogstrip,
@@ -374,7 +343,6 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     onExit();
   }, [send, onExit, isNewDeck]);
 
-  // Open the manual "new deck" creation form from the picker.
   const handleNewDeckClick = useCallback(() => {
     setPickerOpen(false);
     setCreationForm({
@@ -387,12 +355,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     setCreationDisplayNameInput("");
   }, []);
 
-  // Confirm creation: enter new-deck editing mode with the entered tokens.
-  // Reset the deck-level edit state so the properties panel doesn't show
-  // stale values from a previously-loaded deck (#88: a brand-new deck
-  // has no theme/icon/jogstrip override — the panel must reflect that),
-  // and prefill the display_name to match the draft (#88 "prefilled
-  // display_name").
+  // Resets deck-level fields so the panel doesn't show the previously loaded deck's.
   const handleCreateConfirm = useCallback(() => {
     const match = creationMatchInput.trim();
     if (!match) return;
@@ -479,11 +442,8 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     setSaveStatus("idle");
   }, []);
 
-  // Palette insert (#103): append the minted widget and select it so its
-  // id is immediately editable in the properties panel. New widgets are
-  // bare — no default icon/color/label (#83); a meter's ``source`` and a
-  // stats widget's ``metrics`` are filled in via the properties panel,
-  // with the daemon's validators backstopping an early save.
+  // New widgets are bare; the daemon's validators backstop saving a meter
+  // without a ``source`` or stats without ``metrics``.
   const handleAddWidget = useCallback((kind: PaletteKind) => {
     dirtyRef.current = true;
     setSaveStatus("idle");
@@ -493,7 +453,6 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
 
   const widgetCount = editWidgets.length;
 
-  // The label shown in the picker trigger.
   const pickerLabel = useMemo(() => {
     if (isNewDeck) {
       return draft.displayName || draft.match[0] || "New deck";
@@ -504,7 +463,6 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     return "Select deck";
   }, [isNewDeck, selectedDeck, draft]);
 
-  // The metadata row data for the canvas header.
   const canvasMeta = useMemo(() => {
     if (isNewDeck) {
       return {
@@ -656,8 +614,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
               icon: editIcon,
               jogstrip: editJogstrip,
               overflow: editOverflow,
-              // Hidden while the creation form is up: the deck behind it
-              // isn't the one being made.
+              // Hidden while creating: the deck behind the form isn't the one being made.
               match: creationForm ? undefined : deckMatch,
             }}
             onWidgetChange={(w) => {
@@ -676,8 +633,6 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
   );
 }
 
-/** The inline creation form shown in the canvas area for detect-and-offer
- * and manual new-deck entry. */
 function CreationFormView({
   form,
   matchInput,
@@ -769,17 +724,12 @@ function CreationFormView({
   );
 }
 
-/** Strip GET-read-only keys from a widget before sending in a PUT/POST body.
- * ``has_action`` and ``kind_specific`` are diagnostics-only fields not in the
- * daemon's Widget model (extra="forbid"). The authenticated editor receives
- * full ``action`` and ``macro`` bodies — those are NOT stripped. */
+/** GET-only diagnostics fields; the daemon's Widget model forbids extras. */
 function stripReadOnly(widget: Widget): Record<string, unknown> {
   const { has_action: _has_action, kind_specific: _kind_specific, ...rest } = widget as Widget & { has_action?: boolean; kind_specific?: Record<string, unknown> };
   return rest as Record<string, unknown>;
 }
 
-/** Shallow-deep clone of the widget array so edits are independent of the
- * props. We need a fresh mutable copy — `structuredClone` is fine here. */
 function deepCloneWidgets(widgets: Widget[]): Widget[] {
   try {
     return structuredClone(widgets);

@@ -16,8 +16,7 @@ import { keyHint } from "./key-hint";
 import type { HostPlatform } from "./key-hint";
 import { applyFace, hasControl } from "./widget-state";
 
-/** Gap between cells, in CSS pixels. Kept in sync with ``.grid { gap }`` so the
- * reflow maths agrees with what the browser actually renders. */
+/** Must match ``.grid { gap }`` in ``style.css``. */
 const GRID_GAP = 8;
 
 type Props = {
@@ -27,52 +26,26 @@ type Props = {
   onJogEnd: (id: string, velocity: number) => void;
   scrollScale: number;
   scrollInvert: boolean;
-  /** What to do when the deck exceeds what the viewport holds at ``minCell``
-   * (ADR-0011): ``clip`` (default) trims trailing widgets so the survivors
-   * keep their size; ``shrink-to-fit`` keeps every widget by letting cells
-   * fall below the floor. Resolved by ``App`` from the device preference,
-   * falling back to the deck's ``overflow`` field. */
   overflow?: OverflowMode;
-  /** Readability floor (client-side device preference, ADR-0011): the smallest
-   * cell the user accepts. Decides how many widgets are visible under
-   * ``clip``; ignored entirely under ``shrink-to-fit``. Defaults let harnesses
-   * that don't wire settings still render sensibly. */
   minCell?: number;
-  /** Comfort cap (client-side device preference, ADR-0011): stops a nearly
-   * empty deck from becoming a few enormous buttons. */
   maxCell?: number;
-  /** Latest reading per sensor source. Missing sources render with no
-   * value (bar empty, "—" numeric). Stale readings show the bar at
-   * its last position with a dimmed readout. */
   meterReadings?: Record<string, MeterReading>;
   mediaStates?: Record<string, MediaReading>;
   onMediaCommand?: (id: string, command: "volume" | "seek" | "rate", value: number) => void;
-  /** Multiplier for the meter widget's caption label so it scales with
-   * the same user-facing "label size" preference as buttons. */
   labelScale?: number;
-  /** When true, buttons whose action is a key combo show that combo as a
-   * small caption under the label (e.g. ``Ctrl+A``). */
   showKeyHints?: boolean;
-  /** The OS the daemon runs on, so key hints name modifiers the way that
-   * keyboard does (``primary`` reads Ctrl on Linux, Cmd on macOS). */
+  /** The daemon's OS, so key hints name modifiers the way its keyboard does. */
   hostPlatform?: HostPlatform;
-  /** App-mirrored state per widget id (ADR-0015): which face a ``control``
-   * button shows and whether it is lit. Absent ids render as declared. */
   widgetFaces?: Record<string, WidgetFace>;
 };
 
-/** A widget's ``[w, h]`` column/row span. ``full`` and absent both collapse to
- * a single cell for span purposes (a ``full`` widget is placed separately). */
+/** ``full`` collapses to one cell here; it is placed separately. */
 function spanOf(w: Widget): [number, number] {
   if (w.size == null || w.size === "full") return [1, 1];
   const [cw, ch] = w.size;
   return [Math.max(1, cw), Math.max(1, ch)];
 }
 
-/** Measure the grid area so the reflow maths can compute the column count and
- * cell size from live pixels (ADR-0003: the client sizes cells from available
- * screen space). A ``ResizeObserver`` keeps it current as the window is
- * dragged / the device rotates — no polling. */
 function useMeasuredSize(): [React.RefObject<HTMLDivElement>, { width: number; height: number }] {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -108,8 +81,6 @@ export function ButtonGrid({
 }: Props) {
   const [gridRef, size] = useMeasuredSize();
 
-  // Cells occupied by flow widgets (spans counted). ``full`` widgets leave the
-  // flow, so they don't add.
   const unitsOf = (w: Widget) => {
     if (w.size === "full") return 0;
     const [cw, ch] = spanOf(w);
@@ -127,11 +98,9 @@ export function ButtonGrid({
     mode: overflow,
   });
 
-  // ADR-0011: ``clip`` trims the deck rather than letting CSS crop it, so the
-  // surface never shows a row sliced in half at the fold. Strict order, so the
-  // prefix stops at the first widget that would not fit whole — we never skip
-  // a wide widget to squeeze in a later narrow one. ``full`` widgets cost no
-  // units and so always survive the trim.
+  // ``clip`` trims rather than letting CSS crop, so no row is sliced at the
+  // fold. A widget that doesn't fit is dropped while later ones that still
+  // fit are kept; ``full`` widgets cost no units and always survive.
   const shown =
     visibleUnits >= totalUnits
       ? widgets
@@ -145,18 +114,13 @@ export function ButtonGrid({
           });
         })();
 
-  // Square, fixed tracks: every column is ``cellPx`` wide and every implicit
-  // row is ``cellPx`` tall, so a cell is square and an ``[w, h]`` span is
-  // exactly ``w`` columns by ``h`` rows (gaps included). CSS grid's own
-  // auto-placement performs the fill-and-wrap, and ``justify-content: center``
-  // on a fixed track list centres the block while leaving short rows washed
-  // left against it — exactly the distribution ADR-0011 specifies.
+  // Fixed square tracks: CSS auto-placement does the fill-and-wrap, and
+  // ``justify-content: center`` centres the block while short rows wash left.
   const gridStyle: CSSProperties = {
     gridTemplateColumns: `repeat(${cols}, ${cellPx}px)`,
     gridAutoRows: `${cellPx}px`,
-    // Centre the block vertically too, but only when it genuinely fits: a
-    // spanned widget can wrap into more rows than the maths predicted, and
-    // centring an overflowing grid would crop its top as well as its bottom.
+    // Only when it genuinely fits: a spanned widget can wrap into more rows
+    // than predicted, and centring an overflowing grid would crop its top.
     alignContent:
       rows * cellPx + Math.max(0, rows - 1) * GRID_GAP <= size.height ? "center" : "start",
   };
@@ -167,14 +131,12 @@ export function ButtonGrid({
         let w = declared;
         const full = w.size === "full";
         const [cw, ch] = spanOf(w);
-        // Cap a span at the current column count so a too-wide widget doesn't
-        // force horizontal overflow; strict order (no dense) wraps it down.
+        // Cap the span so a too-wide widget doesn't force horizontal overflow.
         const style: CSSProperties = full
           ? { gridColumn: "1 / -1" }
           : { gridColumn: `span ${Math.min(cw, cols)}`, gridRow: `span ${ch}` };
 
         if (w.kind === "blank") {
-          // A deliberate gap in the flow: holds its span, renders nothing.
           return <div key={w.id} className="cell cell-empty" style={style} aria-hidden="true" />;
         }
         if (w.kind === "jogstrip") {
@@ -224,21 +186,13 @@ export function ButtonGrid({
             />
           );
         }
-        // ``control`` buttons follow the app (ADR-0015): swap in the face the
-        // app shows and light the one whose tool is active.
         const faceState = widgetFaces?.[w.id];
         const mirrors = hasControl(w);
         const isActive = mirrors && faceState?.active === true;
         w = applyFace(w, faceState);
         const buttonStyle: CSSProperties = w.color ? { ...style, backgroundColor: w.color } : style;
         const hint = showKeyHints ? keyHint(w, hostPlatform) : null;
-        // ``confirm: true`` widgets carry a persistent danger affordance
-        // (issue #69 / #109): red border + small ⚠ badge so a user can
-        // spot danger before pressing. The widget record the daemon
-        // relays on every deck push carries the field verbatim.
         const isDangerous = w.confirm === true;
-        // Icon-only buttons (a launcher tile) get a bigger glyph: no label
-        // competes for the cell.
         const isIconOnly = !!w.icon && !w.label;
         const cellClassName = [
           "cell cell-button",
@@ -263,10 +217,7 @@ export function ButtonGrid({
               </span>
             ) : null}
             {w.icon ? <Icon icon={w.icon} className="icon" /> : null}
-            {/* Text is opt-in per button: a widget with a ``label`` shows it,
-                one without is icon-only. The id is only a last-resort
-                fallback so a widget with neither label nor icon isn't a
-                blank, unidentifiable button. */}
+            {/* The id is a last resort, so a widget with neither label nor icon isn't blank. */}
             {w.label ? (
               <span className="label">{w.label}</span>
             ) : !w.icon ? (

@@ -1,8 +1,7 @@
 import { TriangleAlert as AlertIcon } from "lucide-react";
 import type { HealthIssue } from "./protocol";
 
-/** Human words for the wire's ``affects`` primitives. An unknown key
- * renders as-is: a newer daemon can add one without a client release. */
+/** An unknown key renders as-is, so a newer daemon can add one without a client release. */
 const AFFECTS_LABELS: Record<string, string> = {
   pointer: "trackpad & clicks",
   scroll: "scrolling",
@@ -15,13 +14,7 @@ function describeAffects(affects: string[]): string {
   return affects.map((a) => AFFECTS_LABELS[a] ?? a).join(", ");
 }
 
-/** Banner for each active daemon health issue (issue #195).
- *
- * The daemon pushes the full list whenever it changes; an empty list takes
- * every banner down. Dismissal is per issue id and lasts for the page
- * session. The caller owns the dismissed set, so it survives this banner
- * unmounting (the lock takeover replaces the surface it lives in).
- */
+/** The caller owns the dismissed set so it survives the lock takeover unmounting this. */
 export function HealthBanner({
   issues,
   dismissed,

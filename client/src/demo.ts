@@ -1,10 +1,6 @@
 import type { MediaState, ServerDeck, ServerWidgetState } from "./protocol";
 
-/** Backend-free demo fixtures. Activated with a ``?demo=<name>`` URL param
- * (e.g. ``/?demo=firefox``): the app renders the fixture deck and skips the
- * WebSocket entirely, so the client can be viewed / screenshotted / iterated
- * on without a running daemon. Dev-only affordance; adds no runtime cost when
- * the param is absent. */
+/** ``?demo=<name>`` fixtures: the app renders one and skips the WebSocket, so it runs without a daemon. */
 
 const FIREFOX: ServerDeck = {
   type: "deck",
@@ -25,8 +21,7 @@ const FIREFOX: ServerDeck = {
   ],
 };
 
-// A web-app fixture (title-matched site in a browser): the daemon would set
-// ``web_app: true`` so the badge shows a globe. Mirrors decks/youtube.yaml.
+// Mirrors decks/youtube.yaml.
 const YOUTUBE: ServerDeck = {
   type: "deck",
   app: "YouTube (demo)",
@@ -58,15 +53,12 @@ const DEFAULT: ServerDeck = {
   ],
 };
 
-// Exercises both renderers and edge cases in one view: Lucide glyphs, a
-// per-button colour, brand logos via the lazily-loaded Simple Icons set, and
-// an intentionally-unknown icon to show the missing-placeholder.
+// Both icon renderers plus an unknown icon, to show the missing placeholder.
 const SHOWCASE: ServerDeck = {
   type: "deck",
   app: "showcase (demo)",
   display_name: "Showcase",
-  // A non-brand theme colour so the chrome badge reads themed even without
-  // a brand logo, exercising the no-icon themed-badge path.
+  // Themed without an icon, to exercise the no-icon themed-badge path.
   theme: "#6d28d9",
   jogstrip_enabled: true,
   widgets: [
@@ -82,11 +74,6 @@ const SHOWCASE: ServerDeck = {
   ],
 };
 
-// Backend-free meter demo (issue #40). Mirrors what the daemon would
-// push for a real CPU%/MEM% source — a couple of realistic values so
-// the bar's color-graded fill renders across the spectrum. App pushes
-// METER_DEMO_SEEDS into the meter store on mount for every demo, so
-// ``/?demo=meter`` lands with pre-populated values and no daemon.
 const METER: ServerDeck = {
   type: "deck",
   app: "meter (demo)",
@@ -117,9 +104,6 @@ const METER: ServerDeck = {
     { id: "open-url", kind: "button", label: "example.com", icon: { source: "simple-icons", name: "firefox" } },
     { id: "tilix", kind: "button", label: "Tilix", icon: { source: "lucide", name: "square-terminal" } },
     { id: "audio-toggle", kind: "button", label: "VLC", icon: { source: "lucide", name: "play" } },
-    // Combined stats cell — reads the same cpu_percent/mem_percent seeds as
-    // the bar meters above (readings are keyed by source), so it renders
-    // without its own seed entry.
     {
       id: "system",
       kind: "stats",
@@ -132,9 +116,7 @@ const METER: ServerDeck = {
   ],
 };
 
-// Seed sensor readings, keyed by source. App pushes these into the meter
-// store on mount for every demo page, so any meter or stats cell (the meter
-// demo, the home launcher's CPU/MEM cell) renders realistic values.
+// Keyed by source; App seeds these for every demo page.
 export const METER_DEMO_SEEDS: Record<string, { value: number; unit: string }> = {
   cpu_percent: { value: 58, unit: "%" },
   mem_percent: { value: 41, unit: "%" },
@@ -142,10 +124,7 @@ export const METER_DEMO_SEEDS: Record<string, { value: number; unit: string }> =
   disk_percent: { value: 72, unit: "%" },
 };
 
-// Backend-free VLC media demo. A single full-width media cell, matching the
-// shipping ``decks/vlc.yaml`` footprint, so ``/?demo=vlc`` shows the player
-// card in the real app chrome. Its playback state is seeded from
-// MEDIA_DEMO_STATES below (App pushes it into the media store on mount).
+// Mirrors decks/vlc.yaml.
 const VLC: ServerDeck = {
   type: "deck",
   app: "VLC (demo)",
@@ -164,9 +143,6 @@ const VLC: ServerDeck = {
   ],
 };
 
-/** Seed readings for the VLC demo, keyed by widget id via ``id``. App pushes
- * these into the media store on mount when a demo deck is active, so the
- * card renders populated (art, metadata, live seek/volume) without a daemon. */
 export const MEDIA_DEMO_STATES: MediaState[] = [
   {
     type: "media_state",
@@ -185,17 +161,7 @@ export const MEDIA_DEMO_STATES: MediaState[] = [
   },
 ];
 
-// Backend-free MPRIS now-playing demo (issue #53). A single
-// ``nowplaying`` widget, matching the shipping ``decks/mpris.yaml``
-// footprint, so ``/?demo=mpris`` opens the chrome view with seeded
-// MPRIS rows already in the media store — the same surface a real
-// daemon would render after the first ``media_state`` push. Rows
-// playing, paused and stopped, a live stream (no length, #244), one with
-// no capabilities and a view-only one, so the art-slot fallback and
-// capability gating exercise in one view.
-// Row order is the media-store insertion order — issue #58 dropped
-// the per-widget ``ordering`` knob and the client no longer re-sorts
-// by playback state.
+// Mirrors decks/mpris.yaml. Rows render in media-store insertion order.
 const MPRIS: ServerDeck = {
   type: "deck",
   app: "Media (demo)",
@@ -213,14 +179,7 @@ const MPRIS: ServerDeck = {
   ],
 };
 
-/** Seed MPRIS rows for the browser demo, with the
- * ``mpris.<suffix>`` ids the daemon would emit. Mixed playback states
- * and capabilities so the art-fallback and gating acceptance criteria
- * have something to render, including a view-only (``CanControl = false``)
- * player. ``can_raise`` is false on the unknown player and the view-only
- * kiosk, whose expanded headers then have no bring-to-front button (#233).
- * (Issue #58 removed the ``ordering`` knob; the client no longer re-sorts
- * by playback state.) */
+/** Mixed playback states and capabilities, so the art fallback and capability gating all render. */
 export const MPRIS_DEMO_STATES: MediaState[] = [
   {
     type: "media_state",
@@ -237,8 +196,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     position: 83,
     duration: 320,
     rate: 1,
-    // VLC's real MPRIS rate range: its expanded player shows every
-    // speed chip (#230). Firefox below publishes none, so it gets none.
+    // VLC's real MPRIS rate range, so its expanded player shows every speed chip.
     minimum_rate: 0.032,
     maximum_rate: 32,
     volume: 70,
@@ -295,10 +253,8 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_pause: true,
     can_raise: true,
   },
-  // A YouTube live stream in Chrome (#244): Chromium publishes a huge
-  // sentinel ``mpris:length`` for live media, which the daemon maps to no
-  // ``duration``. So no progress line, the expanded player shows LIVE and
-  // hides ±10 s (just prev / play-pause / next), and, as a browser, no volume.
+  // A live stream: Chromium publishes a huge sentinel ``mpris:length`` for
+  // live media, which the daemon maps to no ``duration``.
   {
     type: "media_state",
     id: "mpris.chromium.instance4242",
@@ -320,10 +276,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_pause: true,
     can_raise: true,
   },
-  // The Firefox row carries no ``volume``: the daemon hides it for browser
-  // players (#229). Unknown desktop entry exercises the disc-icon fallback
-  // in the art slot, and with no ``duration`` (a live stream) it draws no
-  // progress line.
+  // Unknown desktop entry: exercises the art slot's disc-icon fallback.
   {
     type: "media_state",
     id: "mpris.mystery",
@@ -341,9 +294,7 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
     can_pause: true,
     can_raise: false,
   },
-  // ``CanControl = false`` (#232): a view-only player. The row shows a
-  // "view only" tag, the expanded player a banner, and every control is
-  // disabled — like the mockup's kiosk player.
+  // ``CanControl = false``: a view-only player.
   {
     type: "media_state",
     id: "mpris.kiosk",
@@ -368,10 +319,6 @@ export const MPRIS_DEMO_STATES: MediaState[] = [
   },
 ];
 
-// Backend-free macro demo. Shows two buttons that declare a macro —
-// a simple two-step sequence and a longer one with a delay. The client
-// renders these the same as any other button (the daemon executes the
-// steps), so ``/?demo=macro`` lets you see how they look in the grid.
 const MACRO: ServerDeck = {
   type: "deck",
   app: "macro (demo)",
@@ -427,12 +374,10 @@ const MACRO: ServerDeck = {
   ],
 };
 
-// -- Showcase fixtures -------------------------------------------------------
-// Curated for the public homepage, README screenshots and the gallery:
-// icon-forward, few words, real colours. Keep test fixtures above; these may
-// change for looks at any time.
+// Showcase fixtures for the homepage, README screenshots and the gallery.
+// Keep test fixtures above; these may change for looks at any time.
 
-// The home launcher, after the shipping decks/default.yaml.
+// Mirrors decks/default.yaml.
 const HOME: ServerDeck = {
   type: "deck",
   app: "home",
@@ -450,7 +395,6 @@ const HOME: ServerDeck = {
   ],
 };
 
-// A web app: Gmail's own keyboard shortcuts, matched by window title.
 const GMAIL: ServerDeck = {
   type: "deck",
   app: "gmail",
@@ -471,7 +415,7 @@ const GMAIL: ServerDeck = {
   ],
 };
 
-// A web app: mirrors decks/google-meet.yaml.
+// Mirrors decks/google-meet.yaml.
 const MEET: ServerDeck = {
   type: "deck",
   app: "google-meet",
@@ -490,9 +434,7 @@ const MEET: ServerDeck = {
   ],
 };
 
-// A desktop app whose buttons follow its toolbox (ADR-0015): mirrors
-// decks/gimp.yaml, widget for widget, so it reflows (and clips) like the
-// shipping deck.
+// Mirrors decks/gimp.yaml widget for widget, so it reflows (and clips) like the shipping deck.
 const lucide = (name: string) => ({ source: "lucide", name }) as const;
 const GIMP: ServerDeck = {
   type: "deck",
@@ -561,25 +503,17 @@ const GIMP: ServerDeck = {
   ],
 };
 
-/** App-mirrored faces (ADR-0015) to seed per demo, since there's no daemon to
- * read the app. ``?demo=gimp`` has the Paintbrush in use, so its button is
- * lit the way it is next to a real GIMP. */
 const DEMO_WIDGET_STATES: Record<string, ServerWidgetState> = {
   gimp: { type: "widget_state", deck: "gimp", widgets: [{ id: "paintbrush", face: 0, active: true }] },
 };
 
-/** The ``widget_state`` frame to seed for the current ``?demo=`` page, if any. */
 export function getDemoWidgetState(): ServerWidgetState | null {
   if (typeof window === "undefined") return null;
   const name = new URLSearchParams(window.location.search).get("demo");
   return (name && DEMO_WIDGET_STATES[name]) || null;
 }
 
-/** Now-playing rows for the ``?demo=media`` showcase: several ordinary
- * players at once, so it reads as "any player" rather than one brand. The
- * Chromium row is a live stream: no ``duration``, so no progress line.
- * Rate ranges are each player's real one (#230): only VLC's expanded player
- * gets speed chips; Rhythmbox and Chromium report a fixed 1/1. */
+/** Several ordinary players, so ``?demo=media`` reads as "any player" rather than one brand. */
 export const SHOWCASE_MEDIA_STATES: MediaState[] = [
   { type: "media_state", id: "mpris.spotify", available: true, stale: false, playing: true, title: "Open Roads", artist: "The Long Weekend", app_name: "Spotify", desktop_entry: "spotify", position: 83, duration: 245, rate: 1, volume: 60, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
   { type: "media_state", id: "mpris.rhythmbox", available: true, stale: false, playing: false, title: "Night Drive", artist: "Lumen Park", app_name: "Rhythmbox", desktop_entry: "rhythmbox", position: 190, duration: 274, rate: 1, minimum_rate: 1, maximum_rate: 1, volume: 80, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true, can_raise: true },
@@ -589,9 +523,7 @@ export const SHOWCASE_MEDIA_STATES: MediaState[] = [
   { type: "media_state", id: "mpris.chromium", available: true, stale: false, playing: false, title: "Rain on a tin roof", artist: "Ambient Sounds", app_name: "Chromium", desktop_entry: "chromium", minimum_rate: 1, maximum_rate: 1, can_go_next: true, can_go_previous: true, can_seek: true, can_control: true, can_play: true, can_pause: true },
 ];
 
-// ``source: desktop`` (issue #187, opt-in): host app icons mixed with Lucide
-// glyphs and Simple Icons logos. With no daemon, the app icons come from the
-// fixture SVGs in ``public/demo-app-icons/``. The badge uses one too.
+// With no daemon, ``source: desktop`` icons come from ``public/demo-app-icons/``.
 const APPS: ServerDeck = {
   type: "deck",
   app: "apps (demo)",
@@ -632,12 +564,8 @@ const DEMOS: Record<string, ServerDeck> = {
 
 type DemoView = "deck" | "trackpad" | "settings" | "nowplaying" | "editor";
 
-// Demo names that open a chrome *view* (settings / trackpad) rather than a
-// bare deck. They render over a base fixture so the socket stays disabled
-// and the app chrome (badge, status) has real context behind the panel.
-// ``mpris`` opens the now-playing view with the MPRIS fixture as the
-// base, so the per-row cell renders with seeded rows on first paint —
-// the deck file the real daemon would push.
+// Demos that open a chrome view render over a base deck, so the badge and
+// status have real context behind the panel.
 const DEMO_VIEWS: Record<string, DemoView> = {
   settings: "settings",
   trackpad: "trackpad",
@@ -654,18 +582,10 @@ const VIEW_DEMO_BASE_FOR: Record<string, ServerDeck> = {
   editor: HOME,
 };
 
-/** The demo fixtures, keyed by name — for the gallery and Ladle stories. */
 export const DEMO_DECKS = DEMOS;
 
-/** Names of the available demo pages, for the demo gallery selector — the
- * deck fixtures plus the settings / trackpad / editor view demos. */
 export const DEMO_NAMES = [...new Set([...Object.keys(DEMOS), ...Object.keys(DEMO_VIEWS)])];
 
-/** Returns the demo deck named by the ``?demo=`` URL param, or ``null``
- * when the param is absent/unknown (normal daemon-backed operation). A view
- * demo (``settings`` / ``trackpad``) renders over a shared base fixture;
- * ``mpris`` opens the now-playing view with the MPRIS fixture as the
- * base so the per-row cell has a backing widget. */
 export function getDemoDeck(): ServerDeck | null {
   if (typeof window === "undefined") return null;
   const name = new URLSearchParams(window.location.search).get("demo");
@@ -676,17 +596,13 @@ export function getDemoDeck(): ServerDeck | null {
   return DEMOS[name] ?? null;
 }
 
-/** The initial chrome view for the current ``?demo=`` param — ``settings`` or
- * ``trackpad`` for the view demos, otherwise ``deck``. */
 export function getDemoView(): DemoView {
   if (typeof window === "undefined") return "deck";
   const name = new URLSearchParams(window.location.search).get("demo");
   return (name && DEMO_VIEWS[name]) || "deck";
 }
 
-/** Mock deck list for the editor demo — the same shape as GET /decks
- * returns. Passed to the Editor component when in demo mode so the deck
- * picker renders with sample entries. */
+/** Same shape as GET /decks returns. */
 export const EDITOR_DEMO_DECKS = [
   {
     id: "home",
@@ -733,15 +649,9 @@ export const EDITOR_DEMO_DECKS = [
   },
 ];
 
-/** The one showcase player ``?demo=media-player`` seeds, playing. Alone, it
- * opens straight into the full-screen player (#225), so the homepage can show
- * that view next to the ``media`` list. VLC has the most to show there: a
- * real rate range (speed chips), its own volume, seeking. */
+/** Seeded alone, a single player opens straight into the full-screen player. */
 const SHOWCASE_PLAYER_ID = "mpris.vlc";
 
-/** The MPRIS rows to seed for the current ``?demo=`` page: the curated
- * showcase rows for ``media``, just one of them for ``media-player``, the
- * test fixture rows otherwise. */
 export function getDemoMediaStates(): MediaState[] {
   if (typeof window === "undefined") return MPRIS_DEMO_STATES;
   const name = new URLSearchParams(window.location.search).get("demo");

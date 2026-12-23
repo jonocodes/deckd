@@ -13,14 +13,9 @@ type Props = {
   onCommand: (id: string, command: "volume" | "seek" | "rate", value: number) => void;
 };
 
-// Fallback shown in the art slot when the current item has no cover art (or
-// it fails to load): the VLC brand logo (Simple Icons).
 const ART_ICON = { source: "simple-icons" as const, name: "vlcmediaplayer" };
 
-/** The album-art slot. When the daemon reports an ``art_token`` we point an
- * <img> at its art proxy (``/media/<id>/art``), cache-busted by the token so
- * it refetches only when the track changes; anything missing/broken falls
- * back to the VLC cone. */
+/** The token cache-busts the art URL so it refetches only when the track changes. */
 function MediaArt({ widgetId, token }: { widgetId: string; token: string | null | undefined }) {
   const [failedToken, setFailedToken] = useState<string | null>(null);
   if (!token || failedToken === token) {

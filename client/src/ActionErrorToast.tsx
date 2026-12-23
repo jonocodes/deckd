@@ -1,11 +1,5 @@
-/** Non-blocking toast for an action the OS refused (issue #196).
- *
- * The daemon answers a key press macOS blocked for want of a permission
- * with an ``action_error`` frame; this shows its message straight away.
- * The health banner, raised at the same time, carries the fix steps, so the
- * toast only says what happened. No Retry: the OS would refuse it the same
- * way until the grant lands. Shares the media toast's look and placement.
- */
+/** No Retry: the OS refuses the same way until the permission is granted, and
+ * the health banner carries the fix steps. */
 export function ActionErrorToast({
   message,
   onDismiss,

@@ -64,9 +64,7 @@ import { pathForView, viewFromPath, type View } from "./view-routing";
 
 type SocketStatus = "connecting" | "open" | "closed" | "unauthorized";
 
-/** Sentinel ids for the always-on chrome widgets. The daemon's pad / jog
- * paths ignore ids for emission (they're just book-keeping keys), so these
- * never collide with real deck widgets. */
+/** The daemon only book-keeps pad / jog ids, so these can't collide with deck widgets. */
 const CHROME_JOG_ID = "__chrome__";
 const TRACKPAD_ID = "__trackpad__";
 
@@ -76,15 +74,11 @@ const STATUS_LABEL: Record<SocketStatus, string> = {
   open: "live",
   connecting: "reconnecting",
   closed: "disconnected",
-  // Issue #160 naming collision fix: "locked" now belongs to the
-  // *desktop session* state ("Screen locked"). The deckd-password gate
-  // is "sign-in needed".
+  // Not "locked": that word means the desktop session ("Screen locked").
   unauthorized: "sign-in needed",
 };
 
-/** The host the socket is driving. Matters under lock (issue #160) when
- *  one phone drives two machines: the takeover names which screen needs
- *  unlocking. The page host is the daemon (served directly or proxied). */
+/** Named in the lock takeover so a phone driving two machines knows which one to unlock. */
 const HOSTNAME = (() => {
   try {
     return window.location.hostname || "your computer";
@@ -94,29 +88,19 @@ const HOSTNAME = (() => {
 })();
 
 export function App() {
-  // Demo mode (``?demo=<name>``): render a fixture deck with the socket
-  // disabled, so the client can be viewed without a daemon. Null in normal
-  // daemon-backed operation.
   const demoDeck = getDemoDeck();
-  // Playground spike (#149): ``?playground`` swaps the WebSocket for an
-  // in-browser MockDaemon (virtual apps ticking on a clock), so a visitor
-  // experiences the press→feedback loop with no backend at all.
   const isPlayground = useMemo(
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("playground"),
     [],
   );
   const [deck, setDeck] = useState<ServerDeck | null>(demoDeck);
-  // A view demo (``?demo=settings`` / ``?demo=trackpad``) opens straight into
-  // that chrome view; otherwise start on the deck grid.
   const [view, setView] = useState<View>(() => {
     const demoView = getDemoView();
     return demoView === "deck" ? viewFromPath(window.location.pathname) : demoView;
   });
-  // The path the current view was routed from. A popstate that lands on the
-  // same path is a sub-view's own history entry (the now-playing expanded
-  // player, #227) — not a view change — so it must not re-route. That matters
-  // in ``?demo=`` mode, where the URL stays "/" while the view is a chrome
-  // view: reading that "/" as "deck" would kick the user out of the view.
+  // A popstate onto the routed path is a sub-view's own history entry (the
+  // expanded player), not a view change. Re-routing it would also break
+  // ``?demo=`` mode, where the URL stays "/" while a chrome view is open.
   const routedPathRef = useRef(window.location.pathname);
   const navigate = useCallback((nextView: View) => {
     setView(nextView);
@@ -138,26 +122,17 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   const onDeck = useCallback((m: ServerDeck) => setDeck(m), []);
-  // App-mirrored button faces (ADR-0015). Keyed by deck so a late frame for
-  // the deck we just left never restyles the new one.
-  // A demo starts from its seeded faces (the GIMP tool in use), since there's
-  // no daemon to send them.
+  // Keyed by deck so a late frame for the deck we just left never restyles the new one.
   const [widgetFaces, setWidgetFaces] = useState<WidgetFaces | null>(() => {
     const seeded = getDemoWidgetState();
     return seeded ? facesFromMessage(seeded) : null;
   });
   const onWidgetState = useCallback((m: ServerWidgetState) => setWidgetFaces(facesFromMessage(m)), []);
-  // Track every sensor source the active deck references (from ``meter``
-  // widgets and each ``stats`` widget's metrics) so the meter store can drop
-  // readings that are no longer on screen — without this, a source would
-  // keep its last reading in memory forever, and a deck switch that hides
-  // meters would still remember them across reloads.
+  // So the meter store can drop readings that are no longer on screen.
   const activeMeterSources = useMemo(() => {
     const sources = new Set<string>();
     if (deck) {
-      // ``widgets`` arrives over the wire as an opaque blob; cast at
-      // the boundary to the schema-layer Widget type (#76 — the wire
-      // protocol relays widgets opaquely).
+      // The wire protocol relays widgets opaquely.
       for (const w of deck.widgets as unknown as Widget[]) {
         if (w.kind === "meter" && w.source) sources.add(w.source);
         if (w.kind === "stats" && w.metrics) {
@@ -169,20 +144,11 @@ export function App() {
   }, [deck]);
   const meter = useMeterStore(activeMeterSources);
   const activeMediaIds = useMemo(() => new Set((deck?.widgets ?? []).filter((w) => w.kind === "media").map((w) => w.id)), [deck]);
-  // Now-playing rows arrive with ids of the form ``mpris.<suffix>`` —
-  // the daemon enumerates them at runtime, so the client can't list
-  // them up front. The media store accepts a set of prefixes alongside
-  // the exact-id set; adding the bus-prefix here keeps the rows
-  // visible to the cell without leaking the VLC media widget's id
-  // into the now-playing surface.
+  // The daemon enumerates now-playing rows (``mpris.<suffix>``) at runtime, so match by prefix.
   const activeMediaPrefixes = useMemo(
     () => new Set((deck?.widgets ?? []).filter((w) => w.kind === "nowplaying").map(() => "mpris.")),
     [deck],
   );
-  // The single nowplaying widget in the active deck is the
-  // configuration source for the chrome view; the chrome view has
-  // nowhere else to learn about ``empty_state``. Hoist the lookup out
-  // of the render path so the JSX stays declarative.
   const nowPlayingWidget = useMemo(
     () =>
       (deck?.widgets as unknown as Widget[] | undefined ?? []).find(
@@ -191,59 +157,24 @@ export function App() {
     [deck],
   );
   const media = useMediaStore(activeMediaIds, activeMediaPrefixes);
-  // Pull out the store's ``onUpdate`` (a stable useCallback) and feed
-  // widget_update frames straight to it. Depending on the whole ``meter``
-  // object instead would be a bug: it gets a fresh identity on every render
-  // (and on every 1Hz readings push), so any effect keyed on it — notably the
-  // socket effect below — would re-fire and tear down + reconnect the
-  // WebSocket in a tight loop. The connection would never stay open long
-  // enough to authenticate, so the password gate would never show.
+  // Depend on the stable ``meter.onUpdate``, never ``meter``: its fresh identity each render would reconnect the socket in a loop.
   const pushReading = meter.onUpdate;
   const onWidgetUpdate = pushReading;
   const onMediaState = media.onUpdate;
-  // Chrome media icon passive playback indicator (issue #47). The
-  // daemon pushes a ``chrome_media`` frame on event-type transitions
-  // (NameOwnerChanged registration transitions and PlaybackStatus
-  // boundary crossings) plus a snapshot on connect; we mirror the
-  // latest snapshot in state and apply a ``chrome-btn-playing``
-  // class on the media icon when ``playing`` flips true. The default
-  // outlined state holds until the first frame arrives — matches the
-  // daemon's "no players" default on a fresh session.
   const [chromeMedia, setChromeMedia] = useState<ServerChromeMedia | null>(null);
   const onChromeMedia = useCallback((m: ServerChromeMedia) => setChromeMedia(m), []);
-  // Structural, not transient: the host can't run MPRIS at all (macOS
-  // has no session bus). Only an explicit ``false`` counts — no frame
-  // yet, or a daemon predating the field, both read as supported and
-  // keep the existing "no players detected" behaviour.
+  // macOS has no session bus. No frame yet, or a daemon without the field, reads as supported.
   const mediaUnsupported = chromeMedia?.supported === false;
-  // Stage 2 running-windows list (issues #120 / #126). The daemon
-  // pushes ``running_windows`` frames globally — every connected
-  // session holds a fresh snapshot regardless of which view it has
-  // pinned, so a view switch is instant. ``undefined`` until the
-  // first frame lands; the chrome view shows the "unsupported on this
-  // platform" empty state in the meantime (issue #120 decision 8).
   const [runningWindows, setRunningWindows] = useState<WindowListEntry[] | undefined>(undefined);
   const onRunningWindows = useCallback((m: ServerRunningWindows) => setRunningWindows(m.windows), []);
-  // Two-state session screen awareness (issue #160). ``null`` until the
-  // first ``state`` frame arrives — both halves read false, which is
-  // exactly what a daemon without lock detection ever pushes. ``locked``
-  // drives the lock takeover + daemon-side gated refusals; ``blanked``
-  // (without lock) drives only the soft "asleep" banner and keeps
-  // presses enabled so the first tap wakes the machine.
   const [sessionState, setSessionState] = useState<ServerState | null>(null);
   const onSessionState = useCallback((m: ServerState) => setSessionState(m), []);
-  // Media-command failure feedback (issue #64). The daemon answers a
-  // failed media command with a ``media_error`` frame naming the player;
-  // we hold the most recent one and render a toast. The *command* itself
-  // isn't echoed back, so the client remembers the last command it sent
-  // per id (``lastMediaCommandRef``) to make Retry possible.
   const [mediaError, setMediaError] = useState<ServerMediaError | null>(null);
+  // ``media_error`` doesn't echo the command, so remember the last one per id for Retry.
   const lastMediaCommandRef = useRef<
     Record<string, { command: MediaCommandMessage["command"]; value?: number }>
   >({});
-  // Action refused by the OS (issue #196): a key press macOS blocked for
-  // want of Accessibility / Automation. Both toasts sit in the same spot,
-  // so the newer failure replaces the older one, whichever kind it is.
+  // Both toasts sit in the same spot, so the newer failure replaces the older one.
   const [actionError, setActionError] = useState<ServerActionError | null>(null);
   const onMediaError = useCallback((m: ServerMediaError) => {
     setActionError(null);
@@ -253,40 +184,24 @@ export function App() {
     setMediaError(null);
     setActionError(m);
   }, []);
-  // Daemon health issues (issue #195): missing OS permissions that make
-  // input fail silently. The daemon pushes the full list on change, so
-  // the latest frame is the whole truth; empty means healthy.
   const [healthIssues, setHealthIssues] = useState<HealthIssue[]>([]);
   const onHealth = useCallback((m: ServerHealth) => setHealthIssues(m.issues), []);
-  // Dismissed issue ids, for the page session. Held here rather than in the
-  // banner so a lock takeover (which unmounts it) doesn't bring them back.
+  // Held here, not in the banner, so a lock takeover (which unmounts it) doesn't bring them back.
   const [dismissedHealth, setDismissedHealth] = useState<ReadonlySet<string>>(() => new Set());
   const dismissHealth = useCallback(
     (id: string) => setDismissedHealth((prev) => new Set(prev).add(id)),
     [],
   );
-  // Demo mode has no socket, so seed the media store once on mount with the
-  // fixture readings — otherwise a media widget renders as "unavailable".
+  // Demo mode has no socket, so seed the stores with fixture readings.
   const isDemo = demoDeck !== null;
   useEffect(() => {
     if (!isDemo) return;
     for (const state of MEDIA_DEMO_STATES) onMediaState(state);
-    // The mpris demo seeds the same MPRIS rows the daemon would
-    // push; the now-playing cell filters to ``mpris.*`` ids so the VLC
-    // fixture doesn't leak into the now-playing surface.
     for (const state of getDemoMediaStates()) onMediaState(state);
-    // Sensor readings too, so meter / stats cells aren't blank ("—").
     for (const [source, seed] of Object.entries(METER_DEMO_SEEDS)) {
       onWidgetUpdate({ type: "widget_update", id: source, source, value: seed.value, unit: seed.unit });
     }
   }, [isDemo, onMediaState, onWidgetUpdate]);
-  // Confirmation handshake state (issues #69 / #107). The daemon
-  // sends ``confirm_request`` instead of running a ``confirm: true``
-  // action; this state holds the pending prompt and drives a modal
-  // that names the widget, with Enter=Confirm / Esc=Cancel (Variant
-  // A). The ~30 s auto-dismiss lives on ``ConfirmModal`` itself —
-  // it matches the daemon's backstop so a visible prompt is always
-  // a live one.
   const [pendingConfirm, setPendingConfirm] = useState<
     { confirmId: string; widgetId: string } | null
   >(null);
@@ -295,9 +210,7 @@ export function App() {
       setPendingConfirm({ confirmId: m.confirm_id, widgetId: m.widget_id }),
     [],
   );
-  // Both hooks are called unconditionally (rules of hooks); only the enabled
-  // one connects. The real socket steps aside for demo fixtures and for the
-  // playground; the MockDaemon runs only under ``?playground``.
+  // Both hooks always run (rules of hooks); only the enabled one connects.
   const realSocket = useDeckdSocket(
     onDeck,
     onWidgetUpdate,
@@ -333,16 +246,11 @@ export function App() {
     cancelReconnect,
     retryNow,
   } = isPlayground ? playgroundSocket : realSocket;
-  // Derived two-state (issue #160). ``locked`` requires credentials —
-  // full takeover of focus-targeting surfaces. ``blanked`` without
-  // ``locked`` is the soft "asleep, press anything to wake" state.
+  // Blanked-but-unlocked keeps presses enabled so the first tap wakes the machine.
   const screenLocked = sessionState?.locked ?? false;
   const screenBlanked = !screenLocked && (sessionState?.blanked ?? false);
-  // Look the pressed widget up in the active deck so the modal
-  // can show its label / icon (the daemon doesn't send command text
-  // on the wire). If the deck has rotated away between the press
-  // and the modal showing, fall back to a synthetic widget with
-  // just the id so the prompt still names something concrete.
+  // The daemon sends only the widget id; if the deck changed since the
+  // press, a stub still lets the prompt name something.
   const pendingWidget: Widget | null = pendingConfirm
     ? (deck?.widgets as unknown as Widget[] | undefined)?.find(
         (w) => w.id === pendingConfirm.widgetId,
@@ -355,8 +263,6 @@ export function App() {
   const onConfirmResponse = useCallback(
     (confirmId: string, decision: "confirm" | "cancel") => {
       send({ type: "confirm_response", confirm_id: confirmId, decision });
-      // The modal closes on its own dispatch; the next server-side
-      // ``confirm_request`` (or the timer firing) sets a fresh entry.
       setPendingConfirm(null);
     },
     [send, setPendingConfirm],
@@ -369,7 +275,7 @@ export function App() {
     (confirmId: string) => onConfirmResponse(confirmId, "cancel"),
     [onConfirmResponse],
   );
-  // Track whether we've already handed the socket a password this session, so
+  // Once we've submitted a password, the gate reappearing means it was rejected.
   const [attemptedAuth, setAttemptedAuth] = useState(false);
   const scroll = useScrollSettings();
   const trackpad = useTrackpadSettings();
@@ -377,8 +283,7 @@ export function App() {
   const contentScale = useContentScale();
   const cellBand = useCellBand();
   const overflowPref = useOverflowPreference();
-  // In demo mode, allow the gallery (or any URL-driven caller) to override the
-  // band via query param so each frame can be tuned independently.
+  // Lets the gallery tune each demo frame's band independently.
   const effectiveBand = useMemo(() => {
     if (!isDemo) return cellBand;
     const p = new URLSearchParams(window.location.search);
@@ -398,14 +303,9 @@ export function App() {
   const highContrast = useHighContrast();
   const reduceMotion = useReduceMotion();
   const showKeyHints = useShowKeyHints();
-  // Hold the wake lock while the user wants it AND the socket is live;
-  // a stale surface with no daemon behind it has no reason to keep the
-  // screen on. Visibility is handled inside the hook.
+  // A surface with no daemon behind it has no reason to keep the screen on.
   useWakeLock(wakeLock.enabled && status === "open");
 
-  // Fullscreen toggle (hides browser chrome on phone/desktop). The
-  // ``fullscreenchange`` sync inside the hook keeps the icon honest when
-  // the browser exits fullscreen on its own (back gesture, Esc).
   const [isFullscreen, toggleFullscreen] = useFullscreen();
 
   const press = (id: string) => send({ type: "press", id });
@@ -420,23 +320,11 @@ export function App() {
     lastMediaCommandRef.current[id] = { command, value };
     send({ type: "media_command", id, command, value });
   };
-  // Now-playing per-row transport (issue #54): the cell sends
-  // value-less commands — ``play-pause`` / ``next`` / ``previous`` and
-  // the ±10 s ``seek-back`` / ``seek-forward`` — keyed by the row's ``mpris.<suffix>`` id. The server routes the
-  // ``mpris.`` prefix to the MPRIS backend and the rest of the
-  // ``media_command`` family keeps going to the VLC path. This
-  // callback is the only thing the cell needs to know about the
-  // wire surface. The expanded player's value-bearing controls (the
-  // scrubber's absolute ``seek``, #228, and the speed chips' ``rate``,
-  // #230) reuse ``mediaCommand`` above — the same ``media_command`` +
-  // ``value`` the VLC widget sends.
   const nowPlayingCommand = (id: string, command: NowPlayingCommand) => {
     lastMediaCommandRef.current[id] = { command };
     send({ type: "media_command", id, command });
   };
-  // Retry re-sends the last command issued for the failed id (issue #64).
-  // The toast is cleared first so the retry is visibly a fresh attempt; a
-  // second failure re-opens it with the daemon's latest message.
+  // Clear the toast first so the retry is visibly a fresh attempt.
   const retryMedia = useCallback(() => {
     const failed = mediaError;
     setMediaError(null);
@@ -449,14 +337,8 @@ export function App() {
         : { type: "media_command", id: failed.id, command: last.command, value: last.value },
     );
   }, [mediaError, send]);
-  // Chrome view toggle (issue #51): the media icon mirrors the existing
-  // trackpad / settings buttons. When opened it sends ``select_view``
-  // so the daemon pushes the mpris deck; when closed it sends
-  // ``clear_view`` so the daemon reverts to the focused-app deck.
-  // The icon does not auto-close when the user picks another chrome view
-  // (settings, trackpad) — that's intentional, mirroring how the
-  // existing buttons don't reset each other, and keeps the daemon-side
-  // view pinned across a brief settings detour.
+  // Opening another chrome view deliberately doesn't ``clear_view``, so the
+  // daemon keeps this view pinned across a brief settings detour.
   const toggleNowPlaying = useCallback(() => {
     if (view === "nowplaying") {
       navigate("deck");
@@ -466,9 +348,6 @@ export function App() {
       send({ type: "select_view", view: MPRIS_VIEW_ID });
     }
   }, [navigate, view, send]);
-  // Editor view toggle (issue #100): the edit button in the bottom chrome
-  // sends ``select_view: "editor"`` so the daemon pushes the editor deck;
-  // on close it sends ``clear_view`` to revert to the focused-app deck.
   const toggleEditor = useCallback(() => {
     if (view === "editor") {
       navigate("deck");
@@ -478,11 +357,6 @@ export function App() {
       send({ type: "select_view", view: EDITOR_VIEW_ID });
     }
   }, [navigate, view, send]);
-  // Running-windows view toggle (issues #120 / #126): the deck-grid
-  // button in the bottom chrome sends ``select_view: "windows"`` so the
-  // daemon pushes the running-windows deck; on close it sends
-  // ``clear_view`` to revert to the focused-app deck. Same handshake
-  // as the now-playing and editor — chrome-view carve-out per ADR-0008.
   const toggleWindows = useCallback(() => {
     if (view === "windows") {
       navigate("deck");
@@ -492,8 +366,6 @@ export function App() {
       send({ type: "select_view", view: WINDOWS_VIEW_ID });
     }
   }, [navigate, view, send]);
-  // Trackpad / settings openers: kept named so the keyboard-shortcut
-  // effect below can call them without duplicating the toggle logic.
   const openTrackpad = useCallback(
     () => navigate(view === "trackpad" ? "deck" : "trackpad"),
     [navigate, view],
@@ -503,28 +375,16 @@ export function App() {
     [navigate, view],
   );
 
-  // Focus restoration (issue #60, AC #5). When the user opens a
-  // chrome view via the keyboard, focus jumps to the first interactive
-  // element inside the new view (the IME-toggle button in trackpad,
-  // the first slider in settings, etc.). On close, focus returns to
-  // the chrome button that opened the view — so a keyboard user can
-  // Tab back into the bottom chrome without losing their place.
   const lastChromeFocus = useRef<HTMLElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  // Refs to the chrome buttons themselves, so focus restoration knows
-  // where to land when a view closes.
   const trackpadBtnRef = useRef<HTMLButtonElement | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const mediaBtnRef = useRef<HTMLButtonElement | null>(null);
   const windowsBtnRef = useRef<HTMLButtonElement | null>(null);
-  // Remember the chrome button that opened the current view so a
-  // window-level Escape (where ``e.target`` is the body, not a
-  // button) can still hand focus back to the right place.
+  // A window-level Escape targets the body, so remember which button opened the view.
   const viewOriginRef = useRef<HTMLElement | null>(null);
-  // Whether the last input was a key (vs. a tap / click, or nothing yet).
-  // Programmatic focus only shows a ring when it was: a view open on load or
-  // opened by touch shouldn't paint one on its first control.
+  // A view opened on load or by touch shouldn't paint a focus ring on its first control.
   const keyboardInputRef = useRef(false);
   useEffect(() => {
     const onKey = () => (keyboardInputRef.current = true);
@@ -544,25 +404,15 @@ export function App() {
 
   useEffect(() => {
     if (view === "deck") {
-      // Returning to the deck view: hand focus back to whichever
-      // chrome button opened the overlay (or the app badge if no
-      // overlay is in play). Prefer the view-origin button so a
-      // window-level Escape still finds its target; fall back to
-      // the lastChromeFocus capture for the pointer path.
       const target = viewOriginRef.current ?? lastChromeFocus.current;
       viewOriginRef.current = null;
       lastChromeFocus.current = null;
-      // Defer so the deck area is rendered before we hand focus
-      // back — otherwise focus lands on a button that isn't in the
-      // DOM yet on the very first paint after a view switch.
+      // Deferred: on the first paint after a view switch the button isn't in the DOM yet.
       const id = window.setTimeout(() => {
         moveFocus(target);
       }, 0);
       return () => window.clearTimeout(id);
     }
-    // Switching into a chrome view: snap focus to the view's primary control
-    // (marked ``data-autofocus``, e.g. play/pause), else the first focusable
-    // child of the surface (slider, trackpad, etc.).
     const id = window.setTimeout(() => {
       const surface = surfaceRef.current;
       if (!surface) return;
@@ -574,13 +424,7 @@ export function App() {
     return () => window.clearTimeout(id);
   }, [view]);
 
-  // Focus restoration when the password gate closes (issue #60,
-  // AC #5). The gate is its own component and grabs focus via
-  // ``autoFocus``; on a successful submit it unmounts and focus
-  // drops to the body. Move focus to the surface so a keyboard
-  // user can Tab into the deck without first clicking anywhere.
-  // Only fires on the unauthorized → other transition, not on
-  // every status update.
+  // When the password gate unmounts, focus drops to the body; move it to the surface.
   const wasUnauthorized = useRef(status === "unauthorized");
   useEffect(() => {
     const isUnauthorized = status === "unauthorized";
@@ -594,16 +438,11 @@ export function App() {
     wasUnauthorized.current = isUnauthorized;
   }, [status]);
 
-  // Global keyboard shortcuts (issue #60, AC #4). Number keys open
-  // the matching chrome view; Escape returns to the deck. The
-  // handler ignores keystrokes while focus is inside a text input —
-  // the password gate and the trackpad IME both rely on the
-  // character keys landing in their target, so the shortcut layer
-  // has to yield when one of them is focused.
   useEffect(() => {
     if (status === "unauthorized") return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      // The trackpad IME needs the character keys.
       if (target && isTypingTarget(target)) return;
       if (e.key === "Escape" && view !== "deck") {
         e.preventDefault();
@@ -612,9 +451,7 @@ export function App() {
         return;
       }
       if (e.altKey || e.ctrlKey || e.metaKey) return;
-      // Issue #160: while locked, the surfaces these two shortcuts
-      // open (trackpad manual injection, running-windows raise) are
-      // gated — don't invite the user into a dead view.
+      // While locked, these views are gated; don't invite the user into a dead view.
       if (screenLocked && (e.key === "1" || e.key === "5")) return;
       if (e.key === "1") {
         e.preventDefault();
@@ -633,9 +470,7 @@ export function App() {
         openSettings();
       } else if (e.key === "4") {
         e.preventDefault();
-        // The editor button now lives inside Settings (not the bottom
-        // chrome), so its focus origin is the settings button — that's
-        // where focus returns when the editor closes via the keyboard.
+        // The editor button lives inside Settings, so focus returns to the settings button.
         viewOriginRef.current = settingsBtnRef.current;
         lastChromeFocus.current = settingsBtnRef.current;
         toggleEditor();
@@ -653,30 +488,12 @@ export function App() {
   const jogstripEnabled = deck?.jogstrip_enabled ?? true;
   const statusLabel = STATUS_LABEL[status];
 
-  // Bottom-chrome button visibility (declutter, portrait phones). The
-  // manual-control, now-playing and running-programs buttons all act on a
-  // live daemon connection — with no ``open`` socket there's nothing to
-  // drive, so they're hidden until the connection is back. ``unauthorized``
-  // never reaches here (PasswordGate takes the whole screen above), so the
-  // only non-connected states are ``connecting`` / ``closed``.
   const connected = status === "open";
-  // Now-playing button appears only when a media *session* actually exists.
-  // Gate on ``available`` (a player is present, even if paused) rather than
-  // ``playing`` so the button doesn't flicker away every time media pauses —
-  // a paused player is still worth opening to resume. ``null`` (no frame yet
-  // / a daemon predating the field) reads as present, preserving the old
-  // always-visible behaviour; only an explicit ``available: false`` — no
-  // player, or a host without media support — hides it.
+  // ``available``, not ``playing``, so the button doesn't flicker away on pause.
+  // No frame yet, or a daemon without the field, reads as available.
   const showMediaButton = connected && chromeMedia?.available !== false;
 
-  // Stage 1 fallback header (issue #123): when the daemon reports this
-  // push is a genuine focus-driven default fallback (``is_default``),
-  // append the live program identity (``wm_class || app_id``) to the
-  // deck name so users see ``Home (xterm)`` instead of bare ``Home``.
-  // The daemon suppresses ``is_default`` on identity / title matches,
-  // pinned views, and the auto-ignore hold — so the suffix only appears
-  // for genuine fallback. Both the aria-live heading and the visible
-  // chrome badge read the same suffix.
+  // On a focus-driven fallback deck, name the focused program: "Home (xterm)".
   const programSuffix = (() => {
     const focused = deck?.focused_app;
     if (deck?.is_default !== true || !focused) return "";
@@ -684,9 +501,6 @@ export function App() {
     return id ? ` (${id})` : "";
   })();
 
-  // Screen-reader heading per surface (issue #63, AC #2).
-  // Each view is mutually exclusive — only one h1 is in the DOM
-  // at a time — so the heading level stays correct.
   const headingText = useMemo(() => {
     if (view === "trackpad") return "Manual control";
     if (view === "nowplaying") return "Now playing";
@@ -700,10 +514,7 @@ export function App() {
     return "deckd";
   }, [view, deck, programSuffix]);
 
-  // aria-live announcements for connection state, locked state,
-  // and deck switches (issue #63, AC #4). Each effect fires
-  // only on a genuine transition — not on the initial render —
-  // so the screen reader doesn't double-read the initial page.
+  // Announce only genuine transitions, so a screen reader doesn't double-read the initial page.
   const [liveText, setLiveText] = useState("");
   const prevStatus = useRef(status);
   const prevDeck = useRef(deck);
@@ -716,8 +527,7 @@ export function App() {
     else if (status === "closed") setLiveText("Disconnected");
     else if (status === "unauthorized") setLiveText("Sign-in needed");
   }, [status]);
-  // Gesture... issue #160: announce lock / wake transitions so a screen
-  // reader learns the takeover replaced the grid and why.
+  // So a screen reader learns why the lock takeover replaced the grid.
   const prevSessionState = useRef(sessionState);
   useEffect(() => {
     if (prevSessionState.current === sessionState) return;
@@ -739,8 +549,6 @@ export function App() {
     const app = deck.display_name?.trim() || deck.app || "deckd";
     setLiveText(`Deck: ${app}${programSuffix}`);
   }, [deck, programSuffix]);
-  // Announce a failed media command (issue #64) — same live region, so a
-  // screen reader hears the toast without a separate focus move.
   useEffect(() => {
     if (!mediaError) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -752,16 +560,6 @@ export function App() {
     setLiveText(actionError.message);
   }, [actionError]);
 
-  // Chrome app-identity badge (ADR-0007): the daemon relays an
-  // optional ``display_name`` / ``theme`` / ``icon`` per deck; the
-  // client renders a branded pill in the always-on bottom strip from
-  // them. The chrome keeps working with no schema present: an absent
-  // display_name falls back to the raw match token (``app``), and an
-  // absent theme leaves the badge on the default chrome treatment. A
-  // deck declaring neither an icon nor a theme renders the chrome
-  // unchanged (bold text, no pill) so existing decks look identical.
-  // Issue #160: while the session is locked the badge reads "Screen
-  // locked" in place of the app name.
   const appName = screenLocked
     ? "Screen locked"
     : deck
@@ -769,10 +567,6 @@ export function App() {
     : "deckd";
   const appTheme = deck?.theme?.trim() || null;
   const appIcon: IconRef | null = deck?.icon ?? null;
-  // Web-app marker: the daemon resolved this deck by matching the focused
-  // browser's window title. Shown as a small globe on the badge to signal
-  // the buttons target the current website (and depend on the page, not a
-  // text field, having focus).
   const isWebApp = deck?.web_app === true;
   const hasBadge = appTheme !== null || appIcon !== null;
   const badgeClass = hasBadge ? `app-badge${appTheme ? " app-badge-themed" : ""}` : "app-name";
@@ -802,23 +596,13 @@ export function App() {
     );
   }
 
-  // Issue #160: per-capability gate, not a global switch. While the
-  // session is locked, the surfaces that target the focused window
-  // (grid, jogstrip, trackpad) are replaced by the lock takeover;
-  // now playing, settings, and the deck editor keep working (MPRIS
-  // is alive behind the shield, settings are device-local, the editor
-  // writes YAML to disk). The running-windows view is NOT in the
-  // takeover set: its chrome button is disabled while locked, but a
-  // session already on the view renders the list's lock-specific
-  // empty state rather than dead rows (issue #160).
+  // Only views that target the focused window are taken over: MPRIS still works
+  // behind the lock, settings are device-local, and the editor writes to disk.
+  // The windows list shows its own locked empty state.
   const lockBlockedView = view === "deck" || view === "trackpad";
   const renderLockTakeover = screenLocked && lockBlockedView;
   const renderBlankBanner = screenBlanked && !screenLocked && view === "deck";
-  // Reconnect / disconnected overlay (issue #64). Shown only once there's
-  // actual trouble — a drop, a recorded error, or an active retry loop — so
-  // the initial dial doesn't flash an overlay over the first paint. Demo and
-  // playground report an ``open`` socket with no retry, so they never show
-  // it; the lock takeover outranks it.
+  // Only once there's actual trouble, so the initial dial doesn't flash an overlay.
   const reconnecting = !cancelled && (status === "connecting" || retrying);
   const showConnectionOverlay =
     !screenLocked && (retrying || status === "closed" || !!lastError);
@@ -828,9 +612,7 @@ export function App() {
       <span role="status" className="sr-only">{liveText}</span>
       <div className={appClass}>
       <div className="chrome-page">
-        {/* The content-scale var is set here on the deck area only, so grid
-            content (buttons + in-grid jogstrip) scales while the persistent
-            chrome — the sibling jogstrip and the bottom bar — stays fixed. */}
+        {/* Scale only the deck area; the sibling jogstrip and bottom bar stay fixed. */}
         <main
           ref={surfaceRef}
           className="surface"
@@ -844,10 +626,7 @@ export function App() {
           }
         >
           <h1 className="sr-only">{headingText}</h1>
-          {/* Reconnect / disconnected overlay (issue #64). Sits over the
-              last-rendered surface so a stale grid stays visible behind it
-              while naming the attempt count and last error. Never shown
-              while locked (the lock takeover owns the surface then). */}
+          {/* Over the last-rendered surface, so the stale grid stays visible behind it. */}
           {showConnectionOverlay && (
             <ConnectionOverlay
               reconnecting={reconnecting}
@@ -893,24 +672,8 @@ export function App() {
               sensitivity={trackpad.sensitivity}
             />
           ) : view === "nowplaying" ? (
-            // Per-player now-playing surface (issue #53). The cell filters
-            // the shared media cache down to ``mpris.*`` ids in the order
-            // the daemon reports them (session bus ``ListNames``
-            // reply — matching GNOME Shell, issue #58), and gates the
-            // prev/next transport on each row's capabilities. The
-            // single nowplaying widget in the active deck is the
-            // configuration source; ``null`` falls back to the
-            // "Nothing playing" placeholder so the chrome view still
-            // renders something when the daemon hasn't pushed a
-            // nowplaying deck (e.g. a transient race during a
-            // view switch).
-            //
-            // ``supported: false`` short-circuits both paths: the host
-            // can never produce a row (macOS has no session bus), so
-            // "Nothing playing" would tell the user to go play something
-            // that will never show up. Same wording as the
-            // running-windows list's empty state — one vocabulary for
-            // "this platform can't do it" (issue #120, decision 8).
+            // On an unsupported host "Nothing playing" would invite the user to
+            // play something that can never show up.
             <div className="nowplaying" role="region" aria-label="now playing">
               {mediaUnsupported ? (
                 <div className="nowplaying-empty">
@@ -972,10 +735,6 @@ export function App() {
               onOpenEditor={toggleEditor}
             />
           ) : view === "help" ? (
-            // User-facing explainer for the grid geometry (ADR-0011). Opened
-            // from Settings and seeded with this device's live band, so the
-            // sandbox starts where the user actually is. Applying writes the
-            // same two preferences the Settings sliders write.
             <ReflowHelp
               minCell={effectiveBand.minCell}
               maxCell={effectiveBand.maxCell}
@@ -994,23 +753,11 @@ export function App() {
               mockDecks={isDemo ? EDITOR_DEMO_DECKS : undefined}
             />
           ) : view === "windows" ? (
-            // Running-windows chrome list (issues #120 / #126).
-            // The list is the *entire* surface of this view — no
-            // per-widget state, ADR-0005 stays deferred. The actual
-            // rows arrive via the ``running_windows`` wire frame the
-            // daemon broadcasts globally; this view just hosts them.
-            // ``undefined`` is the "no snapshot yet" branch which the
-            // list renders as the "unsupported on this platform"
-            // empty state — same treatment as the now-playing
-            // "Nothing playing" placeholder (decision 8).
             <RunningWindowsList
               windows={wireWindowsToServer(runningWindows)}
               lockedHost={screenLocked ? HOSTNAME : null}
               onRowTap={(windowId) => {
-                // Stage 3 (#122): raise the tapped window, then close
-                // the overlay back to the focused-app deck. Same
-                // clear_view handshake ``toggleWindows`` uses; the
-                // daemon raises fire-and-forget, so we don't wait.
+                // The daemon raises fire-and-forget, so don't wait before closing.
                 send({ type: "raise_window", window_id: windowId });
                 navigate("deck");
                 send({ type: "clear_view" });
@@ -1038,8 +785,7 @@ export function App() {
               <button
                 className="deck-error-return"
                 onClick={() => {
-                  // The error path can be reached while a chrome view is
-                  // pinned; clearing returns to the focused-app surface.
+                  // Reachable while a chrome view is pinned, so clear it too.
                   navigate("deck");
                   send({ type: "clear_view" });
                 }}
@@ -1146,10 +892,7 @@ export function App() {
               })}
             >
               <MusicIcon size={18} />
-              {/* The pulsing green dot is a colour-only state carrier (issue
-                  #62, AC #3). The screen-reader-only text below gives
-                  assistive tech the same info a sighted user gets from the
-                  dot, so the playback state isn't conveyed by colour alone. */}
+              {/* So playback state isn't conveyed by the dot's colour alone. */}
               <span className="chrome-btn-sr-status">
                 {chromeMedia?.playing ? "now playing" : "idle"}
               </span>
@@ -1212,13 +955,7 @@ export function App() {
         </Tooltip>
         </footer>
       </div>
-      {/* Confirmation modal for ``confirm: true`` widgets (issues #69
-          / #109 Variant A). Sits over the chrome on a dim+blur
-          backdrop so the user can't miss it; the modal auto-dismisses
-          in sync with the daemon's backstop so a visible prompt is
-          always a live one. The modal renders only while a request is
-          pending — between requests the surface returns to its normal
-          grid view. */}
+      {/* Auto-dismisses with the daemon's backstop, so a visible prompt is always live. */}
       {pendingConfirm && pendingWidget ? (
         <ConfirmModal
           confirmId={pendingConfirm.confirmId}
@@ -1227,8 +964,7 @@ export function App() {
           onCancel={onCancel}
         />
       ) : null}
-      {/* Failed-media-command toast (issue #64). Non-blocking: the deck
-          stays usable and the toast names the player with Retry / Dismiss. */}
+      {/* Non-blocking: the deck stays usable behind the toast. */}
       {mediaError ? (
         <MediaErrorToast
           player={mediaError.player || mediaError.id}
@@ -1238,8 +974,7 @@ export function App() {
           onDismiss={() => setMediaError(null)}
         />
       ) : null}
-      {/* Key press refused by the OS (issue #196). The health banner has
-          the fix steps; this says what just happened. */}
+      {/* The health banner has the fix steps; this says what just happened. */}
       {actionError ? (
         <ActionErrorToast
           message={actionError.message}
