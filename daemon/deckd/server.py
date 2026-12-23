@@ -604,6 +604,9 @@ class Session:
         if self.deck is not None and deck_has_controls(deck):
             await self.send(self.server.widget_state_message(deck.id))
         self.server.sync_app_state_watch()
+        self.server._sync_sensor_subscriptions()
+        if self.deck is not None:
+            await self.server.send_meter_snapshot(self, self.deck)
 
 
 class Server:
@@ -1588,14 +1591,24 @@ class Server:
     # The :class:`SensorManager` polls sources on its own task and keeps
     # the latest reading in ``_last[name]``. The server's only job is to
     # notice when a reading changes and push a ``widget_update`` frame
-    # to every connected session whose active deck has a meter bound
-    # to that source. Polling frequency is bounded by the source's
-    # ``interval_s``; the pump itself runs at 100ms so a 1s source
-    # produces up to one push per second, and we don't notice a
-    # millisecond late.
+    # to every connected session whose rendered deck has a meter bound
+    # to that source. "Rendered deck" covers pinned sessions (``?deck=``
+    # and chrome view pins, issue #279) as well as the focus-driven deck,
+    # mirroring the app-state watcher's :meth:`_on_screen_decks`.
+    # Polling frequency is bounded by the source's ``interval_s``; the
+    # pump itself runs at 100ms so a 1s source produces up to one push
+    # per second, and we don't notice a millisecond late.
 
-    def _meters_for_source(self, source: str) -> list[Widget]:
-        """Return every widget in the active deck that displays ``source``.
+    def _on_screen_meter_decks(self) -> list[Deck]:
+        """:meth:`_on_screen_decks` de-duplicated by deck id, focus deck first."""
+        decks: dict[str, Deck] = {}
+        for deck in self._on_screen_decks():
+            decks.setdefault(deck.id, deck)
+        return list(decks.values())
+
+    @staticmethod
+    def _meters_for_source(deck: Deck, source: str) -> list[Widget]:
+        """Return every widget in ``deck`` that displays ``source``.
 
         Covers both single-value ``meter`` widgets (``w.source == source``)
         and multi-value ``stats`` widgets (``source`` appears in their
@@ -1603,15 +1616,13 @@ class Server:
         in the push. Order matches the deck's declaration order so the
         wire is deterministic for tests.
         """
-        return [
-            w
-            for w in self._current_deck.widgets
-            if _widget_uses_source(w, source)
-        ]
+        return [w for w in deck.widgets if _widget_uses_source(w, source)]
 
     def _active_sources(self) -> set[str]:
-        """Names of every sensor referenced by a meter in the active deck.
+        """Names of every sensor referenced by a meter on an on-screen deck.
 
+        On-screen means the focus-driven deck plus each session's rendered
+        deck, so a pinned session's meters are polled too (issue #279).
         Excludes unknown source names (no such source registered with
         the manager) so a typo in a deck YAML doesn't crash the
         pump — the meter just stays stale. The exclusion is best-effort
@@ -1620,18 +1631,21 @@ class Server:
         """
         sources: set[str] = set()
         manager = self.sensors
-        for w in self._current_deck.widgets:
-            for name in _widget_sources(w):
-                if manager is None or manager.has(name):
-                    sources.add(name)
+        for deck in self._on_screen_meter_decks():
+            for w in deck.widgets:
+                for name in _widget_sources(w):
+                    if manager is None or manager.has(name):
+                        sources.add(name)
         return sources
 
     def _sync_sensor_subscriptions(self) -> None:
-        """Reconcile :class:`SensorManager` subscriptions with the active deck.
+        """Reconcile :class:`SensorManager` subscriptions with the on-screen decks.
 
         Idempotent: calling it back-to-back is a no-op. Drops
         subscriptions to sources no longer referenced; adds new ones.
-        Decks with no meter widgets clear all subscriptions so the
+        Called on focus change, deck reload, every session deck push and
+        every session close, so a pin or a disconnect re-targets polling.
+        No meter widgets on screen clears all subscriptions so the
         daemon idles its polling.
         """
         manager = self.sensors
@@ -1644,13 +1658,38 @@ class Server:
             manager.subscribe(name)
         self._subscribed_sources = wanted
 
+    async def send_meter_snapshot(self, session: Session, deck: Deck) -> None:
+        """Send ``session`` the latest reading for every meter on ``deck``.
+
+        Called right after a deck push so a session that connects (or pins)
+        after the pump already pushed an unchanged value doesn't sit on an
+        empty meter until the value next changes. Sources with no reading
+        yet are skipped; the pump pushes them once the first poll lands.
+        """
+        manager = self.sensors
+        if manager is None:
+            return
+        for widget in deck.widgets:
+            for name in _widget_sources(widget):
+                if not manager.has(name):
+                    continue
+                reading = manager.latest(name)
+                if reading is None:
+                    continue
+                try:
+                    await session.send(self._widget_update_message(widget, reading))
+                except (ConnectionResetError, RuntimeError, ConnectionError):
+                    return
+
     async def run_sensor_pump(self) -> None:
         """Watch :class:`SensorManager` and push widget_update frames.
 
         Compares the manager's ``_last`` against the last value pushed
-        for each ``(source, widget_id)`` pair and emits a frame on
-        change. Stale-flag flips (``True`` after a sensor error) also
-        count as a change so the UI can show the unknown treatment.
+        for each ``(source, deck id, widget id)`` triple and emits a frame
+        on change, to the sessions rendering that deck. Keying on the
+        deck keeps two decks that reuse a widget id apart. Stale-flag
+        flips (``True`` after a sensor error) also count as a change so
+        the UI can show the unknown treatment.
 
         A meter bound to an unknown source simply never produces a
         push — the client renders no value at all. This is intentional:
@@ -1664,58 +1703,49 @@ class Server:
         if manager is None:
             return
         manager.start()
-        last_pushed: dict[tuple[str, str], tuple[float, bool, str]] = {}
+        # A deck that comes back on screen gets its current values from
+        # :meth:`send_meter_snapshot`, so this cache never needs pruning.
+        last_pushed: dict[tuple[str, str, str], tuple[float, bool, str]] = {}
         try:
             while True:
                 # Snapshot subscriptions so a deck change that drops a
                 # source mid-iteration doesn't reach into a stale entry.
                 for name in list(self._subscribed_sources):
                     reading = manager.latest(name)
-                    for widget in self._meters_for_source(name):
-                        key = (name, widget.id)
-                        if reading is None:
-                            # No reading yet: don't push until the
-                            # source produces one. Avoids spamming an
-                            # unknown-value frame at connect time when
-                            # the first poll is still pending.
-                            continue
-                        payload = (reading.value, reading.stale, reading.unit)
-                        if last_pushed.get(key) == payload:
-                            continue
-                        # Only cache the payload once a session has
-                        # actually received it. Without this, a pump
-                        # tick that runs before any client is connected
-                        # would burn the first push — the next tick
-                        # (with sessions attached) would see the same
-                        # value as already-pushed and silently skip it,
-                        # leaving the first client staring at an empty
-                        # meter until the value actually changes.
-                        if not await self._broadcast_widget_update(widget, reading):
-                            continue
-                        last_pushed[key] = payload
+                    if reading is None:
+                        # No reading yet: don't push until the source
+                        # produces one. Avoids spamming an unknown-value
+                        # frame at connect time when the first poll is
+                        # still pending.
+                        continue
+                    payload = (reading.value, reading.stale, reading.unit)
+                    for deck in self._on_screen_meter_decks():
+                        for widget in self._meters_for_source(deck, name):
+                            key = (name, deck.id, widget.id)
+                            if last_pushed.get(key) == payload:
+                                continue
+                            # Only cache the payload once a session has
+                            # actually received it. Without this, a pump
+                            # tick that runs before any client shows the
+                            # deck would burn the first push — the next
+                            # tick (with sessions attached) would see the
+                            # same value as already-pushed and silently
+                            # skip it, leaving the client staring at an
+                            # empty meter until the value actually changes.
+                            if not await self._broadcast_widget_update(
+                                deck.id, widget, reading
+                            ):
+                                continue
+                            last_pushed[key] = payload
                 await asyncio.sleep(0.1)
         except asyncio.CancelledError:
             return
 
-    async def _broadcast_widget_update(
-        self, widget: Widget, reading: "SensorReading"
-    ) -> bool:
-        """Send a WidgetUpdateMessage to every connected session.
-
-        Returns ``True`` when at least one session actually received
-        the frame. ``False`` when there are no sessions (a pump tick
-        that ran before any client connected) or every send errored
-        out — the pump uses the False return to skip caching the
-        payload so the next tick still sees the same value as new and
-        pushes it once a client arrives.
-
-        Stale-connection failures are silently dropped; the session
-        is already being torn down. ``stale=True`` messages are sent
-        so the client can stop claiming the value is fresh.
-        """
-        if not self._sessions:
-            return False
-        msg = p.WidgetUpdateMessage(
+    @staticmethod
+    def _widget_update_message(
+        widget: Widget, reading: "SensorReading"
+    ) -> p.WidgetUpdateMessage:
+        return p.WidgetUpdateMessage(
             type="widget_update",
             id=widget.id,
             source=reading.source,
@@ -1723,9 +1753,32 @@ class Server:
             unit=reading.unit,
             stale=reading.stale,
         )
+
+    async def _broadcast_widget_update(
+        self, deck_id: str, widget: Widget, reading: "SensorReading"
+    ) -> bool:
+        """Send a WidgetUpdateMessage to every session rendering ``deck_id``.
+
+        Returns ``True`` when at least one session actually received
+        the frame. ``False`` when no session shows that deck (a pump
+        tick that ran before any client connected or pinned) or every
+        send errored out — the pump uses the False return to skip
+        caching the payload so the next tick still sees the same value
+        as new and pushes it once a client arrives.
+
+        Stale-connection failures are silently dropped; the session
+        is already being torn down. ``stale=True`` messages are sent
+        so the client can stop claiming the value is fresh.
+        """
+        targets = [
+            s for s in self._sessions if s.deck is not None and s.deck.id == deck_id
+        ]
+        if not targets:
+            return False
+        msg = self._widget_update_message(widget, reading)
         sent = 0
         dead: list[Session] = []
-        for session in list(self._sessions):
+        for session in targets:
             try:
                 await session.send(msg)
                 sent += 1
@@ -2966,6 +3019,7 @@ class Server:
         finally:
             self._sessions.discard(session)
             self.sync_app_state_watch()
+            self._sync_sensor_subscriptions()
             # Issue #69 / #107: cancel every pending confirmation's
             # timeout task so a mid-confirm disconnect never lets a
             # dangerous action slip through after the timeout window
