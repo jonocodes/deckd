@@ -349,7 +349,7 @@ For each concern, exactly one artifact is authoritative. Others derive from it.
 | Wire protocol (upstream) | `daemon/deckd/protocol.py` (`ClientMessage`) | (same as downstream) |
 | Deck schema | `daemon/deckd/decks.py` (`Deck`, `Widget`, `Action`) | Deck YAML is validated against these Pydantic models |
 | Action dispatch | `daemon/deckd/actions.py` | What happens when a button is pressed |
-| Platform backend interface | `daemon/deckd/platform.py` (`PlatformBackend` Protocol) | OS-specific backends implement this |
+| Platform backend interface | `daemon/deckd/platform.py` (`PlatformBackend`) | OS-specific backends implement this |
 | CLI flags | `daemon/deckd/__main__.py` (argparse) | The running daemon is self-documenting via `--help` |
 | HTTP endpoints | `daemon/deckd/server.py` (aiohttp routes) | `/health`, `/diag`, `/decks`, `/metrics`, `/media/...`, `/mpris/...`; mutating: `POST /reload`, `POST /deck/{id}` (runtime override), `PUT /decks/{id}` (save), `POST /decks` (create) |
 | Build/test commands | `Justfile` | All common commands in one place |

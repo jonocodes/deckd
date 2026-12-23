@@ -51,7 +51,7 @@ graph TB
 
     BROWSER <-->|"WebSocket<br/>(JSON)<br/>protocol.py"| WS
     BROWSER -->|"GET /health /diag /decks /metrics"| HTTP
-    BROWSER -->|"GET /media/art /mpris/art"| HTTP
+    BROWSER -->|"GET /media/{id}/art /mpris/{row_id}/art"| HTTP
 
     WS <-->|"DeckMessage<br/>WidgetUpdateMessage<br/>MediaStateMessage<br/>ChromeMediaMessage<br/>EventMessage"| BROWSER
     WS <-->|"Hello, press, jog, pad, type, key,<br/>media_command, select_view, clear_view"| BROWSER
@@ -63,7 +63,7 @@ graph TB
     YAML -->|"read on startup + hot-reload"| DECKS
     WATCHER -->|"watchfiles → reload"| DECKS
 
-    ACTIONS -->|"inject_key (KEY_*)<br/>inject_scroll (REL_WHEEL_HI_RES)<br/>inject_pointer (REL_X/Y)<br/>click (BTN_LEFT/RIGHT)"| UINPUT
+    ACTIONS -->|"key, scroll, pointer, click<br/>(input.py sinks)"| UINPUT
 
     ACTIONS -->|"subprocess.run"| SHELL
     ACTIONS -->|"dbus-send / dbus-fast call"| DBUS_SESSION
@@ -71,7 +71,7 @@ graph TB
     DECKS -->|"resolve_deck(app)"| WS
 
     DBUS_SESSION -->|"Player registration<br/>PlaybackStatus<br/>Metadata"| MPRIS
-    MPRIS -->|"MPRIS polling<br/>(mpris.py)"| WS
+    MPRIS -->|"D-Bus signals<br/>(mpris.py)"| WS
     MPRIS -->|"album art proxy"| HTTP
 
     KDE_FOCUS -->|"activeWindow push<br/>via callDBus"| DBUS_SESSION
@@ -86,13 +86,13 @@ graph TB
 
 1. **Deck push**: Client connects via WebSocket → daemon resolves focused app → pushes `DeckMessage` with widget grid, app badge, chrome settings. When focus changes (platform backend detects new `AppInfo`), daemon pushes a new `DeckMessage`.
 
-2. **Button press**: Client sends `press {id}` → daemon looks up widget by id in active deck → dispatches action (key, shell, dbus, applescript, terminal) via `actions.py`.
+2. **Button press**: Client sends `press {id}` → daemon looks up widget by id in active deck → dispatches its action via `actions.py`.
 
 3. **Scroll strip**: Client sends `jog {id, delta}` on drag → daemon emits `REL_WHEEL_HI_RES` via `/dev/uinput`. On release, client sends `jog_end {id, velocity}` → daemon runs momentum decay loop.
 
 4. **Manual control**: Client sends `pad`, `pad_tap`, `pad_drag` → daemon translates to `REL_X/Y`, `BTN_LEFT/RIGHT`. Client sends `type` / `key` → daemon injects keystrokes via `/dev/uinput`. Feedback-loop guard: daemon drops keyboard input while its own client window is focused.
 
-5. **MPRIS media**: Daemon polls session bus for `org.mpris.MediaPlayer2` players → pushes `ChromeMediaMessage` (passive playback indicator) and `MediaStateMessage` (per-player state) to connected sessions. `Position` never signals, so it is re-read on playback / track / rate changes, taken from `Seeked`, and polled every 5 s while playing; each frame carries the position as of its send and the client extrapolates between frames. Album art is proxied through HTTP routes (`/mpris/{name}/art`).
+5. **MPRIS media**: Daemon follows `org.mpris.MediaPlayer2` players on the session bus through `NameOwnerChanged` / `PropertiesChanged` signals → pushes `ChromeMediaMessage` (passive playback indicator) and `MediaStateMessage` (per-player state) to connected sessions. `Position` never signals, so it is re-read on playback / track / rate changes, taken from `Seeked`, and polled every 5 s while playing; each frame carries the position as of its send and the client extrapolates between frames. Album art is proxied through HTTP routes (`/mpris/{row_id}/art`).
 
 6. **VLC media**: Daemon polls VLC's HTTP API (subpath of `/media/...`) → pushes `MediaStateMessage` with VLC-specific state. Art is proxied through `/media/{id}/art`.
 
@@ -119,9 +119,9 @@ graph TB
 | **Deck schema** | [daemon/deckd/decks.py](../daemon/deckd/decks.py) | Pydantic models for Deck, Widget, Action, Icon, MediaHttp. |
 | **Desktop app icons** | [daemon/deckd/desktop_icons.py](../daemon/deckd/desktop_icons.py), [mac_app_icons.py](../daemon/deckd/mac_app_icons.py) | `source: desktop` resolver: `.desktop` id → `Icon=` → hicolor/pixmaps file (ADR-0014). On macOS: bundle id → `.app` → `.icns` via `sips` (or AppKit) → cached PNG. |
 | **HTTP/WS routes** | [daemon/deckd/server.py](../daemon/deckd/server.py) | All HTTP endpoints and WebSocket dispatch. |
-| **Platform backend** | [daemon/deckd/platform.py](../daemon/deckd/platform.py) | `PlatformBackend` Protocol: focus watching, input injection, sensor sources. |
-| **Daemon CLI** | [daemon/deckd/__main__.py](../daemon/deckd/__main__.py) | Argparse: --decks-dir, --client-dist, --bind, --no-auth, --verbose. |
-| **deckctl CLI** | [daemon/deckd/cli.py](../daemon/deckd/cli.py) | status, reload, deck, metrics subcommands. |
+| **Platform backend** | [daemon/deckd/platform.py](../daemon/deckd/platform.py) | `PlatformBackend`: focus watching, window listing/raising, session state; also sensor sources. Input injection lives in `input.py`. |
+| **Daemon CLI** | [daemon/deckd/__main__.py](../daemon/deckd/__main__.py) | Argparse; `deckd --help` lists the flags. |
+| **deckctl CLI** | [daemon/deckd/cli.py](../daemon/deckd/cli.py) | `deckctl --help` lists the subcommands. |
 | **Build/test commands** | [Justfile](../Justfile) | All common commands: setup, dev, test, build, smoke. |
 | **Testing strategy** | [TESTING.md](TESTING.md) | Testing layers, what each fakes, and the planned desktop-integration tier. |
 | **Platform parity** | [PLATFORM-PARITY.md](PLATFORM-PARITY.md) | What works on GNOME / KDE / X11 / macOS — capability matrix and per-backend notes. |
@@ -136,6 +136,8 @@ Prose documentation describes intent, vocabulary, and decisions. It does not dup
 - **Flag names and defaults** — see `daemon/deckd/__main__.py` for argparse definitions; the running daemon is self-documenting via `--help`.
 - **Wire message shapes** — see `daemon/deckd/protocol.py` for the executable Pydantic models (`ServerMessage`, `ClientMessage`, and all their variants).
 - **Deck field validation** — see `daemon/deckd/decks.py` for the Pydantic models (`Deck`, `Widget`, `Action`). Valid YAML is whatever passes `Deck.model_validate()`.
-- **Action dispatch behavior** — see `daemon/deckd/actions.py`. Available primitives are `key`, `shell`, `dbus`, `applescript`, `terminal`, `url`, and `text`.
+- **Action dispatch behavior** — see `daemon/deckd/actions.py`; the primitives are the fields of `Action` in `decks.py`.
+
+Where a doc does name a code fact (a metric, an endpoint, a `just` recipe, an env var), `tests/test_docs_drift.py` fails once the code stops having it.
 
 When in doubt, read the code. Tests (`tests/`) are the next best source — they exercise the public interfaces at the agreed seams.

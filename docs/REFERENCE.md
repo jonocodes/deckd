@@ -76,15 +76,15 @@ deckctl [--host HOST] [--port PORT] [--password PASSWORD] <command>
 | `XDG_CONFIG_HOME` | `auth.py` | Base for the default password-file path (`$XDG_CONFIG_HOME/deckd/password`). |
 | `XDG_CURRENT_DESKTOP` | `platform.py`, `diagnostics.py` | Desktop-env identification for focus-backend selection and `/health`. |
 | `XDG_SESSION_TYPE` | `platform.py` | Wayland vs X11 detection. |
-| `SSL_CERT_FILE` / `NIX_SSL_CERT_FILE` | `mpris_art.py` | CA bundle for iTunes art HTTPS lookups on NixOS. |
+| `SSL_CERT_FILE` / `NIX_SSL_CERT_FILE` | (OpenSSL) | CA bundle for the iTunes art HTTPS lookup on NixOS; read by OpenSSL, not deckd. |
 
 ### Client
 
 | Variable | Purpose |
 |----------|---------|
-| `DECKD_PASSWORD` | Passed by `vite.config.ts` proxy to the daemon. Also consumed by local scripts. |
+| `DECKD_PASSWORD` | Password `deckctl` sends to an authenticated daemon. |
 | `VITE_BASE_PATH` | Base URL when deploying to a subdirectory (e.g. GitHub Pages). |
-| `DECKD_UPSTREAM` | Daemon origin the Vite dev-server proxy forwards `/ws` and `/health` to (default `http://127.0.0.1:8865`, the dev daemon port). |
+| `DECKD_UPSTREAM` | Daemon origin the Vite dev-server proxy forwards the daemon's routes to (default `http://127.0.0.1:8865`, the dev daemon port). |
 
 ### Development ports
 
@@ -103,8 +103,8 @@ The daemon uses a single shared password for all clients:
 
 - **File:** `~/.config/deckd/password` (mode `0640`). First start generates a random 32-char password and logs it once at WARN.
 - **WebSocket:** Client sends `{"type": "hello", "password": "..."}` in the first frame. Invalid/auth-missing frames get `{"type": "error", "reason": "unauthorized"}` followed by a close (code `4401`).
-- **HTTP:** Control endpoints (`/reload`, `/deck/<id>`, `PUT /decks/<id>`, `POST /decks`, `/mpris/<row>/command`) require `X-Deckd-Password` header.
-- **Bypass:** `--no-auth` disables all checks. `/health`, `/diag`, `/metrics`, `GET /decks`, and the art proxies are always open (read-only, no secret leak).
+- **HTTP:** Endpoints that change state require the `X-Deckd-Password` header. Read-only diagnostics and the art proxies are open; `GET /decks` returns action bodies only to an authenticated caller.
+- **Bypass:** `--no-auth` disables all checks.
 - **Rotation:** Edit the password file and restart the daemon.
 
 See [the guide's Client auth section](GUIDE.md#client-auth) for the full flow.
@@ -117,8 +117,8 @@ All are read-only and unauthenticated unless noted.
 |----------|-------------|
 | `GET /health` | Host identity (`hostname`, `os`, `desktop`), sessions, current app, bind surface (`bind`, `addresses`, `url`). For a wildcard bind `url` uses a LAN address of the same family (default-route source address, else the hostname's addresses): `0.0.0.0` → LAN IPv4 or `127.0.0.1`, `::` (IPv6-only socket) → LAN IPv6 or `[::1]`. `addresses` keeps the raw wildcard. Used by `deckctl status` and the client Settings panel. |
 | `GET /diag` | Full snapshot: focus watcher status (`focus.healthy` = context switching is working right now; `focus.query_error` = current poll failure), input sink, deck store, active health issues (`health.issues`, the same list the client banner shows, #195), sessions, tasks, MPRIS state (if active). Machine-readable for AI-assisted debugging. |
-| `GET /metrics` | Prometheus text-format scrape target. Counters: `deckd_actions_total{primitive,outcome}`, `deckd_dbus_calls*`, `deckd_deck_reloads*`, `deckd_ws_sessions_active`, `deckd_mpris_*`, etc. |
-| `GET /decks` | Enumeration of every loaded deck with safe widget summaries (id, kind, label, grid, `has_action`; no raw shell/dbus/url/text command bodies). |
+| `GET /metrics` | Prometheus text-format scrape target. Counters: `deckd_action_total{primitive}`, `deckd_action_outcome_total{primitive,outcome}`, `deckd_dbcall_seconds*`, `deckd_deck_reload_total{status}`, `deckd_sessions_active`, `deckd_mpris_*`, etc. |
+| `GET /decks` | Enumeration of every loaded deck with safe widget summaries (id, kind, label, grid, `has_action`). Action bodies are included only for an authenticated caller. |
 | `GET /actions/recent?limit=N` | Bounded ring buffer of recent action attempts (id, outcome, timestamp; no command text). Default 64. |
 | `GET /mpris/players` | Redacted MPRIS player snapshot: playback and capability flags, plus `position` (seconds, as of the request), `duration`, `rate` and its `minimum_rate` / `maximum_rate` range, `volume` (0–100; `null` when unreported or for a browser player), and `raise` — how the bring-to-front command would reach the player right now (`"window"`, `"mpris"` or `null`). |
 | `GET /mpris/events/recent?limit=N` | Bounded ring buffer of MPRIS subsystem events. Default 64. |
@@ -142,7 +142,7 @@ deckctl status
 deckctl diag
 
 # Any action failures? MPRIS issues?
-curl -s localhost:8765/metrics | grep -E 'deckd_(actions_total|mpris_)'
+curl -s localhost:8765/metrics | grep -E 'deckd_(action_outcome_total|mpris_)'
 
 # What decks are currently loaded?
 deckctl decks
@@ -150,7 +150,7 @@ deckctl decks
 # What was the last thing pressed?
 curl -s localhost:8765/actions/recent | jq
 
-# Find the stale process and restart cleanly
+# Find the stale process and restart cleanly (a checkout serves on 8865)
 just kill
 just run-daemon
 ```

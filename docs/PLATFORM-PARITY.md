@@ -34,9 +34,10 @@ this table exists to make drift between backends visible at a glance.
 | `media` widget (VLC HTTP backend) | ✓ | ✓ | ✓ | ◑ unverified — plain HTTP to VLC's web interface, no platform-specific path |
 | `dbus:` action | ✓ | ✓ | ✓ | ✗ — a Mac has no GNOME/KDE services to call |
 | Typed text (`text:`, #81) | ✓ simulate via `uinput`; paste via `wl-copy` / `xclip` / `xsel` + Ctrl+V | ✓ same | ✓ same | ◑ unverified on hardware — simulate is one `osascript keystroke` per character; paste is `pbcopy` + Cmd+V |
+| Run AppleScript (`applescript:`) | ✗ | ✗ | ✗ | ✓ `osascript`; a refused Automation grant toasts on the phone |
 | Open a URL (`url:`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `open` |
 | Open a terminal (`terminal: true`) | ✓ `$TERMINAL`, else the first of `foot` / `kitty` / `gnome-terminal` / `konsole` / `alacritty` on `PATH` | ✓ same | ✓ same | ◑ only when `$TERMINAL` resolves on `PATH` or one of the Linux candidates (in practice `kitty` / `alacritty`) is on `PATH`; Terminal.app and iTerm aren't candidates |
-| App icons from the host (`icon: {source: desktop}`, #187) | ✓ XDG `.desktop` entries + `hicolor` theme | ✓ same | ✓ same | ◑ only XDG `.desktop` entries (a Nix profile, `/usr/local/share`, `XDG_DATA_DIRS`); no `.app` / `.icns` resolver, so most Mac apps have none |
+| App icons from the host (`icon: {source: desktop}`, #187) | ✓ XDG `.desktop` entries + `hicolor` theme | ✓ same | ✓ same | ✓ bundle id → `.app` → `.icns`, plus any XDG `.desktop` entries |
 | Key injection — printable | ✓ `uinput` (evdev) | ✓ `uinput` | ✓ `uinput` | ✓ `osascript keystroke` |
 | Key injection — non-printable / special | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ◑ partial — `osascript key code` map |
 | Combo modifiers | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `using {command down}`; `super` = Cmd, `alt` = Option, `primary` = Cmd (#251) |
