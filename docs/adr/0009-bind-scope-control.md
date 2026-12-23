@@ -33,6 +33,11 @@ changes). Each spec is one of:
   interface via `socket.getaddrinfo` after a `if_nameindex` sanity
   check.
 
+  > **Superseded mechanism:** `getaddrinfo` treats the interface name as
+  > a hostname, so `iface:` never resolved. Interfaces are now read from
+  > `psutil.net_if_addrs()` / `net_if_stats()`, and link-local IPv6 is
+  > skipped. The decision itself stands.
+
 The list replaces `--host`. The CLI flag is `--bind <ADDR>`, repeatable.
 Multiple flags produce one `--bind` per item. `bind=None` or no flag
 defaults to `("127.0.0.1", "::1")` — localhost only on both stacks.

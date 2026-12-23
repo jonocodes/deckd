@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+from types import SimpleNamespace
 
 import pytest
 
@@ -94,50 +95,94 @@ def test_resolve_defaults_to_both_loopbacks() -> None:
         assert r.family in (socket.AF_INET, socket.AF_INET6)
 
 
-def test_resolve_iface_returns_one_bind_per_address(monkeypatch) -> None:
+def _fake_ifaces(
+    monkeypatch: pytest.MonkeyPatch,
+    addrs: dict[str, list[tuple[int, str]]],
+    down: frozenset[str] = frozenset(),
+) -> None:
+    import psutil
+
     monkeypatch.setattr(
-        "socket.if_nameindex", lambda: [(1, "lo"), (2, "wlan0")]
+        psutil,
+        "net_if_addrs",
+        lambda: {
+            name: [SimpleNamespace(family=f, address=a) for f, a in entries]
+            for name, entries in addrs.items()
+        },
     )
     monkeypatch.setattr(
-        "socket.getaddrinfo",
-        lambda host, _port, **_: [
-            (socket.AF_INET, None, None, None, ("10.0.0.5", 0)),
-        ]
-        if host == "wlan0"
-        else [],
+        psutil,
+        "net_if_stats",
+        lambda: {name: SimpleNamespace(isup=name not in down) for name in addrs},
+    )
+
+
+def test_resolve_iface_returns_one_bind_per_address(monkeypatch) -> None:
+    import psutil
+
+    _fake_ifaces(
+        monkeypatch,
+        {
+            "lo": [(socket.AF_INET, "127.0.0.1")],
+            "wlan0": [
+                (socket.AF_INET, "10.0.0.5"),
+                (socket.AF_INET6, "2001:db8::5"),
+                (psutil.AF_LINK, "aa:bb:cc:dd:ee:ff"),
+            ],
+        },
     )
     out = resolve_bind(["iface:wlan0"])
-    assert len(out) == 1
-    bind = out[0]
-    assert bind.host == "10.0.0.5"
-    assert bind.family == socket.AF_INET
-    assert bind.iface == "wlan0"
-    assert bind.original == "iface:wlan0"
+    assert [(b.host, b.family) for b in out] == [
+        ("10.0.0.5", socket.AF_INET),
+        ("2001:db8::5", socket.AF_INET6),
+    ]
+    assert all(b.iface == "wlan0" and b.original == "iface:wlan0" for b in out)
+
+
+def test_resolve_iface_on_real_loopback() -> None:
+    """Resolves the host's actual loopback interface, unstubbed: the
+    interface name is not a hostname, so this catches any lookup that
+    treats it as one."""
+    import psutil
+
+    loopback = next(
+        name
+        for name, entries in psutil.net_if_addrs().items()
+        if any(e.address == "127.0.0.1" for e in entries)
+    )
+    hosts = {b.host for b in resolve_bind([f"iface:{loopback}"])}
+    assert "127.0.0.1" in hosts
 
 
 def test_resolve_iface_unknown_raises(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "socket.if_nameindex", lambda: [(1, "lo"), (2, "wlan0")]
-    )
+    _fake_ifaces(monkeypatch, {"lo": [], "wlan0": []})
     with pytest.raises(ValueError, match="interface 'eth9' not found"):
         resolve_bind(["iface:eth9"])
 
 
 def test_resolve_iface_no_addresses_raises(monkeypatch) -> None:
     """Silent fallback would mask misconfiguration."""
-    monkeypatch.setattr("socket.if_nameindex", lambda: [(1, "lo")])
-    monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: [])
+    _fake_ifaces(monkeypatch, {"lo": []})
     with pytest.raises(ValueError, match="no usable IPv4/IPv6 addresses"):
         resolve_bind(["iface:lo"])
 
 
-def test_resolve_skips_unspecified_ipv6(monkeypatch) -> None:
-    monkeypatch.setattr("socket.if_nameindex", lambda: [(1, "lo")])
-    monkeypatch.setattr(
-        "socket.getaddrinfo",
-        lambda *a, **kw: [
-            (socket.AF_INET6, None, None, None, ("::", 0, 0, 0)),
-        ],
+def test_resolve_iface_down_raises(monkeypatch) -> None:
+    """A disconnected interface can keep a stale address; binding it
+    would advertise a URL nobody can reach."""
+    _fake_ifaces(
+        monkeypatch, {"wlan0": [(socket.AF_INET, "10.0.0.5")]}, down=frozenset({"wlan0"})
+    )
+    with pytest.raises(ValueError, match="no usable IPv4/IPv6 addresses"):
+        resolve_bind(["iface:wlan0"])
+
+
+def test_resolve_iface_skips_unspecified_and_link_local_ipv6(monkeypatch) -> None:
+    """``::`` must come from the operator literally. Link-local v6 needs
+    a zone to bind and can't go in a pairing URL a phone opens."""
+    _fake_ifaces(
+        monkeypatch,
+        {"lo": [(socket.AF_INET6, "::"), (socket.AF_INET6, "fe80::1%lo")]},
     )
     with pytest.raises(ValueError, match="no usable IPv4/IPv6 addresses"):
         resolve_bind(["iface:lo"])

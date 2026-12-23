@@ -98,34 +98,34 @@ def resolve_bind(specs: Iterable[str] | None) -> list[ResolvedBind]:
 
 
 def _iface_addresses(name: str) -> list[tuple[str, int]]:
-    """``[(host, family), ...]`` that ``getaddrinfo`` returns for ``name``."""
-    # Check the name is a real interface first: getaddrinfo treats it as
-    # a hostname, and a typo can resolve somewhere unexpected.
-    known = {n for _, n in socket.if_nameindex()}
-    if name not in known:
+    """Return ``[(host, family), ...]`` for every usable address on ``name``.
+
+    A down interface yields nothing: a disconnected ``wlan0`` can keep a
+    stale address, and binding it would advertise a URL nobody can reach.
+    """
+    import psutil  # type: ignore[import-untyped]
+
+    table = psutil.net_if_addrs()
+    if name not in table:
         raise ValueError(
             f"interface {name!r} not found; known: "
-            f"{', '.join(sorted(known)) or '(none)'}"
+            f"{', '.join(sorted(table)) or '(none)'}"
         )
+    stats = psutil.net_if_stats().get(name)
+    if stats is not None and not stats.isup:
+        return []
     results: list[tuple[str, int]] = []
-    try:
-        infos = socket.getaddrinfo(
-            name, None, type=socket.SOCK_STREAM
-        )
-    except socket.gaierror as exc:
-        raise ValueError(f"getaddrinfo({name!r}) failed: {exc}") from exc
-    for family, *_rest, sockaddr in infos:
-        raw_host = sockaddr[0]
-        assert isinstance(raw_host, str)
-        host: str = raw_host
-        # The any-address must be asked for explicitly, as a literal.
-        if host == "::":
+    for entry in table[name]:
+        if entry.family not in (socket.AF_INET, socket.AF_INET6):
             continue
-        # The ``%zone`` suffix of a link-local IPv6 address is dropped.
-        if "%" in host:
-            host_part, _, _zone = host.partition("%")
-            host = host_part
-        results.append((host, family))
+        ip = _ip(entry.address.partition("%")[0])
+        if ip is None or ip.is_unspecified:
+            continue
+        # Link-local v6 binds only with a zone, and a zoned URL is
+        # useless to the phone the pairing URL is for.
+        if ip.version == 6 and ip.is_link_local:
+            continue
+        results.append((str(ip), entry.family))
     return results
 
 
