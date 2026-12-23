@@ -13,7 +13,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL_PY = REPO_ROOT / "daemon" / "deckd" / "protocol.py"
-DEFAULT_OUT = REPO_ROOT / "client" / "src" / "protocol.ts"
+DEFAULT_OUT = REPO_ROOT / "client" / "src" / "protocol.generated.ts"
 
 
 HEADER = """\
@@ -295,7 +295,10 @@ def main() -> int:
         "--out",
         type=Path,
         default=None,
-        help="Path to write the generated TS file. Default: stdout for piping.",
+        help=(
+            "Path to write the generated TS file. Default: stdout for piping; "
+            "with --check, client/src/protocol.generated.ts."
+        ),
     )
     parser.add_argument(
         "--check",
@@ -306,6 +309,8 @@ def main() -> int:
 
     out = generate()
     if args.check:
+        if args.out is None:
+            args.out = DEFAULT_OUT
         if not args.out.exists():
             print(f"check-protocol: {args.out} missing — run the codegen first.", file=sys.stderr)
             return 2
@@ -322,7 +327,7 @@ def main() -> int:
         sys.stdout.writelines(diff)
         print(
             f"\ncheck-protocol: {args.out} drifted from daemon/deckd/protocol.py.\n"
-            "Regenerate with: python scripts/codegen_protocol_ts.py --out client/src/protocol.ts",
+            f"Regenerate with: python scripts/codegen_protocol_ts.py --out {args.out}",
             file=sys.stderr,
         )
         return 1
