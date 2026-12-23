@@ -8,15 +8,18 @@ the code).
 
 This test automates that read. It treats the doc's ``## Capability
 matrix`` as the spec and asserts every backend's ``capabilities()``
-advertises a compositor-axis flag **iff** the doc row marks it ✓. A ✓
+advertises a gated flag **iff** the doc row marks it ✓. A ✓
 the code lacks, or a flag the doc marks ✗, fails here — so a capability
 change must update the table in the same PR, and dishonest advertisement
 (the #133 class) cannot merge.
 
-Scope: the four compositor-axis capabilities gated by
-``capabilities()`` (``watch_active_app`` / ``watch_windows`` /
-``raise_window`` / the issue-#160 session-state pair
-``session_lock`` / ``session_blank``). The input-injection rows below
+Scope: the flags listed in ``_GATED_CAPABILITIES`` — the
+compositor-axis flags (``watch_active_app`` / ``watch_windows`` /
+``raise_window``) plus the issue-#160 session-state pair
+(``session_lock`` / ``session_blank``). ``raise_app`` is advertised by
+``capabilities()`` but not gated here (yet): its row label, "Raise app
+(`raise:`)", doesn't name the flag in backticks, so the row lookup
+can't find it. The input-injection rows below
 them are informational (no capability flag) and are not checked. See the
 issue's "Scope / decisions" for why. Live-bus verification of the rows is
 out of scope (that's the #129–#131 harness in ``docs/TESTING.md``); this
@@ -42,10 +45,10 @@ from deckd.platform_macos import MacFocusBackend
 
 _DOC = Path(__file__).resolve().parents[1] / "docs" / "PLATFORM-PARITY.md"
 
-# The three compositor-axis capabilities the daemon gates on
-# ``capabilities()``. Keyed by the substring the doc's leading table
-# cell uses to name each row (the ``(`flag`)`` in the "Capability"
-# column).
+# The capabilities the daemon gates on ``capabilities()``: the
+# compositor-axis flags plus the #160 session-state pair. Keyed by the
+# substring the doc's leading table cell uses to name each row (the
+# ``(`flag`)`` in the "Capability" column).
 _GATED_CAPABILITIES = (
     "watch_active_app",
     "watch_windows",
@@ -59,8 +62,8 @@ _GATED_CAPABILITIES = (
 # is constructed with no arguments (the flags are static, so no live
 # mechanism — GNOME extension, KWin bus, xdotool, Quartz — is touched).
 # NB: the needles must be unambiguous against every header cell — the
-# GNOME column is headed "GNOME (Wayland/X11)", so a bare "X11" needle
-# would match it before the real "X11 (generic)" column.
+# GNOME column was once headed "GNOME (Wayland/X11)", and a bare "X11"
+# needle would have matched it before the real "X11 (generic)" column.
 _COLUMN_BACKENDS = {
     "GNOME (Wayland": GnomeShellFocusBackend,
     "KDE": KdeFocusBackend,
@@ -108,7 +111,7 @@ def _cell_says_supported(cell: str) -> bool:
 
 def _doc_expectations() -> dict[str, dict[str, bool]]:
     """Parse the matrix into ``{column_name: {capability: supported}}``
-    for the three gated capabilities."""
+    for the gated capabilities."""
     rows = _matrix_rows()
     header = rows[0]
     col_idx = {name: _column_index(header, name) for name in _COLUMN_BACKENDS}

@@ -855,7 +855,10 @@ def load_decks(
             continue
         deck = load_deck(path)
         if deck.id and deck.id in overlay_ids:
-            log.info("deck %r overridden by overlay %s", deck.id, path)
+            log.info(
+                "deck %r in %s overridden by overlay %s",
+                deck.id, path, source_paths[deck.id],
+            )
             continue
         _record(deck, path)
 

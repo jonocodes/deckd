@@ -9,17 +9,21 @@ this table exists to make drift between backends visible at a glance.
 
 > Keep this in sync when a backend gains or loses a capability. If a row here
 > disagrees with `capabilities()`, the code wins — and that disagreement is a
-> bug (it's how #133 was found). The three compositor-axis rows
-> (`watch_active_app`, `watch_windows`, `raise_window`) are enforced by
-> `tests/test_platform_parity.py`, which parses this table and asserts it
-> matches every backend's `capabilities()` — so drift fails CI (#136).
+> bug (it's how #133 was found). `tests/test_platform_parity.py` enforces
+> the rows for the flags it gates (its `_GATED_CAPABILITIES`): today the
+> three compositor-axis rows (`watch_active_app`, `watch_windows`,
+> `raise_window`) and the session-state pair (`session_lock`,
+> `session_blank`, #160). It parses this table and asserts each of those
+> rows matches every backend's `capabilities()` — so drift fails CI
+> (#136). A row is checked when its label names a gated flag in
+> backticks; every other row is informational.
 
 ## Capability matrix
 
-| Capability | GNOME (Wayland/X11) | KDE Plasma (Wayland) | X11 (generic) | macOS |
+| Capability | GNOME (Wayland) | KDE Plasma (Wayland) | X11 (generic) | macOS |
 |---|---|---|---|---|
 | Focus detection (`watch_active_app`) | ✓ GNOME Shell extension over `org.deckd.Focus` | ✓ KWin script pushes into daemon-owned cache (#31) | ✓ `xdotool` poll | ✓ `osascript` + System Events |
-| Window enumeration (`watch_windows`) | ✓ extension `ListWindows` | ✓ KWin script pushes `UpdateWindowList` → daemon `ListWindows` (#133) | ✗ | ✓ Quartz `CGWindowList` — app names only (titles need Screen Recording) |
+| Window enumeration (`watch_windows`) | ✓ extension `ListWindows` | ✓ KWin script pushes `UpdateWindowList` → daemon `ListWindows` (#133) | ✗ | ✓ Quartz `CGWindowList` — on-screen windows only (none minimised or on another Space), topmost-first stacking order, no `pid`; rows label by app name (titles need Screen Recording) |
 | Raise window (`raise_window`) | ✓ extension `RaiseWindow` (#127) | ✓ daemon enqueues → KWin script `QTimer`-polls `DrainPendingRaises`, sets `workspace.activeWindow` (#133) | ✗ | ✓ AppKit + Accessibility (AX half needs the grant) |
 | Window row → deck match (icon / display name) | ✓ `wm_class` matches the deck token | ✓ `resourceClass` → `wm_class`, `desktopFileName` → `sandboxed_app_id` (#133) | n/a | ✓ identity matching is case-insensitive (#140), so `CGWindowList`'s `Firefox` matches the `firefox` token |
 | Raise app (`raise:`) | ✓ extension `RaiseApp` (#137) | ✓ daemon matches identity in its cached list, enqueues the winner (#133) | ✗ | ✗ |
@@ -29,15 +33,26 @@ this table exists to make drift between backends visible at a glance.
 | App state on buttons (`control:` / `variants:`, ADR-0015) | ✓ AT-SPI accessibility bus | ✓ AT-SPI (same bus; unverified on hardware) | ✓ AT-SPI (needs an a11y bus in the session; unverified) | ✗ — GTK apps such as GIMP don't expose widgets to the macOS accessibility API; the deck is static |
 | `media` widget (VLC HTTP backend) | ✓ | ✓ | ✓ | ◑ unverified — plain HTTP to VLC's web interface, no platform-specific path |
 | `dbus:` action | ✓ | ✓ | ✓ | ✗ — a Mac has no GNOME/KDE services to call |
+| Typed text (`text:`, #81) | ✓ simulate via `uinput`; paste via `wl-copy` / `xclip` / `xsel` + Ctrl+V | ✓ same | ✓ same | ◑ unverified on hardware — simulate is one `osascript keystroke` per character; paste is `pbcopy` + Cmd+V |
+| Open a URL (`url:`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `open` |
+| Open a terminal (`terminal: true`) | ✓ `$TERMINAL`, else the first of `foot` / `kitty` / `gnome-terminal` / `konsole` / `alacritty` on `PATH` | ✓ same | ✓ same | ◑ only when `$TERMINAL` resolves on `PATH` or one of the Linux candidates (in practice `kitty` / `alacritty`) is on `PATH`; Terminal.app and iTerm aren't candidates |
+| App icons from the host (`icon: {source: desktop}`, #187) | ✓ XDG `.desktop` entries + `hicolor` theme | ✓ same | ✓ same | ◑ only XDG `.desktop` entries (a Nix profile, `/usr/local/share`, `XDG_DATA_DIRS`); no `.app` / `.icns` resolver, so most Mac apps have none |
 | Key injection — printable | ✓ `uinput` (evdev) | ✓ `uinput` | ✓ `uinput` | ✓ `osascript keystroke` |
 | Key injection — non-printable / special | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ◑ partial — `osascript key code` map |
-| Combo modifiers | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ✓ `using {command down}` |
+| Combo modifiers | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `uinput`; `primary` = Ctrl (#251) | ✓ `using {command down}`; `super` = Cmd, `alt` = Option, `primary` = Cmd (#251) |
 | Pointer relative motion | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ✓ Quartz CG event |
 | Mouse click (left/right) | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ✓ Quartz CG event |
 | Mouse drag (held button) | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ✓ Quartz `LeftMouseDragged` |
 | Scroll (jogstrip) | ✓ `uinput` | ✓ `uinput` | ✓ `uinput` | ◑ Quartz scroll-wheel event — drag scrolls, momentum is quantised away ([#143](https://github.com/jonocodes/deckd/issues/143)) |
+| OS-permission health banner (#195 / #196) | ✗ — an unusable `/dev/uinput` isn't reported yet ([#197](https://github.com/jonocodes/deckd/issues/197)) | ✗ (#197) | ✗ (#197) | ✓ banner while Accessibility or Automation (System Events) is missing; a refused key press toasts `action_error` |
+| Packaged install | ✓ AppImage + tarball ([#168](https://github.com/jonocodes/deckd/issues/168)) | ✓ AppImage + tarball (#168) | ✓ AppImage + tarball (#168) | ✓ self-contained `deckd.app` in a DMG ([#165](https://github.com/jonocodes/deckd/issues/165)) |
 
 Legend: ✓ works · ◑ partial · ✗ not available.
+
+The X11 column covers any X11 session, GNOME on Xorg included:
+`default_backend()` picks `X11FocusBackend` whenever
+`XDG_SESSION_TYPE=x11`, before it checks for KDE or GNOME. The GNOME and
+KDE columns are Wayland sessions only.
 
 ## Verification status
 
@@ -53,13 +68,26 @@ one of three evidence levels:
 - **unverified** — implemented, typechecked, unit-tested; nobody has watched
   it on hardware.
 
+**macOS, checked 2026-12-20 (macOS 26.6.2, Apple Silicon; screen locked,
+daemon run from a process tree without Accessibility):**
+
+| row | evidence | note |
+|---|---|---|
+| Focus detection | machine-verified, app name only | the window title needs Accessibility, so it was `None` here (see the grant table below) |
+| Window enumeration | machine-verified | a 7-row `running_windows` frame over a live daemon WebSocket |
+| Window row → deck match | machine-verified over a live daemon WebSocket | row `{"window_id":"9755","label":"Firefox","icon":{"source":"simple-icons","name":"firefox"}}`: the `Firefox` row now resolves to the `firefox` deck. A human still has to look at the switcher UI ([#140](https://github.com/jonocodes/deckd/issues/140)) |
+| Raise window | not re-verified | locked screen: `activateWithOptions_` returned `True` but focus didn't move, and the AX half failed `-25211` without the grant |
+
+The input rows were not re-run; they still date from 2026-08-06 on macOS
+15.6.1 (below).
+
 **macOS, last checked 2026-08-06 (macOS 15.6.1, Apple Silicon):**
 
 | row | evidence | note |
 |---|---|---|
 | Focus detection | machine-verified | `/diag` reports app + title |
 | Window enumeration | machine + human | 8 windows over a live `running_windows` frame; human confirms the switcher list renders |
-| Window row → deck match | unit-tested; **unverified on hardware** ([#140](https://github.com/jonocodes/deckd/issues/140)) | was broken (`Firefox` row never matched the `firefox` token; `icon: null` seen live 2026-08-06); matcher is now case-insensitive but nobody has re-read a `running_windows` frame on a Mac to confirm the row carries the icon |
+| Window row → deck match | unit-tested; **unverified on hardware** ([#140](https://github.com/jonocodes/deckd/issues/140)) | was broken (`Firefox` row never matched the `firefox` token; `icon: null` seen live 2026-08-06); matcher is now case-insensitive but nobody has re-read a `running_windows` frame on a Mac to confirm the row carries the icon (superseded 2026-12-20, see above) |
 | Raise window | machine-verified | raised Firefox, confirmed focus moved, restored |
 | Pointer / drag | machine-verified | exact deltas read back off the cursor; drag lock produced 1 `mousedown`, 5 held moves, 1 `mouseup` in a browser echo page |
 | Click (left / right) | machine-verified | `click` / `contextmenu` fired at the exact injected coordinates (#141) |
@@ -70,7 +98,9 @@ one of three evidence levels:
 | MPRIS media browser | human-observed **not working**; now says so | no session bus on macOS ([#56](https://github.com/jonocodes/deckd/issues/56) tracks a native replacement). Verified live: the daemon's connect frame is `{"supported": false, …}` |
 | `media` widget (VLC HTTP) | **unverified** | nobody has pointed it at a VLC on a Mac |
 
-**Packaged app ([#165](https://github.com/jonocodes/deckd/issues/165)), checked 2026-09-23 (macOS 26.6.2, Apple Silicon):** the self-contained `deckd.app` builds, launches as a menu-bar app, and serves the surface on loopback — see `docs/GUIDE.md` § "macOS app bundle" for the run and its caveats. The rows above apply to it unchanged: the same TCC grants gate the same features, and an ad-hoc-signed bundle's grant keys on its content hash, so a rebuild needs re-granting. Builds signed with the project's self-signed certificate keep their grants across upgrades ([#194](https://github.com/jonocodes/deckd/issues/194), pending a real-hardware check).
+**Packaged app ([#165](https://github.com/jonocodes/deckd/issues/165)), checked 2026-09-23 (macOS 26.6.2, Apple Silicon):** the self-contained `deckd.app` builds, launches as a menu-bar app, and serves the surface on loopback — see `docs/GUIDE.md` § "macOS app bundle" for the run and its caveats. The rows above apply to it unchanged: the same TCC grants gate the same features, and an ad-hoc-signed bundle's grant keys on its content hash, so a rebuild needs re-granting. Builds signed with the project's self-signed certificate keep their grants across upgrades ([#194](https://github.com/jonocodes/deckd/issues/194), closed): verified 2026-11-19 on macOS 26.6.2 by upgrading 20261118.1 → 20261118.2, where the grants survived and `/diag` reported `health.issues: []`. Moving from an ad-hoc build to a signed one needs a one-time `tccutil reset Accessibility com.deckd.daemon` **and** `tccutil reset AppleEvents com.deckd.daemon`, then a fresh grant. The app asks for Accessibility at launch and has a **Grant Accessibility permission…** menu item while it's missing ([#222](https://github.com/jonocodes/deckd/pull/222)). **Allow LAN access** is on by default.
+
+Checked again 2026-12-20: the installed `/Applications/deckd.app` is 20261119.0, older than the v20261217.0 and v20261218.0 releases. It launches, serves `/health`, is signed with the project certificate (Authority `deckd self-signed code signing`), and passes `codesign --verify --deep --strict`. Whether the menu-bar icon shows ([#200](https://github.com/jonocodes/deckd/issues/200)) couldn't be checked with the screen locked.
 
 The Linux columns are code-and-CI truth. No dated hardware run backs them, and
 the GNOME rows in particular have a history of passing tests while broken on a
@@ -148,8 +178,8 @@ so KDE could honestly re-advertise them.
 
   | grant | gates | failure mode without it |
   |---|---|---|
-  | Accessibility | Quartz `CGEventPost` (pointer, click, drag, scroll) + the `AXRaise` half of `raise_window` | events **silently dropped**, no error; raise activates the app then fails `kAXErrorAPIDisabled` (-25211) |
-  | System Events | focus detection + `osascript keystroke` | osascript exits non-zero (`-1743` Automation, `(1002)` Accessibility); the client gets a health banner and, on a refused key press, an `action_error` toast (#196) |
+  | Accessibility | Quartz `CGEventPost` (pointer, click, drag, scroll); the `AXRaise` half of `raise_window`; osascript `keystroke` / `key code`; the focused window's title (System Events `name of front window`) | injected pointer events are still **silently dropped**, but the client now shows an `accessibility_missing` health banner (#195). Raise activates the app then fails `kAXErrorAPIDisabled` (-25211). A key press is refused with error `1002` and toasts `action_error` (#196). The title read fails `-1719`; `_FOCUS_SCRIPT` swallows that, so `title` is `None` and `title:` match tokens (the web-app decks) can't match (verified live 2026-12-20) |
+  | Automation → System Events | focus detection (the front app's name) and every osascript key | osascript fails `-1743`; the client shows an `automation_system_events_missing` health banner (probed with `AEDeterminePermissionToAutomateTarget`, so it shows before the first refusal), and a refused key press toasts `action_error` (#196) |
   | Screen Recording | `kCGWindowName` in `CGWindowList` | every enumerated `title` is `None`; rows label by app name |
 
   This is why "it doesn't work on my Mac" is usually a *process-tree*
@@ -157,15 +187,27 @@ so KDE could honestly re-advertise them.
   actually runs (`/diag`, or drive `raise_window` / `pad` over its
   WebSocket), never from a fresh shell in some other app's tree.
 
-  **Enumerated rows don't resolve to decks.** `CGWindowList` reports the
-  owner name (`Firefox`, `Slack`); deck `match` tokens are lowercase
-  process names (`firefox`) because the *focus* path gets its identity from
-  osascript, which reports the process name. `Deck.matches_identity` is an
-  exact `in` comparison, so a row never matches — it falls back to the app
-  name with no icon and no `display_name`, while the same app's deck
-  switches correctly on focus. Fixing it means either case-insensitive
-  identity matching or normalising the owner name in the backend; both change
-  cross-platform matching semantics, so it's a decision, not a cleanup.
+  **Enumerated rows resolve to decks case-insensitively
+  ([#140](https://github.com/jonocodes/deckd/issues/140)).** `CGWindowList`
+  reports the owner name (`Firefox`, `Slack`); deck `match` tokens are
+  lowercase process names (`firefox`) because the *focus* path gets its
+  identity from osascript, which reports the process name.
+  `Deck.matches_identity` casefolds both sides, so the `Firefox` row picks
+  up the `firefox` deck's icon and `display_name`. The trade-off: two decks
+  whose tokens differ only in case now collide.
+
+  **Enumeration differs from Linux in three ways.** macOS lists on-screen
+  windows only, so minimised windows and windows on another Space are
+  missing. The order is topmost-first stacking order, like KDE; GNOME
+  orders by most recent use (3f3718a). And rows carry no `pid`, where
+  GNOME and KDE rows do (68862bb).
+
+  **`text:` on macOS.** Simulate mode runs one `osascript keystroke` per
+  character. Paste mode writes the text with `pbcopy` (saving the old
+  clipboard with `pbpaste`) and presses `primary+v`, which is Cmd+V here
+  ([#251](https://github.com/jonocodes/deckd/issues/251); before that it
+  sent Ctrl+V and pasted nothing). If the paste key press is refused, the
+  clipboard is put back before the `action_error` toast (#196).
 
 ## Related docs
 

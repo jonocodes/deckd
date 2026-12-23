@@ -576,11 +576,10 @@ class GnomeShellFocusBackend(PlatformBackend):
 
     def capabilities(self) -> frozenset[str]:
         # Stage 2 (#120): enumeration of every open window joins the
-        # legacy focus-only surface. GNOME-only today — the KDE subclass
-        # reuses this class for the *poll* path but overrides
-        # ``capabilities()`` back down to focus-only (#133), since it has
-        # no KWin-side enumeration/raise implementation to back these
-        # flags.
+        # legacy focus-only surface. The KDE subclass reuses this class
+        # for the *poll* path and overrides ``capabilities()`` with its
+        # own set: enumeration and raise (fed by the KWin script, #133
+        # follow-up) but not the session pair below.
         #
         # Session screen awareness (issue #160) joins here too: GNOME can
         # observe both halves (``org.gnome.ScreenSaver.GetActive`` for
