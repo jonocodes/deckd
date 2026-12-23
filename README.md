@@ -160,6 +160,7 @@ This README is the index; each topic has one owning doc.
 - **[Decision records](docs/adr/README.md)** — why things are the way they are.
 - **[Research notes](docs/research/)** — background research behind specific features.
 - **[Archive](docs/ARCHIVE.md)** — retired design docs, kept as git tags.
+- **[Contributing](CONTRIBUTING.md)** — how to write comments and docs, what a PR should include, and naming the AI model if one was used.
 - **[Agent workflow](docs/agents/)** — issue tracker, triage labels, and domain-doc conventions for coding agents.
 
 ## License

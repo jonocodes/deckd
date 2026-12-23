@@ -64,6 +64,20 @@ one of three evidence levels:
 - **unverified** — implemented, typechecked, unit-tested; nobody has watched
   it on hardware.
 
+**macOS, hand-tested 2026-12-22 (macOS 26.6.2, Apple Silicon; unlocked,
+source daemon with Accessibility and Automation granted, phone over the LAN):**
+
+| row | evidence | note |
+|---|---|---|
+| Session lock (`session_lock`, #269) | human-observed | Ctrl+Cmd+Q flipped the phone to "Screen locked" immediately; unlocking brought the deck back immediately. Display sleep without a lock (`session_blank`) not checked |
+| Window row → deck match | human-observed | both Firefox rows in the switcher showed the Firefox icon; apps without a deck showed none ([#140](https://github.com/jonocodes/deckd/issues/140), closed) |
+| Raise window | human-observed + machine-verified | with two Firefox windows, tapping either row brought that exact window forward; no `raise_window declined` across five switcher sessions. Before [#275](https://github.com/jonocodes/deckd/pull/275) every raise was declined (the app came forward, never the tapped window) |
+| Raise app (`raise:`, #271) | human-observed | `raise: thunderbird` and `raise: Firefox` brought each app forward; `raise: calculator` with Calculator not running did nothing |
+| `applescript:` action (#268) | human-observed | `display notification`, `tell application "Finder"` and `tell application "Music" to playpause` all ran from the phone, each after the one-time Automation prompt. A source daemon's prompt names the app that launched it (here Paseo), not deckd |
+| `icon: {source: desktop}` (#267) | human-observed | Thunderbird, Firefox, Calculator and Music bundle-id icons rendered on the phone; the editor's Apps tab picked the native Thunderbird icon. Finder (in `/System/Library/CoreServices`) isn't scanned |
+| Now playing (#270) | human-observed | with Apple Music playing, the bottom bar showed no now-playing button: the designed unsupported state ([#56](https://github.com/jonocodes/deckd/issues/56)) |
+| Pinned deck presses (`?deck=`, #276) | human-observed | buttons on a `?deck=` pinned deck ran their actions; before #276 every press logged `press for unknown widget` |
+
 **macOS, checked 2026-12-20 (macOS 26.6.2, Apple Silicon; screen locked,
 daemon run from a process tree without Accessibility):**
 
