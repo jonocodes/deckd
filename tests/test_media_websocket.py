@@ -124,3 +124,57 @@ async def test_media_unavailable_state_crosses_websocket_boundary(tmp_path: Path
     finally:
         await server.stop()
         await test_server.close()
+
+
+async def test_pinned_deck_media_widget_gets_state_commands_and_art(tmp_path: Path) -> None:
+    """A ``?deck=`` pin to a deck with a media widget, while focus sits on a
+    deck without one: the widget must be polled, its commands must land, and
+    its art must be served — all resolved against the pinned deck."""
+    import aiohttp
+
+    class ArtMediaManager(FakeMediaManager):
+        async def art(self, key: str, **_kw: object) -> tuple[str, bytes]:
+            return ("image/png", b"PNG")
+
+    (tmp_path / "default.yaml").write_text(
+        "match: [default]\nwidgets:\n  - id: b\n    kind: button\n    action: {key: a}\n"
+    )
+    (tmp_path / "vlc.yaml").write_text(
+        """
+match: [vlc]
+widgets:
+  - id: media
+    kind: media
+    size: [4, 2]
+    media_http:
+      host: media.local
+      port: 9090
+"""
+    )
+    manager = ArtMediaManager()
+    server, *_ = make_test_server(decks_dir=tmp_path, media_manager=manager)
+    test_server = TestServer(server.app, host="127.0.0.1")
+    await test_server.start_server()
+    server.start_media_pump()
+    port = test_server.port or 0
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{port}/ws") as ws:
+            assert json.loads(await asyncio.wait_for(ws.recv(), 2))["app"] == "default"
+            await ws.send(json.dumps({"type": "hello", "client": "web", "deck": "vlc"}))
+            states = []
+            deadline = asyncio.get_running_loop().time() + 2.5
+            while not states and asyncio.get_running_loop().time() < deadline:
+                msg = json.loads(await asyncio.wait_for(ws.recv(), 2.5))
+                if msg["type"] == "media_state":
+                    states.append(msg)
+            assert states and states[0]["id"] == "media"
+            await ws.send(json.dumps({"type": "media_command", "id": "media", "command": "volume", "value": 55}))
+            await asyncio.sleep(0.05)
+            async with aiohttp.ClientSession() as http:
+                async with http.get(f"http://127.0.0.1:{port}/media/media/art") as r:
+                    assert r.status == 200
+                    assert await r.read() == b"PNG"
+        assert manager.commands == [("media", "volume", 55.0, "media.local", 9090, None)]
+    finally:
+        await server.stop()
+        await test_server.close()
