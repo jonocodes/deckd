@@ -1,16 +1,9 @@
-// Pure JSON builders and compositor-accessor resolution kept separate from
-// GNOME Shell so the wire contract can be tested without a compositor.
+// Kept apart from GNOME Shell so the wire contract is testable without a
+// compositor.
 
-// Resolve the open-window actor list from the Shell ``global``.
-// ``get_window_actors()`` lives on the Shell ``global`` (``Shell.Global``),
-// NOT on ``global.display`` (``Meta.Display`` has no such method). Prefer it;
-// fall back to the display accessor only if a future Shell moves it.
-//
-// If neither accessor exists we return ``[]`` — the daemon polls at the focus
-// cadence (~100ms) and a thrown method every tick is worse than a degraded
-// list — but we call ``onMissing`` so the caller can log it (#128). A silent
-// ``[]`` is exactly what hid the stage-2 receiver bug (#126): "no windows
-// open" and "the enumeration API moved" looked identical to the user.
+// get_window_actors() is on Shell.Global, not Meta.Display. If neither has
+// it, return [] (throwing on every poll is worse) but call onMissing so it
+// gets logged: a silent [] looks exactly like "no windows open".
 export function resolveWindowActors(globalObj, onMissing) {
   if (typeof globalObj.get_window_actors === "function") {
     return globalObj.get_window_actors();
@@ -60,22 +53,16 @@ export function windowPayload(metaWindow, callOrNull, sandboxedAppId) {
     title: callOrNull(metaWindow, "get_title"),
     workspace: workspace !== null && typeof workspace.index === "number" ? workspace.index : null,
     minimized: callOrNull(metaWindow, "minimized") === true,
-    // Lets the daemon find a now-playing player's window by the MPRIS bus
-    // owner's pid (#233). Mutter answers -1 / 0 when it doesn't know.
+    // For finding a now-playing player's window. Mutter answers -1 / 0
+    // when it doesn't know.
     pid: positivePid(callOrNull(metaWindow, "get_pid")),
   };
 }
 
-// Order the ListWindows snapshot most-recently-used first (#119, #233).
-//
-// ``rows`` is ``[{entry, userTime}]`` in ``get_window_actors()`` order,
-// which is Mutter's stacking order, bottom first — NOT use order. The
-// focused window leads; the rest sort by ``Meta.Window.get_user_time()``
-// newest first, the same key Mutter's own MRU list (``mru_cmp`` behind
-// ``get_tab_list``) uses. Equal times (e.g. windows never interacted
-// with, time 0) fall back to stacking order, topmost first. The daemon
-// relies on this order when several windows match one player or deck
-// identity: the first match is the one the user was in last.
+// ``rows`` arrive in stacking order (bottom first), not use order. Sort by
+// get_user_time(), the key Mutter's own alt-tab list uses; ties (never
+// interacted with) fall back to topmost first. The daemon relies on this
+// order when several windows match: the first is the one used last.
 export function mostRecentlyUsedFirst(rows, focusedId) {
   const ranked = rows.map((row, stackIndex) => ({
     entry: row.entry,
