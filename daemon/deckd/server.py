@@ -676,8 +676,10 @@ class Server:
         # ``DeckMessage`` — forced false for pinned views there.
         self._current_is_default: bool = True
         self.mpris = mpris_backend
-        # Set when a deck-configured MPRIS backend fails to reach a
-        # session bus (macOS, or a Linux session without one). Distinct
+        # Set when a deck uses ``nowplaying`` but MPRIS can't run here:
+        # either ``dbus-fast`` isn't installed (no bus factory, so no
+        # backend is built), or the backend fails to reach a session bus
+        # (a Linux session without one). Distinct
         # from "no mediabrowser deck, so no backend was ever built" —
         # that's an unconfigured feature, not an unsupported host.
         self._mpris_unsupported = False
@@ -693,6 +695,14 @@ class Server:
             default = connect_mpris_backend(self.decks, dbus_bus_factory)
             if default is not None:
                 self.mpris = default
+        elif mpris_backend is None and self._has_nowplaying():
+            # No bus factory at all: ``dbus-fast`` isn't installed (every
+            # macOS install, or Linux without the ``[dbus]`` extra — issue
+            # #27). A deck asks for now-playing and no backend can ever
+            # exist, so this is the same structural "unsupported host" as
+            # a backend whose ``start()`` fails (see :meth:`start`), not
+            # "nothing is playing".
+            self._mpris_unsupported = True
         # Issue #47: wire the chrome-media passive indicator listener
         # on whichever backend is now active. The backend fires the
         # listener on ``NameOwnerChanged`` transitions and on
@@ -2058,8 +2068,9 @@ class Server:
         A freshly-started daemon correctly reports non-playing until
         a real ``Playing`` boundary transition arrives.
 
-        When the backend couldn't start at all we still send a frame —
-        one carrying ``supported=False``. Silence would leave the
+        When no backend can run at all — ``dbus-fast`` isn't installed
+        (no bus factory, so none was built) or the backend couldn't
+        start — we still send a frame, one carrying ``supported=False``. Silence would leave the
         client unable to tell "unsupported host" from "frame hasn't
         arrived yet", and it would show a Mac user "no media players
         detected" forever.
