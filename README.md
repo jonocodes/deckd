@@ -63,7 +63,7 @@ Pre-alpha, but usable day-to-day. Here's what deckd can do today and what's stil
 - [x] **Addressable client views** — the deck, manual control, now playing, settings, editor, and running-windows views have their own URL paths for deep links and browser history.
 - [x] **Keep screen awake** while the surface is in use.
 - [x] **Install to home screen** (PWA) for a fullscreen, app-like surface.
-- [x] **Password auth** — every client authenticates with a shared password (on by default; `--no-auth` disables it for local development). See [Client auth](docs/GUIDE.md#client-auth). The link itself is **not encrypted** on a plain LAN — use a Tailscale tailnet for that; see [Security model](docs/GUIDE.md#security-model).
+- [x] **Password auth** — every client authenticates with a shared password (on by default; `--no-auth` disables it for local development). See [The password](docs/GUIDE.md#the-password). The link itself is **not encrypted** on a plain LAN — use a Tailscale tailnet for that; see [Security model](docs/GUIDE.md#security-model).
 - [x] **LAN scope control** — bind the daemon to a specific network interface (`--bind iface:wlan0`) or literal address; defaults to localhost-only for safety.
 - [x] **Accessibility** — keyboard navigation, visible focus ring, screen-reader landmarks and live announcements, larger controls, high contrast, and reduced motion.
 - [x] **Runs on Linux: GNOME (Wayland), KDE Plasma (Wayland), X11**
@@ -77,6 +77,15 @@ Pre-alpha, but usable day-to-day. Here's what deckd can do today and what's stil
 - [ ] **Multi-daemon chooser** — pair and pick between several desktops.
 - [ ] **Reliable web-app detection** — a browser extension reporting the active tab's real URL, so sites match by domain/path instead of the current window-title heuristic ([#90](https://github.com/jonocodes/deckd/issues/90)).
 - [ ] **Windows support**
+
+**Known limitations**
+
+- **Typing is US-layout ASCII.** Manual control and `text:` map characters to US keyboard keycodes; a desktop on another layout gets different characters, and accented characters, CJK and emoji are dropped (`text:` can paste them instead).
+- **Web-app decks are a heuristic** — matched on the browser's window title, never the URL ([details](docs/GUIDE.md#web-app-decks)).
+- **Now playing is Linux-only.** macOS has no MPRIS; a native equivalent is [#56](https://github.com/jonocodes/deckd/issues/56).
+- **X11 can't list or raise windows**, so the running programs list and `raise:` don't work there; KDE doesn't report screen lock yet. See [platform parity](docs/PLATFORM-PARITY.md).
+- **No transport encryption of its own.** The password gates access but the link is plain HTTP/`ws://`; use a Tailscale tailnet or a TLS proxy ([security model](docs/GUIDE.md#security-model)).
+- **macOS builds aren't notarized** (first launch needs **Open Anyway**) and are Apple Silicon only; the macOS port is lightly tested.
 
 ## Inspiration and Comparison
 
@@ -102,52 +111,13 @@ The original inspiration was the Stream Deck, and I like all these projects. I w
 
 ## Architecture
 
-```
-                        ┌──────────┐
-                        │  Phone / │
-                        │  Tablet  │
-                        │  Browser │
-                        └────┬─────┘
-                             │
-                      WebSocket (ws://)
-                             │
-          ┌──────────────────┼───────────────────┐
-          │             deckd daemon             │
-          │            (aiohttp, asyncio)        │
-          │                                      │
-          │  ┌──────────┐  ┌──────────┐          │
-          │  │   Deck   │  │  Action  │          │
-          │  │  Loader  │  │ Dispatch │          │
-          │  └──────────┘  └────┬─────┘          │
-          │         │           │                │
-          └─────────┼───────────┼────────────────┘
-                    │           │
-        decks/*.yaml    ┌─────┴─────┬──────────┐
-                          │           │          │
-                      uinput       shell     D-Bus
-                     (evdev)     (subprocess)  gdbus
-                          │                    │
-              scroll + keys + pointer  ┌───────┴───────┐
-                          │            │               │
-                     /dev/uinput   GNOME Shell     (xdotool —
-                                   Extension        any X11 DE)
-                                  deckd-focus
-                                   @local
-
-                            ┌──────────────────┐
-                            │  Focus watchers  │
-                            └──────────────────┘
-                              GNOME Shell ext.   (Wayland, GNOME)
-                              KWin script        (Wayland, KDE Plasma)
-                              xdotool           (any X11 session)
-                              osascript          (macOS)
-```
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the component breakdown and key flows.
+A Python daemon on the desktop watches the focused app (through a GNOME Shell extension, a KWin script, `xdotool`, or macOS System Events), loads YAML decks, and injects input; a React client in any browser renders the deck and talks to it over one WebSocket. The diagram and key flows are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Getting started
 
-**On a Mac, without a toolchain:** download the DMG from the [releases](https://github.com/jonocodes/deckd/releases) and follow [macOS app: install](docs/GUIDE.md#macos-app-bundle-experimental-165). The first launch needs **Open Anyway** in System Settings → Privacy & Security, because the app isn't notarized. deckd then asks for **Accessibility** and **Automation → System Events** (without them the trackpad, scrolling, and shortcut buttons do nothing). Grants carry over when you upgrade.
+**On a Mac, without a toolchain:** download the DMG from the [releases](https://github.com/jonocodes/deckd/releases) and follow [macOS app: install](docs/GUIDE.md#macos-app-experimental). The first launch needs **Open Anyway** in System Settings → Privacy & Security, because the app isn't notarized. deckd then asks for **Accessibility** and **Automation → System Events** (without them the trackpad, scrolling, and shortcut buttons do nothing). Grants carry over when you upgrade.
+
+**On Linux, without a toolchain:** an AppImage and a tarball (x86_64 and aarch64) are on the same [releases](https://github.com/jonocodes/deckd/releases) page; see [Linux AppImage](docs/GUIDE.md#linux-appimage-experimental).
 
 **From a checkout:** deckd needs Python 3.11+ and Node 22+ (CI and the flox environment use Node 24 LTS). CI tests the 3.11 floor and the 3.12 interpreter the Nix package ships. In brief:
 
@@ -164,92 +134,33 @@ uses the dev port :8865; installed deckd — the packages, `nix run`, the
 service modules — listens on :8765, so the two can run side by side.) The full install story —
 per-platform setup (macOS, KDE Plasma Wayland, X11), phone/tablet pairing,
 `/dev/uinput` permissions, and running deckd as a login service — is in the
-[user & setup guide](docs/GUIDE.md#running-deckd).
+[user & setup guide](docs/GUIDE.md#install-and-run).
 
-### Nix
-
-The flake at the repo root builds the daemon and the client, and ships
-modules for both halves of a NixOS install. It needs flakes enabled
-(`experimental-features = nix-command flakes`).
-
-**Try it without installing anything.** `nix run` serves the bundled
-client and decks on `http://127.0.0.1:8765`; auth is on, and the
-password is generated at `~/.config/deckd/password`:
+**With Nix** (flakes enabled), try it without installing anything — it serves on `http://127.0.0.1:8765`, with the password generated at `~/.config/deckd/password`:
 
 ```sh
 nix run github:jonocodes/deckd
 nix run github:jonocodes/deckd -- --bind 0.0.0.0   # reachable from a phone
-nix run . -- --bind 0.0.0.0                        # from a local checkout
 ```
 
-**NixOS + home-manager.** Add the input, import the system module and
-the home-manager module for your desktop, then rebuild:
-
-```nix
-# flake.nix (your own config)
-inputs.deckd.url = "github:jonocodes/deckd";
-
-# configuration.nix
-imports = [ inputs.deckd.nixosModules.deckd ];
-services.deckd = {
-  enable = true;
-  openFirewall = true;        # only needed when binding beyond localhost
-  users = [ "jono" ];         # optional: add to the `input` group
-};
-
-# home.nix
-imports = [ inputs.deckd.homeModules.deckd-gnome ];  # or homeModules.deckd-kde
-services.deckd = {
-  enable = true;
-  bind = [ "0.0.0.0" ];       # default is localhost-only
-};
-```
-
-```sh
-sudo nixos-rebuild switch --flake .
-```
-
-Relogin after the first switch: the GNOME extension appears once the
-Shell restarts; the KWin script is hot-started when Plasma is running.
-`nix flake update deckd` moves your config to newer commits.
-
-The home-manager module owns:
-
-- `deckd` as a **user** service (`WantedBy=graphical-session.target`) —
-  starts with your desktop session, restarts on failure;
-- `~/.config/deckd/decks`, seeded once from the package; your edits
-  are never overwritten (`seedDecks = false` opts out);
-- `~/.config/deckd/password` (generated on first start) — point
-  `passwordFile` at a secret to manage it yourself.
-
-**Home-manager standalone** (no NixOS module, e.g. Nix on another
-distro) uses the same import; the udev rule and `input` group for
-`/dev/uinput` are then yours to install (see
-[uinput permissions](docs/GUIDE.md#uinput-permissions)):
-
-```nix
-{
-  imports = [ inputs.deckd.homeModules.deckd-gnome ];
-  services.deckd.enable = true;
-}
-```
-
-**Without flakes:** `nix profile install github:jonocodes/deckd` (or
-`nix build github:jonocodes/deckd` and run `./result/bin/deckd`), then
-start it yourself; the classic recipes (`just install-service`,
-`just install-focus-extension` / `install-focus-kwin`) still work.
-
-Options, caveats, and the full output list are in the
-[setup guide](docs/GUIDE.md#nix-flake-nixos-and-home-manager).
+NixOS and home-manager modules install it as a session service; see [Nix flake, NixOS, and home-manager](docs/GUIDE.md#nix-flake-nixos-and-home-manager).
 
 ## Documentation
 
-- **[User & setup guide](docs/GUIDE.md)** — install, per-platform setup, writing decks, the client features, and the development loop.
-- **[Reference](docs/REFERENCE.md)** — every CLI flag, environment variable, and HTTP endpoint.
+This README is the index; each topic has one owning doc.
+
+- **[User & setup guide](docs/GUIDE.md)** — install on each platform (packages, Nix, checkout), the security model, writing decks, using the client, troubleshooting.
+- **[Reference](docs/REFERENCE.md)** — environment variables, diagnostic endpoints, debug workflow.
+- **[Platform parity](docs/PLATFORM-PARITY.md)** — what works on each OS, what's been verified on hardware, and platform quirks (including macOS permissions).
 - **[Architecture](docs/ARCHITECTURE.md)** — how the daemon, client, and focus watchers fit together.
-- **[Platform parity](docs/PLATFORM-PARITY.md)** — what's verified working on each OS.
-- **[Testing](docs/TESTING.md)** — the test ladder and integration gaps.
-- **[Agent onboarding](docs/ONBOARDING.md)** — repository map and read order for contributors and agents.
+- **[Contributor onboarding](docs/ONBOARDING.md)** — repository map, read order, dev loop, worktrees, verification ladder.
+- **[Testing](docs/TESTING.md)** — test strategy and tiers, and the desktop-integration gap.
+- **[Releasing](docs/RELEASING.md)** — versioning, cutting a release, building and signing the packages (maintainers).
+- **[Glossary](CONTEXT.md)** — the project's domain language.
+- **[Decision records](docs/adr/README.md)** — why things are the way they are.
+- **[Research notes](docs/research/)** — background research behind specific features.
+- **[Archive](docs/ARCHIVE.md)** — retired design docs, kept as git tags.
+- **[Agent workflow](docs/agents/)** — issue tracker, triage labels, and domain-doc conventions for coding agents.
 
 ## License
 
