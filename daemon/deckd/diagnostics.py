@@ -1,21 +1,7 @@
-"""Diagnostic surface for AI-assisted debugging.
+"""Diagnostic snapshots, recent-event rings and Prometheus metrics.
 
-Provides a single in-process collector that:
-
-- exposes the daemon's current state in a machine-readable snapshot for
-  ``GET /diag`` (focus backend, input sink, decks, sessions, tasks,
-  MPRIS, sensors)
-- records the recent ring of action attempts and MPRIS events for
-  ``GET /actions/recent`` and ``GET /mpris/events/recent``
-- exposes a Prometheus-format counter/gauge surface for ``GET /metrics``
-
-The module deliberately has no knowledge of the HTTP layer; it accepts
-plain dataclasses and exposes plain dicts so the same data can be
-serialised by ``aiohttp.web`` and inspected by tests directly.
-
-Redaction: every value that crosses the surface is checked. The
-``safe_*`` helpers below strip the password / injected-input content
-that lives on incoming frames but never on outgoing snapshots.
+HTTP-free so tests can inspect the plain dicts directly. Nothing here may
+carry the password or injected input.
 """
 from __future__ import annotations
 
@@ -39,32 +25,17 @@ if TYPE_CHECKING:
 log = logging.getLogger("deckd.diagnostics")
 
 
-# ---------------------------------------------------------------------------
-# Ring-buffer record types
-# ---------------------------------------------------------------------------
-
-
 @dataclasses.dataclass(frozen=True)
 class ActionRecord:
-    """One observed action attempt.
-
-    Lives in the recent-action ring buffer; the wire path is
-    ``GET /actions/recent``. ``command_text`` is the raw action string
-    (e.g. ``"ctrl+t"``, a shell command, the ``dbus:`` value); for
-    ``type:`` injections it's the literal text the user typed, which is
-    kept on the local ring only — never broadcast over the WebSocket or
-    to ``/diag``. Other fields are redacted to the wire path.
-    """
+    """``command_text`` can be literal typed text, so it and ``error`` stay off the wire."""
 
     ts: float
     deck_id: str
     widget_id: str
-    primitive: str  # "shell" | "key" | "dbus" | "applescript" | "terminal"
-    # "ok" | "error" | "guard_dropped" | "lock_dropped" | "no_sink" |
-    # "no_widget" | "skipped" | "permission_denied" | a macro outcome
+    primitive: str
     outcome: str
-    command_text: str | None  # None on the wire
-    error: str | None  # None on the wire
+    command_text: str | None
+    error: str | None
 
     def to_wire(self) -> dict[str, Any]:
         return {
@@ -78,13 +49,7 @@ class ActionRecord:
 
 @dataclasses.dataclass(frozen=True)
 class MprisEventRecord:
-    """One observed MPRIS subsystem event.
-
-    ``kind`` is a string the wire understands (``"player_added"``,
-    ``"player_removed"``, ``"playback_changed"``, ``"metadata_changed"``,
-    ``"command"``, ``"dbus_error"``). ``data`` is event-specific; never
-    includes the shared password, raw input, or arbitrary URL payloads.
-    """
+    """``data`` never carries the password, raw input or URL payloads."""
 
     ts: float
     kind: str
@@ -100,48 +65,23 @@ class MprisEventRecord:
         }
 
 
-# ---------------------------------------------------------------------------
-# Metrics surface
-# ---------------------------------------------------------------------------
-#
-# A minimal Prometheus text-format renderer. The module-level counters
-# live on a single ``Metrics`` instance owned by ``Server`` so tests can
-# construct a fresh one and inspect it without touching global state.
-# The renderer is private to the route handler; we keep the public
-# surface Python-side so callers don't need to know the wire format.
-
-
 @dataclasses.dataclass
 class Metrics:
-    """Process-local counters for the ``/metrics`` route.
+    """Owned by ``Server``, not module-global, so tests get a fresh instance."""
 
-    A ``Metrics`` instance is owned by ``Server``. Counters are
-    ``int`` fields; ``observe_dbcall_seconds`` is a tiny fixed-bucket
-    histogram so the wire format stays simple (no client library
-    required to parse it).
-
-    Naming follows Prometheus conventions: ``deckd_<subsystem>_<noun>``
-    with a ``_total`` suffix on counters, unit suffix (``_seconds``,
-    ``_bytes``) where relevant, and the ``# TYPE`` line per metric.
-    """
-
-    # Liveness / general
     daemon_up: int = 1  # gauge, always 1 in production
-    sessions_active: int = 0  # gauge (mirrored from server.session_count)
+    sessions_active: int = 0  # gauge, mirrored from server.session_count
     uptime_started_at: float = dataclasses.field(default_factory=time.time)
 
-    # Deck / focus
     deck_reload_total: int = 0
     deck_error_total: int = 0
     deck_reload_ok_total: int = 0
     focus_events_total: int = 0
     focus_deckd_window_guard_total: int = 0
 
-    # Auth
     ws_auth_failures_total: int = 0
     http_auth_failures_total: int = 0
 
-    # Actions
     action_total: dict[str, int] = dataclasses.field(
         default_factory=lambda: collections.Counter()
     )
@@ -149,7 +89,6 @@ class Metrics:
         default_factory=lambda: collections.Counter()
     )
 
-    # MPRIS
     mpris_player_added_total: int = 0
     mpris_player_removed_total: int = 0
     mpris_command_total: dict[str, int] = dataclasses.field(
@@ -163,11 +102,10 @@ class Metrics:
     mpris_playback_changed_total: int = 0
     mpris_art_errors_total: int = 0
 
-    # Sensors / input
     sensor_stale_total: int = 0
     uinput_available: int = 0  # 1 when UinputSink wired, 0 on fallback
 
-    # D-Bus action timing
+    # D-Bus action call latencies
     dbcall_seconds: collections.deque = dataclasses.field(
         default_factory=lambda: collections.deque(maxlen=512)
     )
@@ -187,10 +125,8 @@ class Metrics:
     def record_dbcall(self, seconds: float) -> None:
         self.dbcall_seconds.append(seconds)
 
-    # -- text format ---------------------------------------------------------
-
     def render(self) -> str:
-        """Render Prometheus text-format (version 0.0.4) output."""
+        """Prometheus text format 0.0.4."""
         out: list[str] = []
         out.append("# HELP deckd_up Daemon process liveness")
         out.append("# TYPE deckd_up gauge")
@@ -284,7 +220,6 @@ class Metrics:
         out.append("# TYPE deckd_uinput_available gauge")
         out.append(f"deckd_uinput_available {self.uinput_available}")
 
-# D-Bus latency histogram (cumulative buckets + +Inf)
         out.append("# HELP deckd_dbcall_seconds D-Bus action call latency")
         out.append("# TYPE deckd_dbcall_seconds histogram")
         buckets = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0)
@@ -294,9 +229,7 @@ class Metrics:
                 if s <= le:
                     counts[i] += 1
                     break
-        # Cumulative bucket counts: each bucket includes all observations
-        # that fell into a lower-or-equal bucket. Prometheus readers
-        # expect this monotonic form.
+        # Prometheus histogram buckets are cumulative.
         cumulative: list[int] = []
         running = 0
         for c in counts:
@@ -317,11 +250,7 @@ class Metrics:
 
     @staticmethod
     def _lbl_multi(*pairs: tuple[str, str]) -> str:
-        """Render multiple labels into a single ``{k1="v1",k2="v2"}`` block.
-
-        Prometheus' text-format spec requires labels to live inside
-        one brace group, not be split across consecutive ones.
-        """
+        """The spec requires all labels inside one brace group."""
         if not pairs:
             return ""
         parts = []
@@ -331,23 +260,11 @@ class Metrics:
         return "{" + ",".join(parts) + "}"
 
 
-# ---------------------------------------------------------------------------
-# Ring buffers
-# ---------------------------------------------------------------------------
-
-
 _DEFAULT_ACTION_BUFFER = 64
 _DEFAULT_MPRIS_BUFFER = 64
 
 
 class RecentActions:
-    """Bounded ring of the most recent :class:`ActionRecord` entries.
-
-    Thread-affine to the server's event loop (single-threaded), so no
-    locking is needed. Cap is fixed at construction; older entries are
-    dropped on overflow.
-    """
-
     def __init__(self, cap: int = _DEFAULT_ACTION_BUFFER) -> None:
         self._cap = cap
         self._buf: collections.deque[ActionRecord] = collections.deque(maxlen=cap)
@@ -362,11 +279,6 @@ class RecentActions:
 
 
 class MprisEvents:
-    """Bounded ring of :class:`MprisEventRecord` entries.
-
-    Same single-loop guarantees as :class:`RecentActions`.
-    """
-
     def __init__(self, cap: int = _DEFAULT_MPRIS_BUFFER) -> None:
         self._cap = cap
         self._buf: collections.deque[MprisEventRecord] = collections.deque(maxlen=cap)
@@ -378,11 +290,6 @@ class MprisEvents:
         if limit is None or limit >= len(self._buf):
             return list(self._buf)
         return list(self._buf)[-limit:]
-
-
-# ---------------------------------------------------------------------------
-# Diag snapshot
-# ---------------------------------------------------------------------------
 
 
 def safe_str(value: object) -> str | None:
@@ -399,18 +306,6 @@ async def build_diag_snapshot(
     started_at: float,
     bound_port: int | None = None,
 ) -> dict[str, Any]:
-    """Snapshot the daemon's current state for ``GET /diag``.
-
-    Reads from the server's existing fields and reports only safe
-    (non-secret) values. Builds a JSON-friendly dict; the route layer
-    serialises it with ``web.json_response``.
-
-    Async because the MPRIS sub-snapshot walks every owned row through
-    the (async) ``read_state`` call on the live D-Bus backend.
-    Everything else is cheap object reads.
-    """
-    # ``tasks_state`` collapses four well-known asyncio tasks into a
-    # single small map so the snapshot stays scannable.
     focus_task = getattr(server, "_focus_task", None)
     decks_task = getattr(server, "_decks_task", None)
     sensor_task = getattr(server, "_sensor_task", None)
@@ -427,10 +322,8 @@ async def build_diag_snapshot(
     focus_backend = getattr(server, "focus_backend", None)
     focus_started_ok = getattr(server, "_focus_started_ok", None)
     focus_query_error = getattr(focus_backend, "_focus_query_error", None)
-    # ``healthy`` is the one field to check for "is context switching
-    # working right now": the backend started, the watcher task is still
-    # alive, and its latest poll succeeded. ``started_ok`` alone stays
-    # true after the task dies. None when focus is disabled.
+    # The one field for "is context switching working right now";
+    # ``started_ok`` alone stays true after the task dies.
     focus_healthy: bool | None = None
     if focus_backend is not None:
         focus_healthy = (
@@ -494,8 +387,7 @@ async def build_diag_snapshot(
         "active_momenta": len(getattr(scroll, "_momentum_tasks", {})),
     }
 
-    # Issue #195: the same list the clients' banner shows (refreshed by
-    # the health poller), so "why is the banner up?" has one answer.
+    # The same list the clients' banner shows, so "why is the banner up?" has one answer.
     health_block = {
         "issues": [
             issue.model_dump() for issue in getattr(server, "_health_issues", [])
@@ -516,11 +408,7 @@ async def build_diag_snapshot(
         "desktop": _desktop_env(),
         "host": getattr(server, "host", None),
         "port": bound_port if bound_port is not None else getattr(server, "port", None),
-        # Issue #66 LAN scope control. ``bind`` is the operator-configured
-        # bind list (the raw specs — ``127.0.0.1``, ``iface:wlan0``, …);
-        # ``addresses`` is the post-resolution ``[host:port, …]`` list
-        # the daemon is actually listening on; ``url`` is the pairing
-        # URL the phone should hit (prefers IPv4 over IPv6).
+        # ``bind`` is the configured specs; ``addresses`` is what's actually listening.
         "bind": list(getattr(server, "_bind_specs", ())),
         "addresses": [
             f"{host}:{port}"
@@ -547,31 +435,13 @@ async def build_diag_snapshot(
 
 
 async def build_mpris_diag(backend: "MprisBackend | None") -> dict[str, Any]:
-    """Per-MPRIS sub-snapshot for ``GET /diag``.
-
-    Issue #72's acceptance criterion lists six required fields
-    (D-Bus connectivity, discovered players, selected player,
-    capabilities, playback state, metadata age, last error). ``None``
-    backend -> ``available=false``. For the live case we walk every
-    owned row once and summarise; nothing is allowed to leak the
-    password or raw input.
-
-    Async because the per-row ``read_state`` call is async on the
-    real D-Bus backend (the fake returns synchronously, still
-    awaited). Built per request, no caching — the snapshot is small
-    (bounded by the number of MPRIS players, a handful on a
-    typical desktop).
-    """
     if backend is None:
         return {"available": False, "backend": None, "players": [], "last_error": None}
     out: dict[str, Any] = {
         "available": True,
         "backend": type(backend).__name__,
         "started_ok": getattr(backend, "_started_ok", True),
-        # D-Bus connectivity: ``False`` when ``start()`` raised; a
-        # freshly-constructed backend without a start attempt reports
-        # ``None`` so /diag distinguishes "not tried yet" from "tried
-        # and failed".
+        # ``None`` = start not attempted yet; ``False`` = ``start()`` raised.
         "dbus_connected": getattr(backend, "_started_ok", None),
         "last_error": getattr(backend, "_last_error", None),
         "players": [],
@@ -636,11 +506,7 @@ async def build_mpris_diag(backend: "MprisBackend | None") -> dict[str, Any]:
 
 
 def build_decks_snapshot(store: "DeckStore", *, full: bool = False) -> dict[str, Any]:
-    """Snapshot the loaded ``DeckStore`` for ``GET /decks``.
-
-    When ``full`` is True (authenticated editor), widgets include their
-    action and macro bodies. Otherwise the response is safe to expose
-    on the public diagnostics page (no shell/dbus/key strings)."""
+    """Without ``full`` (the editor's view) no shell/dbus/key strings are included."""
     decks = []
     for deck in store.decks:
         decks.append(
@@ -659,18 +525,8 @@ def build_decks_snapshot(store: "DeckStore", *, full: bool = False) -> dict[str,
 
 
 def _safe_widget(widget: Any, *, full: bool = False) -> dict[str, Any]:
-    """Widget summary safe to send on ``/decks``.
-
-    ``exclude_defaults=True`` keeps the editor's save round-trip faithful
-    to the human-owned YAML (#85): optional fields the author never set
-    (``label``, ``icon``, ``color``, ``size``, ``source``, ``min``,
-    ``max``, ``metrics``) are not materialised. Fields without a default
-    (``id``, ``kind``) and authored non-default values always ride
-    through. Action and macro bodies use ``exclude_unset`` so an
-    ``Action``'s ``restore_clipboard`` / ``restore_clipboard_delay_ms``
-    defaults and ``Macro``'s ``continue_on_error`` default don't
-    materialise into the dump either.
-    """
+    """Unset optional fields aren't materialised, so the editor's save
+    round-trip stays faithful to the hand-written YAML."""
     w = widget.model_dump(exclude_defaults=True, exclude={"action", "macro"})
     w["has_action"] = widget.action is not None
     w["kind_specific"] = _widget_kind_specific(widget)
@@ -706,26 +562,7 @@ async def build_mpris_players_snapshot(
     *,
     raise_via: "Callable[[str], Awaitable[str | None]] | None" = None,
 ) -> dict[str, Any]:
-    """Snapshot each player's safe state for ``GET /mpris/players``.
-
-    Issue #72: this is the ``safe player state and metadata``
-    endpoint, not a duplicate of the per-row ``media_state`` stream.
-    Returns a redacted view per row: identity fields
-    (``app_name`` / ``desktop_entry``), the playback flag, the
-    capability flags (``can_go_next`` / ``can_go_previous`` /
-    ``can_seek`` / ``can_control`` / ``can_play`` / ``can_pause``), the playhead (``position`` as of the request,
-    ``duration``, ``rate`` — #226 — and the rate range,
-    ``minimum_rate`` / ``maximum_rate`` — #230), the player's ``volume``
-    (#229), and a metadata age bucket (``fresh`` / ``stale``), and — when
-    the server passes ``raise_via`` — how ``raise`` would bring the player
-    forward (``"window"`` / ``"mpris"`` / ``null``, #233). ``art_url`` is
-    intentionally NOT included — it's a server-only value the proxy
-    resolves; the client always pulls it via ``/mpris/{row}/art``.
-
-    Async because the ``read_state`` call against the D-Bus is async
-    on the real backend; the fake backend returns synchronously
-    (still wrapped in a coroutine to satisfy the Protocol).
-    """
+    """``art_url`` is deliberately omitted: it's server-only, served via the art proxy."""
     if backend is None:
         return {"ok": True, "available": False, "players": []}
     players: list[dict[str, Any]] = []
@@ -752,16 +589,12 @@ async def build_mpris_players_snapshot(
                 "can_control": state.can_control,
                 "can_play": state.can_play,
                 "can_pause": state.can_pause,
-                # The playhead (#226), position extrapolated to now —
-                # handy for checking a player's clock against the page.
                 "position": position_at(state, time.monotonic()),
                 "duration": state.duration,
                 "rate": state.rate,
-                # The speed chips' range (#230).
                 "minimum_rate": state.minimum_rate,
                 "maximum_rate": state.maximum_rate,
-                # The player's own volume, 0..100 (#229); ``None`` when it
-                # reports none or is a browser (hidden on purpose).
+                # 0..100; deliberately ``None`` for browsers.
                 "volume": state.volume,
                 "has_art": state.art_url is not None,
             }
@@ -783,14 +616,6 @@ def _app_info_to_dict(app: "AppInfo | None") -> dict[str, Any] | None:
 
 
 def _uinput_devnode(sink: Any) -> str | None:
-    """Read the UinputSink's ``devnode`` without triggering a mypy
-    ``union-attr`` on the ``None`` branch.
-
-    The production sink carries a private ``_device`` attribute with a
-    ``devnode`` property; every other sink (the logging fallback) has
-    neither. Returns ``None`` for the fallback path so ``/diag`` can
-    serialise a JSON null cleanly.
-    """
     device = getattr(sink, "_device", None)
     if device is None:
         return None
@@ -833,19 +658,8 @@ def _desktop_env() -> str:
 def _safe_bound_addresses(
     server: "Any", port_override: int | None = None
 ) -> list[tuple[str, int]]:
-    """Return ``(host, port)`` pairs the server is bound to.
-
-    Tries ``Server._bound_addresses`` first (issue #66's source of
-    truth after ``start()``). Falls back to ``(server.host,
-    server.port)`` for ``_FakeServer`` test doubles that don't
-    implement the new method. Returns ``[]`` when both are missing
-    rather than raising — ``/diag`` must remain best-effort.
-
-    ``port_override`` lets the caller pass the actually-listening
-    port when ``server.port`` is still ``0`` (TestServer fixtures,
-    ``port=0`` sentinel). Without it, ``/diag`` would report
-    ``127.0.0.1:0`` instead of the real port the client should hit.
-    """
+    """Best-effort: ``/diag`` must never raise. ``port_override`` is the real
+    port while ``server.port`` is still the ``0`` sentinel."""
     getter = getattr(server, "_bound_addresses", None)
     if callable(getter):
         try:
@@ -864,13 +678,6 @@ def _safe_bound_addresses(
 
 
 def _pairing_url(server: "Any", port: int) -> str | None:
-    """Build a single pairing URL for ``/diag``.
-
-    Prefers IPv4 (more likely to be reachable on a phone LAN) and
-    brackets IPv6 literals. Returns ``None`` when no bind resolved
-    — better than a bogus ``http://:8765/`` in the diagnostic.
-    Issue #66.
-    """
     from .bind import ResolvedBind, url_for as _bind_url_for
 
     addrs = _safe_bound_addresses(server)
