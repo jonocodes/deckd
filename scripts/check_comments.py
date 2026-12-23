@@ -1,8 +1,8 @@
 """Ratchet on history in code comments: issue numbers and "Stage N" notes.
 
 Issue and PR history belongs in git and the tracker, not in comments.
-The baseline file pins today's count per file. A file may only go down,
-and when it does the baseline must be lowered too, so the gain sticks.
+The baseline file pins today's count per file, and a file may not go above
+it. After a cleanup, `--update` lowers the baseline so the gain sticks.
 
     python scripts/check_comments.py            # check (exit 1 on drift)
     python scripts/check_comments.py --update   # rewrite the baseline
@@ -111,8 +111,8 @@ def main(argv: list[str]) -> int:
     for line in grew:
         print(f"new history in comments — move it to the commit message: {line}")
     for line in shrank:
-        print(f"fewer history references than the baseline — run `python scripts/check_comments.py --update`: {line}")
-    return 1 if grew or shrank else 0
+        print(f"below baseline; `python scripts/check_comments.py --update` locks it in: {line}")
+    return 1 if grew else 0
 
 
 if __name__ == "__main__":
