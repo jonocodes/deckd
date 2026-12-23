@@ -835,11 +835,6 @@ class Server:
         # subscribe/unsubscribe balanced across deck changes.
         self.sensors: "SensorManager | None" = sensor_manager
         self._subscribed_sources: set[str] = set()
-        # Last ``(value, stale, unit)`` the pump pushed per
-        # ``(source, deck id, widget id)``. Entries for a source are dropped
-        # when it is unsubscribed so a resubscribed source pushes its next
-        # reading even if the value is unchanged.
-        self._meter_pushed: dict[tuple[str, str, str], tuple[float, bool, str]] = {}
         self.media = media_manager
         # ``UinputSink`` is a private class (see input.py) so duck-type
         # on the device attribute; anything else counts as the
@@ -1657,16 +1652,11 @@ class Server:
         if manager is None:
             return
         wanted = self._active_sources()
-        dropped = self._subscribed_sources - wanted
-        for name in dropped:
+        for name in self._subscribed_sources - wanted:
             manager.unsubscribe(name)
         for name in wanted - self._subscribed_sources:
             manager.subscribe(name)
         self._subscribed_sources = wanted
-        if dropped:
-            self._meter_pushed = {
-                k: v for k, v in self._meter_pushed.items() if k[0] not in dropped
-            }
 
     async def send_meter_snapshot(self, session: Session, deck: Deck) -> None:
         """Send ``session`` the latest reading for every meter on ``deck``.
@@ -1713,6 +1703,9 @@ class Server:
         if manager is None:
             return
         manager.start()
+        # A deck that comes back on screen gets its current values from
+        # :meth:`send_meter_snapshot`, so this cache never needs pruning.
+        last_pushed: dict[tuple[str, str, str], tuple[float, bool, str]] = {}
         try:
             while True:
                 # Snapshot subscriptions so a deck change that drops a
@@ -1729,7 +1722,7 @@ class Server:
                     for deck in self._on_screen_meter_decks():
                         for widget in self._meters_for_source(deck, name):
                             key = (name, deck.id, widget.id)
-                            if self._meter_pushed.get(key) == payload:
+                            if last_pushed.get(key) == payload:
                                 continue
                             # Only cache the payload once a session has
                             # actually received it. Without this, a pump
@@ -1743,7 +1736,7 @@ class Server:
                                 deck.id, widget, reading
                             ):
                                 continue
-                            self._meter_pushed[key] = payload
+                            last_pushed[key] = payload
                 await asyncio.sleep(0.1)
         except asyncio.CancelledError:
             return

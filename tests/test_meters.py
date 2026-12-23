@@ -375,8 +375,9 @@ async def test_stats_widget_pumps_all_its_sources(stats_deck: Path) -> None:
 
 @pytest.fixture
 def pinned_meter_decks(tmp_path: Path) -> Path:
-    """A meter-less default deck plus a ``sysmon`` deck with a cpu meter
-    and a ``memmon`` deck whose meter reuses the id ``cpu`` for memory."""
+    """A meter-less default deck, a ``sysmon`` deck with a cpu meter, a
+    ``memmon`` deck whose meter reuses the id ``cpu`` for memory, and a
+    ``sysmon2`` twin of ``sysmon`` (same widget id and source)."""
     (tmp_path / "default.yaml").write_text(
         """
 match:
@@ -409,6 +410,19 @@ widgets:
   - id: cpu
     kind: meter
     source: mem_percent
+    min: 0
+    max: 100
+"""
+    )
+    # Twin of ``sysmon``: same widget id, same source, different deck.
+    (tmp_path / "sysmon2.yaml").write_text(
+        """
+match:
+  - sysmon2
+widgets:
+  - id: cpu
+    kind: meter
+    source: cpu_percent
     min: 0
     max: 100
 """
@@ -559,6 +573,59 @@ async def test_pinned_source_unsubscribed_when_session_leaves(
                 break
             await asyncio.sleep(0.02)
         assert server._subscribed_sources == set()  # type: ignore[attr-defined]
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+async def test_twin_decks_sharing_widget_and_source_both_get_changes(
+    pinned_meter_decks: Path,
+) -> None:
+    """Two pinned decks with the same widget id on the same source each get
+    every value change: the pump's change cache is keyed per deck, so one
+    deck's push doesn't mark the other's as already sent."""
+    src = _CpuSource(initial=42.0)
+    server, test_server = await _start_pump_server(pinned_meter_decks, src)
+    try:
+        async with ws_connected_no_auth(test_server.port) as a, \
+                ws_connected_no_auth(test_server.port) as b:
+            await asyncio.wait_for(a.recv(), timeout=2)
+            await asyncio.wait_for(b.recv(), timeout=2)
+            await _pin_ws(a, "sysmon")
+            await _pin_ws(b, "sysmon2")
+            await asyncio.gather(
+                _widget_updates(a, window=0.5), _widget_updates(b, window=0.5)
+            )
+            src.value = 77.0
+            a_updates, b_updates = await asyncio.gather(
+                _widget_updates(a, window=0.8), _widget_updates(b, window=0.8)
+            )
+        assert [u["value"] for u in a_updates] == [pytest.approx(77.0)]
+        assert [u["value"] for u in b_updates] == [pytest.approx(77.0)]
+    finally:
+        await server.stop()
+        await test_server.close()
+
+
+async def test_view_pin_meter_is_pumped_and_unpin_stops_polling(
+    pinned_meter_decks: Path,
+) -> None:
+    """The chrome view pin (``select_view``, issue #50) gets its meter
+    pushed, and ``clear_view`` back to a meter-less deck stops polling while
+    the socket stays open."""
+    server, test_server = await _start_pump_server(
+        pinned_meter_decks, _CpuSource(initial=42.0)
+    )
+    try:
+        async with ws_connected_no_auth(test_server.port) as ws:
+            await asyncio.wait_for(ws.recv(), timeout=2)
+            await ws.send(json.dumps({"type": "select_view", "view": "sysmon"}))
+            updates = await _widget_updates(ws, window=1.0)
+            assert [u["id"] for u in updates][:1] == ["cpu"]
+            assert server._subscribed_sources == {"cpu_percent"}  # type: ignore[attr-defined]
+            await ws.send(json.dumps({"type": "clear_view"}))
+            await _widget_updates(ws, window=0.3)
+            assert server._subscribed_sources == set()  # type: ignore[attr-defined]
     finally:
         await server.stop()
         await test_server.close()
