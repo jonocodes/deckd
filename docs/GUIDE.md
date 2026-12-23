@@ -129,7 +129,7 @@ What works / doesn't on macOS:
 | capability                         | macOS                                                                                   |
 | ---------------------------------- | --------------------------------------------------------------------------------------- |
 | focus detection                    | yes (osascript + System Events)                                                         |
-| running-window enumeration         | yes (Quartz `CGWindowList`, front-to-back order) — app names only, see TCC below         |
+| running-window enumeration         | yes (Quartz `CGWindowList`, front-to-back order) — app names only, see TCC below; system agents (the Accessibility-access prompt, notification and login UI, Control Center) are left out |
 | running-window raise              | yes (AppKit activation + Accessibility `AXRaise`)                                       |
 | `raise:` action                    | yes (AppKit app activation by name / bundle id / executable — no Accessibility needed)   |
 | running-window row → deck match  | yes (identity matching is case-insensitive, so `CGWindowList`'s `Firefox` matches the `firefox` token — #140) |
@@ -1842,7 +1842,9 @@ The platform backend advertises `watch_windows` in its
 `capabilities()`; today's GNOME Shell extension ships a
 `ListWindows()` method on the `org.deckd.Focus` interface that the
 daemon polls at ~100ms, and macOS ships the same surface via Quartz
-`CGWindowList` (#135). Backends that can't enumerate (X11, headless)
+`CGWindowList` (#135), keeping only windows whose app is a regular
+(Dock) app or a non-Apple menu-bar app, so macOS's own agents never
+show up as rows. Backends that can't enumerate (X11, headless)
 don't advertise the capability — the chrome icon stays rendered (the
 affordance is discoverable for users on a platform that ships it
 later) but tapping it shows the "running programs: unsupported on

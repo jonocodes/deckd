@@ -23,7 +23,7 @@ this table exists to make drift between backends visible at a glance.
 | Capability | GNOME (Wayland) | KDE Plasma (Wayland) | X11 (generic) | macOS |
 |---|---|---|---|---|
 | Focus detection (`watch_active_app`) | ✓ GNOME Shell extension over `org.deckd.Focus` | ✓ KWin script pushes into daemon-owned cache (#31) | ✓ `xdotool` poll | ✓ `osascript` + System Events |
-| Window enumeration (`watch_windows`) | ✓ extension `ListWindows` | ✓ KWin script pushes `UpdateWindowList` → daemon `ListWindows` (#133) | ✗ | ✓ Quartz `CGWindowList` — on-screen windows only (none minimised or on another Space), topmost-first stacking order, no `pid`; rows label by app name (titles need Screen Recording) |
+| Window enumeration (`watch_windows`) | ✓ extension `ListWindows` | ✓ KWin script pushes `UpdateWindowList` → daemon `ListWindows` (#133) | ✗ | ✓ Quartz `CGWindowList` — on-screen windows only (none minimised or on another Space), topmost-first stacking order, carries the owner `pid`; system agent windows (TCC prompts, Control Center, …) are filtered out; rows label by app name (titles need Screen Recording) |
 | Raise window (`raise_window`) | ✓ extension `RaiseWindow` (#127) | ✓ daemon enqueues → KWin script `QTimer`-polls `DrainPendingRaises`, sets `workspace.activeWindow` (#133) | ✗ | ✓ AppKit + Accessibility (AX half needs the grant) |
 | Window row → deck match (icon / display name) | ✓ `wm_class` matches the deck token | ✓ `resourceClass` → `wm_class`, `desktopFileName` → `sandboxed_app_id` (#133) | n/a | ✓ identity matching is case-insensitive (#140), so `CGWindowList`'s `Firefox` matches the `firefox` token |
 | Raise app (`raise_app`, the `raise:` action) | ✓ extension `RaiseApp` (#137) | ✓ daemon matches identity in its cached list, enqueues the winner (#133) | ✗ | ✓ matches localized name / bundle id / executable among regular apps, `NSRunningApplication` activate — no Accessibility needed; whole app comes forward, not a specific window |
@@ -196,11 +196,13 @@ so KDE could honestly re-advertise them.
   up the `firefox` deck's icon and `display_name`. The trade-off: two decks
   whose tokens differ only in case now collide.
 
-  **Enumeration differs from Linux in three ways.** macOS lists on-screen
+  **Enumeration differs from Linux in two ways.** macOS lists on-screen
   windows only, so minimised windows and windows on another Space are
   missing. The order is topmost-first stacking order, like KDE; GNOME
-  orders by most recent use (3f3718a). And rows carry no `pid`, where
-  GNOME and KDE rows do (68862bb).
+  orders by most recent use (3f3718a). Rows carry the owner `pid` like
+  GNOME and KDE (68862bb). Windows owned by background-only apps or by
+  Accessory apps that ship with macOS (the TCC prompt
+  `universalAccessAuthWarn`, Control Center, …) are filtered out.
 
   **`text:` on macOS.** Simulate mode runs one `osascript keystroke` per
   character. Paste mode writes the text with `pbcopy` (saving the old
