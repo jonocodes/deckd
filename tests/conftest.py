@@ -151,6 +151,9 @@ class FakeDbusBus:
     def disconnect(self) -> None:
         self.disconnected = True
 
+    async def introspect(self, bus_name: str, path: str) -> Any:
+        raise RuntimeError("fake bus has no introspection data")
+
     async def call(self, message: Any) -> Any:
         if self._error is not None:
             raise self._error
