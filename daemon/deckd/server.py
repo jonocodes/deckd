@@ -1860,7 +1860,6 @@ class Server:
         # Only the protocol's validated command set is accepted, so a caller
         # can't invoke an arbitrary D-Bus method.
         if not self._http_authorized(req):
-            self.metrics.http_auth_failures_total += 1
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
         if self.mpris is None:
             return web.json_response({"ok": False, "error": "no MPRIS backend"}, status=503)
