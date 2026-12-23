@@ -1,24 +1,13 @@
-"""A track's length survives a seek that makes the player forget it (#243).
+"""A track's length survives a seek that makes the player forget it.
 
-Reproduced on the live session bus, Firefox + YouTube (2026-12-16). After
-any seek (``SetPosition``, ``Seek``, or YouTube's own progress bar):
+Firefox + YouTube, after any seek: ``Seeked(x)`` carries the correct µs
+position, then ~30 ms later ``Metadata`` for the same track arrives without
+``mpris:length``, and ``Get(Position)`` answers 0 until a pause / play.
+Firefox's ``mpris:trackid`` is constant across tracks, so "same track" means
+trackid *and* title *and* url.
 
-1. Firefox emits ``Seeked(x)`` with the *correct* µs position;
-2. ~30 ms later it emits ``PropertiesChanged`` ``Metadata`` for the *same*
-   track (same ``mpris:trackid``, ``xesam:title`` and ``xesam:url``) with
-   ``mpris:length`` removed;
-3. from then on ``Get(Position)`` answers 0, while ``PlaybackStatus`` stays
-   ``Playing`` and ``Rate`` stays 1;
-4. a pause / play brings the length and the position back.
-
-Firefox's ``mpris:trackid`` is the constant ``/org/mpris/MediaPlayer2/firefox``
-for every track, so "same track" means trackid *and* title *and* url.
-
-The rule under test is generic (no Firefox special case): for the same
-track, a ``Metadata`` update without a usable length keeps the last known
-one, and while it is carried a ``Position`` of 0 is "unknown" — the last
-good anchor keeps extrapolating. A different track, or a real length, ends
-it. A live stream (never had a length) stays live.
+The rule is generic: for the same track, a length-less ``Metadata`` keeps the
+last known length, and while it is carried a ``Position`` of 0 is unknown.
 """
 from __future__ import annotations
 
@@ -96,9 +85,7 @@ async def _backend(
 async def _replay_firefox_seek(
     backend: DbusMprisBackend, bus: FakeDbusBus, clock: FakeClock
 ) -> None:
-    """Steps 1-3 of the live reproduction: ``Seeked`` with the right µs,
-    then ``Metadata`` for the same track without ``mpris:length``, after
-    which ``Position`` reads 0."""
+    """The live Firefox reproduction, up to ``Position`` reading 0."""
     clock.advance(1.0)
     bus.emit_seeked(BUS, [SEEKED_US])
     clock.advance(0.03)
@@ -208,9 +195,8 @@ async def test_a_live_stream_that_never_had_a_length_stays_live() -> None:
 async def test_skip_after_the_length_is_lost_plans_set_position(
     command: str, offset_s: float
 ) -> None:
-    """±10 s plans an absolute ``SetPosition`` from the carried length and
-    the extrapolated position — not ``Seek(offset)``, which YouTube steps
-    5 s × speed (#224) — even though the probe reads no length and 0."""
+    """Not ``Seek(offset)``, which YouTube steps 5 s × speed, even though
+    the probe reads no length and 0."""
     clock = FakeClock()
     backend, bus = await _backend(PLAYING, clock)
     await _replay_firefox_seek(backend, bus, clock)
@@ -263,8 +249,7 @@ async def test_a_skip_probe_that_shows_a_new_track_does_not_use_the_old_length()
 
 @requires_dbus
 async def test_the_player_sending_a_length_again_resumes_normal_behaviour() -> None:
-    """Step 4: a pause / play makes YouTube resend its position state; the
-    length comes back and Position reads true again, including 0."""
+    """A pause / play makes YouTube resend its position state."""
     clock = FakeClock()
     backend, bus = await _backend(PLAYING, clock)
     await _replay_firefox_seek(backend, bus, clock)
@@ -316,11 +301,6 @@ async def test_a_player_that_leaves_forgets_the_carried_length() -> None:
     assert ROW not in backend._track_lengths
 
 
-# ---------------------------------------------------------------------------
-# The pure rule
-# ---------------------------------------------------------------------------
-
-
 def test_track_length_rule() -> None:
     first = _TrackLength.observe(None, TRACK)
     assert (first.length_us, first.carried) == (3_600_000_000, False)
@@ -360,11 +340,6 @@ def test_an_unidentifiable_track_never_carries(metadata: dict[str, Any]) -> None
     first = _TrackLength.observe(None, {**metadata, "mpris:length": 90_000_000})
     dropped = _TrackLength.observe(first, metadata, after_seek=True)
     assert (dropped.length_us, dropped.carried) == (None, False)
-
-
-# ---------------------------------------------------------------------------
-# Review follow-ups (PR #246)
-# ---------------------------------------------------------------------------
 
 
 async def _carrying(clock: FakeClock) -> tuple[DbusMprisBackend, FakeDbusBus]:

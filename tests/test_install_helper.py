@@ -1,12 +1,6 @@
-"""Sandbox tests for packaging/linux/install-system-integration.sh (issue #168).
-
-The helper is a root script, so these run it with ``DECKD_HELPER_TEST_ROOT``:
-system paths (/etc/udev, /var/lib/deckd) and the user's home live under a temp
-dir, nothing is chown'd, and the system commands it calls (systemctl, udevadm,
-gnome-extensions, usermod, gpasswd) are stubs on PATH that record their
-arguments. What's left is the helper's own logic: which files it writes, what
-they say, what it records, and that uninstall undoes exactly that.
-"""
+"""The helper is a root script, so it runs under ``DECKD_HELPER_TEST_ROOT``: system
+paths and the user's home live in a temp dir and the system commands it calls
+are stubs that record their arguments."""
 from __future__ import annotations
 
 import getpass
@@ -111,7 +105,7 @@ def _integration(dest: Path) -> None:
 
 
 def make_tree(base: Path, version: str = "1.0") -> Path:
-    """An extracted tarball, laid out like `just build-linux-tarball` makes it."""
+    """Laid out like `just build-linux-tarball` makes it."""
     tree = base / f"deckd-{version}-x86_64"
     (tree / "bin" / "_internal").mkdir(parents=True)
     launcher = tree / "bin" / "deckd"
@@ -126,9 +120,6 @@ def make_tree(base: Path, version: str = "1.0") -> Path:
 @pytest.fixture
 def sb(tmp_path: Path) -> Sandbox:
     return Sandbox(tmp_path)
-
-
-# --- tarball ----------------------------------------------------------------
 
 
 def test_tarball_install_from_its_own_directory(sb: Sandbox) -> None:
@@ -226,9 +217,6 @@ def test_rejects_a_directory_that_is_not_a_tree(sb: Sandbox) -> None:
     assert "not a deckd tree" in proc.stderr
 
 
-# --- AppImage ---------------------------------------------------------------
-
-
 def _appimage(sb: Sandbox) -> tuple[Path, Path]:
     app = sb.base / "deckd-1.0-x86_64.AppImage"
     app.write_text("#!/bin/sh\n")
@@ -267,9 +255,6 @@ def test_switching_tarball_to_appimage_drops_the_service(sb: Sandbox) -> None:
     assert not sb.wants.is_symlink()
     assert sb.autostart.is_file()
     assert "service=0" in sb.state.read_text()
-
-
-# --- guard ------------------------------------------------------------------
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="running as root")

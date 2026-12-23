@@ -1,9 +1,5 @@
-"""App-state mirroring (ADR-0015): deck schema, face resolution, the watcher
-loop against a fake accessibility source, and the WebSocket wire end to end.
-
-The real AT-SPI source is exercised by ``scripts/probe_app_state.py`` against
-a live app; everything here runs without a desktop.
-"""
+"""The real AT-SPI source is exercised by ``scripts/probe_app_state.py``;
+everything here runs without a desktop."""
 from __future__ import annotations
 
 import asyncio
@@ -62,9 +58,6 @@ def _deck(tmp_path: Path) -> Deck:
     return load_deck(path)
 
 
-# -- schema -------------------------------------------------------------------
-
-
 def test_button_takes_control_and_variants() -> None:
     w = Widget.model_validate(PAINT)
     assert w.control == "Paintbrush Tool*"
@@ -85,9 +78,6 @@ def test_button_takes_control_and_variants() -> None:
 def test_bad_control_config_is_rejected(widget: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         Widget.model_validate(widget)
-
-
-# -- face resolution ----------------------------------------------------------
 
 
 def test_default_face_active() -> None:
@@ -154,9 +144,6 @@ def test_shipped_gimp_deck_follows_the_toolbox() -> None:
     rect = next(w for w in deck.widgets if w.id == "rect-select")
     assert rect.variants and rect.variants[faces["rect-select"].face - 1].label == "Ellipse"
     assert faces["move"] == FaceState(0, False)
-
-
-# -- watcher ------------------------------------------------------------------
 
 
 class FakeSource:
@@ -338,9 +325,6 @@ def test_watcher_without_a_source_is_disabled() -> None:
     watcher = AppStateWatcher(None, on_change)
     assert watcher.enabled is False
     assert watcher.start() is None
-
-
-# -- server + wire ------------------------------------------------------------
 
 
 async def _recv_type(ws, kind: str, timeout: float = 2.0) -> dict:

@@ -1,4 +1,3 @@
-"""Unit tests for the VLC HTTP media backend command building."""
 from __future__ import annotations
 
 import sys
@@ -19,8 +18,6 @@ from deckd.media import (
 
 
 class _CapturingBackend(VlcHttpBackend):
-    """VlcHttpBackend that records requested paths instead of doing HTTP."""
-
     def __init__(self) -> None:
         super().__init__()
         self.paths: list[str] = []
@@ -32,11 +29,6 @@ class _CapturingBackend(VlcHttpBackend):
 
 @pytest.mark.asyncio
 async def test_seek_builds_absolute_seconds_request() -> None:
-    """A seek must hit VLC's ``command=seek`` with an absolute second value.
-
-    Regression for #45: seek was unhandled and raised, which tore down the
-    websocket session and bounced the client's position slider back to 0.
-    """
     backend = _CapturingBackend()
     await backend.command("seek", 137.6)
     assert backend.paths == ["/requests/status.json?command=seek&val=138"]
@@ -68,7 +60,6 @@ async def test_unsupported_command_raises() -> None:
 
 
 def test_art_token_stable_and_absent() -> None:
-    # Same art url -> same token; different url -> different; none -> None.
     a = _art_token("file:///home/u/.cache/vlc/art/one.jpg")
     assert a and a == _art_token("file:///home/u/.cache/vlc/art/one.jpg")
     assert a != _art_token("file:///home/u/.cache/vlc/art/two.jpg")
@@ -77,9 +68,6 @@ def test_art_token_stable_and_absent() -> None:
 
 
 class _ArtBackend(VlcHttpBackend):
-    """Backend whose read() sees a status payload carrying art, and whose art
-    fetch returns fixed bytes — no real HTTP."""
-
     def _request(self, path: str) -> dict:  # type: ignore[override]
         return {
             "state": "playing",
@@ -108,9 +96,6 @@ async def test_art_returns_none_when_fetch_fails() -> None:
             raise OSError("connection refused")
 
     assert await _Failing().art() is None
-
-
-# --- online (iTunes) art resolution -----------------------------------------
 
 
 def _state(**kw: object) -> MediaState:
@@ -168,7 +153,7 @@ async def test_itunes_resolver_caches_misses() -> None:
     resolver = _FakeResolver(results=[], image=("image/jpeg", b""))
     assert await resolver.resolve(_state()) is None
     assert await resolver.resolve(_state()) is None
-    assert len(resolver.searches) == 1  # miss cached, not retried
+    assert len(resolver.searches) == 1
 
 
 @pytest.mark.asyncio

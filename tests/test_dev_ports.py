@@ -1,11 +1,5 @@
-"""Dev tooling defaults stay off the port an installed deckd uses.
-
-An installed deckd — the NixOS/home-manager service, the macOS app, the Linux
-tarball — listens on :8765. Dev daemons from a checkout default to :8865 so a
-machine can run both without the checkout getting renumbered or `just dev`
-failing on address-in-use. Every place that hard-codes the dev default has to
-agree, which is what this pins.
-"""
+"""Installed deckd listens on :8765; dev daemons default to :8865 so a machine can
+run both. Every place that hard-codes the dev default has to agree."""
 from __future__ import annotations
 
 import re

@@ -1,11 +1,3 @@
-"""HTTP write API tests for ``PUT /decks/{id}`` (save) and ``POST /decks``
-(create) — issue #99, mirroring the #94 PUT contract.
-
-Black-box at the aiohttp boundary (seam S4): auth gate, structured sanitized
-``400``s, ``404`` unknown id, ``409`` rename / collision, and the ``200``
-canonical re-read echo. A final test exercises the ``watchfiles`` watcher so
-an editor save round-trips into the live deck store.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -60,11 +52,6 @@ async def _serve(tmp_path: Path, *, password: str | None = None):
     return server, ts
 
 
-# ---------------------------------------------------------------------------
-# PUT /decks/{id} — save
-# ---------------------------------------------------------------------------
-
-
 async def test_put_save_canonical_re_read(tmp_path: Path) -> None:
     server, ts = await _serve(tmp_path)
     port = ts.port
@@ -81,11 +68,9 @@ async def test_put_save_canonical_re_read(tmp_path: Path) -> None:
         assert body["deck"]["match"] == ["firefox"]
         assert body["deck"]["widgets"][0]["label"] == "Backward"
 
-        # Comment preserved through the reconcile-and-write round-trip.
         text = (tmp_path / "firefox.yaml").read_text()
         assert "# firefox deck — browser nav" in text
-        # The live store reloaded the edit (the watcher does this in
-        # production; here we drive the same reload the watcher would).
+        # Stands in for the watcher.
         server.reload_decks()
         assert server.decks["firefox"].widgets[0].label == "Backward"
     finally:
@@ -94,8 +79,7 @@ async def test_put_save_canonical_re_read(tmp_path: Path) -> None:
 
 
 async def test_put_save_adds_and_removes_extra_match_patterns(tmp_path: Path) -> None:
-    """The editor's pattern list: ``match[0]`` stays (it is the id), the
-    rest is a full replace. An added ``title:`` pattern takes effect."""
+    """``match[0]`` is the id and stays; the rest is a full replace."""
     from deckd.decks import resolve_deck
     from deckd.platform import AppInfo
 
@@ -148,7 +132,6 @@ async def test_put_save_409_when_match0_renames(tmp_path: Path) -> None:
                 json={"match": ["chrome"], "widgets": []},
             ) as r:
                 assert r.status == 409
-        # The original file is untouched on a rejected save.
         assert (tmp_path / "firefox.yaml").read_text() == _firefox_yaml()
         assert (tmp_path / "chrome.yaml").exists() is False
     finally:
@@ -177,7 +160,7 @@ async def test_put_save_400_sanitized_validation_errors(tmp_path: Path) -> None:
         assert body["error"] == "validation failed"
         assert isinstance(body["details"], list)
         assert body["details"]
-        # Sanitization: only loc/msg/type, never the offending payload.
+        # Never echo the offending payload.
         detail = body["details"][0]
         assert set(detail.keys()) == {"loc", "msg", "type"}
         assert "duplicate widget id" in detail["msg"]
@@ -239,11 +222,6 @@ async def test_put_save_200_with_auth_header(tmp_path: Path) -> None:
         await server.scroll.close()
 
 
-# ---------------------------------------------------------------------------
-# POST /decks — create
-# ---------------------------------------------------------------------------
-
-
 def _slack_snapshot(label: str = "Snooze") -> dict:
     return {
         "match": ["Slack"],
@@ -264,14 +242,12 @@ async def test_post_create_writes_new_file_canonical(tmp_path: Path) -> None:
                 assert r.status == 200
                 body = await r.json()
         assert body["ok"] is True
-        # Filename derived from slugified match[0] (Slack -> slack.yaml);
-        # canonical id = match[0] verbatim.
+        # The filename is slugified; the id is match[0] verbatim.
         assert body["deck"]["id"] == "Slack"
         assert body["deck"]["match"] == ["Slack"]
         on_disk = (tmp_path / "slack.yaml").read_text()
         assert "match:" in on_disk
         assert "- Slack" in on_disk
-        # No stored id key — it's derived from match[0] on re-read.
         assert "\nid:" not in on_disk
     finally:
         await ts.close()
@@ -291,7 +267,6 @@ async def test_post_create_409_on_existing_id(tmp_path: Path) -> None:
                 body = await r.json()
         assert body["ok"] is False
         assert "already exists" in body["error"]
-        # Rejected create must not write or clobber a file.
         assert (tmp_path / "firefox.yaml").read_text() == _firefox_yaml()
     finally:
         await ts.close()
@@ -299,9 +274,7 @@ async def test_post_create_409_on_existing_id(tmp_path: Path) -> None:
 
 
 async def test_post_create_409_on_slug_collision_different_case(tmp_path: Path) -> None:
-    # Existing id `Slack` (from a prior create) and a new `slack` slugify to the
-    # same filename — the file-existence check catches it even though the ids
-    # differ.
+    # The ids differ but slugify to the same filename.
     server, ts = await _serve(tmp_path)
     port = ts.port
     try:
@@ -309,7 +282,7 @@ async def test_post_create_409_on_slug_collision_different_case(tmp_path: Path) 
             async with http.post(
                 f"http://127.0.0.1:{port}/decks", json=_slack_snapshot()
             ) as r:
-                assert r.status == 200  # first create ok
+                assert r.status == 200
             async with http.post(
                 f"http://127.0.0.1:{port}/decks",
                 json={
@@ -334,8 +307,6 @@ async def test_post_create_400_empty_match(tmp_path: Path) -> None:
             ) as r:
                 assert r.status == 400
                 body = await r.json()
-        # Mirrors PUT's sanitized structured 400 (issue #88): a derivation
-        # failure rides the same {ok, error, details} envelope.
         assert body["ok"] is False
         assert body["error"] == "validation failed"
         assert set(body["details"][0].keys()) == {"loc", "msg", "type"}
@@ -393,7 +364,6 @@ async def test_post_create_401_when_auth_configured(tmp_path: Path) -> None:
                 f"http://127.0.0.1:{port}/decks", json=_slack_snapshot()
             ) as r:
                 assert r.status == 401
-        # Auth'd create still succeeds with the header.
         async with aiohttp.ClientSession() as http:
             async with http.post(
                 f"http://127.0.0.1:{port}/decks",
@@ -407,7 +377,6 @@ async def test_post_create_401_when_auth_configured(tmp_path: Path) -> None:
 
 
 async def test_post_create_reloads_via_watchfiles(tmp_path: Path) -> None:
-    """A save round-trips through the watchfiles watcher into the live store."""
     server, ts = await _serve(tmp_path)
     port = ts.port
     server.start_decks_watcher()
@@ -417,7 +386,6 @@ async def test_post_create_reloads_via_watchfiles(tmp_path: Path) -> None:
                 f"http://127.0.0.1:{port}/decks", json=_slack_snapshot()
             ) as r:
                 assert r.status == 200
-        # The watcher reloads asynchronously; poll for at most a couple seconds.
         for _ in range(40):
             if "Slack" in server.decks:
                 break

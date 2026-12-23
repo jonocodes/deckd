@@ -1,14 +1,3 @@
-"""Issue #64: reconnect, locked, and error feedback that explains and recovers.
-
-The client-facing half of these states lives in the React app; these tests
-cover the daemon seam that has to *supply the facts* the client explains:
-
-* a failed deck reload now carries the deck name and offending widget so
-  the error surface can name them (instead of pasting a pydantic dump);
-* a failed media command — MPRIS player gone / method rejected, or the VLC
-  HTTP call failing — is reported to the requesting session as a
-  ``media_error`` frame naming the player, rather than vanishing into a log.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -25,16 +14,10 @@ from deckd.mpris import FakeMprisBackend, MprisCommandError
 
 
 async def _recv_type(ws, wanted: str, timeout: float = 2.0) -> dict:
-    """Read frames until one of ``wanted`` type arrives (or time out)."""
     while True:
         frame = json.loads(await asyncio.wait_for(ws.recv(), timeout))
         if frame.get("type") == wanted:
             return frame
-
-
-# ---------------------------------------------------------------------------
-# Deck reload error: structured deck / widget names on the wire
-# ---------------------------------------------------------------------------
 
 
 _GOOD = """
@@ -80,14 +63,7 @@ async def test_deck_reload_error_carries_deck_and_widget(tmp_path: Path) -> None
         await test_server.close()
 
 
-# ---------------------------------------------------------------------------
-# Media errors: MPRIS player gone / command rejected
-# ---------------------------------------------------------------------------
-
-
 class _RaisingMpris(FakeMprisBackend):
-    """FakeMprisBackend whose commands always fail with a given error."""
-
     def __init__(self, states: dict[str, MediaState], error: MprisCommandError) -> None:
         super().__init__(states)
         self._error = error
@@ -137,8 +113,6 @@ widgets:
 
 
 async def test_mpris_http_command_reports_missing_player(tmp_path: Path) -> None:
-    """The authenticated HTTP command endpoint mirrors the WS feedback:
-    a vanished row is a structured 404, not a silent 200 (issue #64)."""
     (tmp_path / "default.yaml").write_text(
         """
 match: [default]

@@ -1,10 +1,3 @@
-"""Unit tests for the diagnostics module (issue #70/71/72/73).
-
-Covers the wire-format renderers, ring-buffer semantics, the
-``build_*_snapshot`` helpers, and the JSON-logging formatter. Server-
-integration tests live in ``test_diag_endpoints.py`` /
-``test_event_stream.py``.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -28,16 +21,9 @@ from deckd.logging_setup import JsonFormatter, setup_logging
 from deckd.media import MediaState
 
 
-# ---------------------------------------------------------------------------
-# Metrics
-# ---------------------------------------------------------------------------
-
-
 def test_metrics_render_minimal() -> None:
     m = Metrics()
     out = m.render()
-    # Sanity-check the format shape: every metric has a # HELP /
-    # # TYPE preamble and at least one sample line.
     assert "# HELP deckd_up" in out
     assert "# TYPE deckd_up gauge" in out
     assert "deckd_up 1" in out
@@ -87,16 +73,10 @@ def test_metrics_dbcall_histogram_buckets() -> None:
 
 
 def test_metrics_label_value_escaping() -> None:
-    """Quotes / backslashes in label values are escaped per the text-format spec."""
     m = Metrics()
     m.record_action('weird"action\\name', "ok")
     out = m.render()
     assert 'primitive="weird\\"action\\\\name"' in out
-
-
-# ---------------------------------------------------------------------------
-# Ring buffers
-# ---------------------------------------------------------------------------
 
 
 def test_recent_actions_ring_overflow_drops_oldest() -> None:
@@ -116,7 +96,6 @@ def test_recent_actions_ring_overflow_drops_oldest() -> None:
     snap = buf.snapshot()
     assert len(snap) == 3
     assert [r.widget_id for r in snap] == ["w2", "w3", "w4"]
-    # Limit shrinks without breaking the cap.
     snap = buf.snapshot(limit=2)
     assert [r.widget_id for r in snap] == ["w3", "w4"]
 
@@ -147,13 +126,7 @@ def test_mpris_events_ring_overflow() -> None:
     assert [r.kind for r in snap] == ["player_added", "player_removed"]
 
 
-# ---------------------------------------------------------------------------
-# Snapshot builders
-# ---------------------------------------------------------------------------
-
-
 def test_build_decks_snapshot_hides_action_bodies() -> None:
-    """``/decks`` widgets report ``has_action`` but never the action payload."""
     from deckd.decks import Action, Deck, Widget
 
     deck = Deck(
@@ -192,12 +165,7 @@ def test_build_decks_snapshot_hides_action_bodies() -> None:
 
 
 def test_build_decks_snapshot_omits_unset_widget_fields() -> None:
-    """The widget summary uses ``exclude_defaults=True`` so optional fields
-    the author never set (``label``, ``icon``, ``color``, ``size``,
-    ``source``, ``min``, ``max``, ``metrics``) are not materialised. This
-    is what makes the editor's opaque pass-through round-trip truly
-    faithful — a bare button or a labelled button both round-trip
-    cleanly without editor-save noise (#103 done-when)."""
+    """Materialised defaults would show up as noise in every editor save."""
     from deckd.decks import Action, Deck, Widget
 
     deck = Deck(
@@ -260,12 +228,8 @@ def test_build_decks_snapshot_omits_unset_widget_fields() -> None:
 
 
 def test_build_decks_snapshot_full_omits_unset_action_defaults() -> None:
-    """Full dump uses ``model_dump(exclude_unset=True)`` so an authored
-    action like ``shell: xdg-open ...`` echoes only ``shell`` — not the
-    ``Action`` model's ``restore_clipboard`` / ``restore_clipboard_delay_ms``
-    defaults. Otherwise every editor save materialises defaults into the
-    human-owned YAML, violating #85 round-trip fidelity (#103 done-when:
-    unrendered fields survive a save untouched)."""
+    """Otherwise every editor save would write model defaults into the
+    human-owned YAML."""
     from deckd.decks import Action, Deck, Widget
 
     deck = Deck(
@@ -297,8 +261,6 @@ def test_build_decks_snapshot_full_omits_unset_action_defaults() -> None:
 
 
 def test_build_decks_snapshot_full_omits_unset_macro_default() -> None:
-    """A macro authored with only ``steps`` echoes only ``steps`` — the
-    ``continue_on_error: false`` default is not materialised."""
     from deckd.decks import Deck, Macro, MacroStep, Widget
 
     deck = Deck(
@@ -328,8 +290,6 @@ def test_build_decks_snapshot_full_omits_unset_macro_default() -> None:
 
 
 def test_build_decks_snapshot_full_preserves_authored_default() -> None:
-    """When the author DID set a default-valued field, ``exclude_unset``
-    keeps it — the round-trip preserves intentional configuration."""
     from deckd.decks import Action, Deck, Widget
 
     deck = Deck(
@@ -395,12 +355,11 @@ def test_build_mpris_players_snapshot_redacts_art_url() -> None:
     snap = asyncio.run(build_mpris_players_snapshot(FakeBackend()))
     assert snap["available"] is True
     assert {p["row_id"] for p in snap["players"]} == {"vlc", "spotify"}
-    # Per-row capability / playback / identity fields populated.
     by_row = {p["row_id"]: p for p in snap["players"]}
     assert by_row["vlc"]["has_art"] is True
     assert by_row["vlc"]["can_go_next"] is True
     assert by_row["vlc"]["can_go_previous"] is False
-    # The control flags ride along too (#232); ``None`` is unknown.
+    # ``None`` means unknown.
     assert by_row["vlc"]["can_control"] is False
     assert by_row["vlc"]["can_play"] is True
     assert by_row["vlc"]["can_pause"] is None
@@ -416,7 +375,6 @@ def test_build_mpris_players_snapshot_redacts_art_url() -> None:
 
 
 def test_build_diag_snapshot_omits_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The snapshot must never echo the shared password even by accident."""
 
     class _FakeServer:
         host = "127.0.0.1"
@@ -462,9 +420,7 @@ def test_build_diag_snapshot_omits_secrets(monkeypatch: pytest.MonkeyPatch) -> N
 def _focus_diag(
     *, backend: object | None, task_alive: bool | None, started_ok: bool | None
 ) -> dict:
-    """Build a ``/diag`` focus block against a minimal fake server.
-
-    ``task_alive`` None means the watcher task was never created."""
+    """``task_alive`` None means the watcher task was never created."""
 
     class _FakeServer:
         host = "127.0.0.1"
@@ -513,8 +469,7 @@ class _Backend:
 
 
 def test_diag_focus_unhealthy_when_watcher_task_died() -> None:
-    """Regression: a dead focus task used to leave ``started_ok: true``
-    as the only focus signal, hiding that context switching had stopped."""
+    """``started_ok`` alone would hide that context switching had stopped."""
     focus = _focus_diag(backend=_Backend(), task_alive=False, started_ok=True)
     assert focus["healthy"] is False
 
@@ -542,11 +497,6 @@ def test_diag_focus_health_is_null_when_focus_disabled() -> None:
     """``--no-focus``: there is nothing to be unhealthy."""
     focus = _focus_diag(backend=None, task_alive=None, started_ok=None)
     assert focus["healthy"] is None
-
-
-# ---------------------------------------------------------------------------
-# JSON logging formatter
-# ---------------------------------------------------------------------------
 
 
 def test_json_formatter_emits_one_object_per_record() -> None:
@@ -597,7 +547,6 @@ def test_setup_logging_installs_json_formatter() -> None:
     line = stream.getvalue().strip()
     payload = json.loads(line)
     assert payload["msg"] == "payload=42"
-    # Switch back to text and confirm we re-render the human form.
     stream = io.StringIO()
     setup_logging(level=logging.INFO, fmt="text", stream=stream)
     logging.getLogger("deckd.demo").info("payload=%d", 42)
@@ -607,17 +556,11 @@ def test_setup_logging_installs_json_formatter() -> None:
 
 
 def test_setup_logging_does_not_leak_old_handlers() -> None:
-    """Calling ``setup_logging`` twice replaces (not duplicates) handlers."""
     setup_logging(level=logging.INFO, fmt="text")
     after_first = len(logging.getLogger().handlers)
     setup_logging(level=logging.INFO, fmt="text")
     after_second = len(logging.getLogger().handlers)
     assert after_second == after_first
-
-
-# ---------------------------------------------------------------------------
-# Event bus + correlation scope
-# ---------------------------------------------------------------------------
 
 
 def test_event_bus_dispatches_to_subscribers() -> None:
@@ -658,9 +601,7 @@ def test_event_bus_subscriber_failure_does_not_kill_bus() -> None:
         bus.subscribe(working)
         await bus.emit(DiagnosticEvent(name="x", ts=0.0, data={}))
         await bus.emit(DiagnosticEvent(name="x", ts=0.0, data={}))
-        # Subscribers run as their own tasks now (fire-and-forget);
-        # yield to the loop until both emits have run before we
-        # count.
+        # Subscribers run as their own tasks; let both emits run first.
         for _ in range(20):
             if second_calls >= 2:
                 break

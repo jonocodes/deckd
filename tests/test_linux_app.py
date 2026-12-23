@@ -1,9 +1,3 @@
-"""Tests for the Linux AppImage helpers (issue #168).
-
-The AppImage build itself needs Linux tooling, but everything path/argv-shaped
-lives in ``deckd.linux_app`` and is exercised here on any host — the same
-arrangement as ``test_app.py`` for the macOS bundle.
-"""
 from __future__ import annotations
 
 import shutil
@@ -94,7 +88,6 @@ def test_build_argv_localhost_by_default(monkeypatch, tmp_path: Path) -> None:
 
 
 def _fake_appdir(tmp_path: Path) -> Path:
-    """An AppDir skeleton with the frozen launcher and integration assets."""
     appdir = tmp_path / "deckd.AppDir"
     (appdir / "usr" / "bin").mkdir(parents=True)
     exe = appdir / "usr" / "bin" / "deckd"

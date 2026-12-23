@@ -1,18 +1,6 @@
-"""Drift guard: the CI ladder and the local ladder must be the same ladder (#77).
-
-`just test-all` is documented as the one-command reproduction of CI
-(docs/ONBOARDING.md, "Verification ladder"). That promise only holds while the
-ubuntu `test` job in `.github/workflows/ci.yml` and the `test-all` recipe stay
-in lockstep: same steps, same order, same numbering. This test reads both
-sources and fails on structural drift — a step added, removed, reordered, or
-renumbered on one side only.
-
-It checks the ordered *subsystem keys* (below), not the full human-readable
-labels or the commands they run, so rewording a description doesn't trip it.
-CI's macOS / Nix / 3.12 jobs have no local twin and are deliberately out of
-scope.
-"""
-
+"""`just test-all` is documented as the local reproduction of CI, which holds only
+while ci.yml's `test` job and the recipe match step for step. Only subsystem
+keys are compared, so rewording a label doesn't trip it."""
 from __future__ import annotations
 
 import re
@@ -25,9 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 JUSTFILE = REPO_ROOT / "Justfile"
 
-# Canonical subsystem keys, in ladder order. Each must appear (as a substring)
-# in the corresponding step label on both sides. Add one here only when adding
-# the same step to both `ci.yml`'s `test` job and the `test-all` recipe.
+# Add a key only when adding the same step to both sides.
 LADDER_KEYS = [
     "pyright",
     "pytest",

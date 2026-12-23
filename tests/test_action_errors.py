@@ -1,13 +1,3 @@
-"""Action-time permission errors: toast + diagnostics (issue #196).
-
-When a key action fails because an OS permission is missing, the sink
-raises :class:`PermissionDenied`. The server must:
-
-* tell the *requesting* session (``action_error``) so the client toasts,
-* count it as ``outcome="permission_denied"`` in the ring buffer and
-  ``/metrics``,
-* re-poll health right away so the banner doesn't wait for the next tick.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -61,11 +51,6 @@ widgets:
 """
 
 
-# ---------------------------------------------------------------------------
-# Wire shape
-# ---------------------------------------------------------------------------
-
-
 def test_action_error_wire_shape() -> None:
     msg = p.ActionErrorMessage(
         type="action_error",
@@ -100,14 +85,7 @@ def test_action_error_rejects_unknown_reason() -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Server behaviour
-# ---------------------------------------------------------------------------
-
-
 class _DenyingSink:
-    """Key sink whose keystrokes are all refused by the OS."""
-
     def __init__(self, on_deny=None) -> None:
         self.calls = 0
         self._on_deny = on_deny
@@ -181,8 +159,7 @@ async def test_permission_denied_toasts_the_requesting_session(
             "issue_id": ISSUE,
             "message": MESSAGE,
         }
-        # One refused keystroke is enough: the rest of a macro / text
-        # would be refused the same way, so it stops at the first.
+        # The rest of a macro / text would be refused the same way.
         assert sink.calls == 1
         snap = server.recent_actions.snapshot()
         denied = [r for r in snap if r.outcome == "permission_denied"]

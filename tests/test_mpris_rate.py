@@ -1,19 +1,5 @@
-"""Playback speed for MPRIS rows (issue #230, epic #225).
-
-The expanded player shows speed chips (0.75x - 2x) for players whose rate
-range really allows a change. The rules under test come from the issue and
-``docs/research/mpris-capabilities.md``:
-
-* ``MinimumRate`` / ``MaximumRate`` are relayed as ``minimum_rate`` /
-  ``maximum_rate``. A missing or non-positive bound is unknown (Firefox
-  publishes neither).
-* A ``media_command`` ``rate`` for an ``mpris.*`` id writes the Player's
-  ``Rate`` property, **clamped to the player's range** and **never 0**
-  (the spec treats ``Rate = 0`` as Pause; mpv ignores it).
-* A player without a usable range (Firefox: none; Chrome: a fake 1/1;
-  Rhythmbox: a fixed 1/1) is never written to: the command is refused with
-  a non-retryable error instead of a write that errors or does nothing.
-"""
+"""Rate is never written as 0: the MPRIS spec treats ``Rate = 0`` as Pause and
+mpv ignores it."""
 from __future__ import annotations
 
 import asyncio
@@ -51,11 +37,6 @@ VLC_RANGE = {"MinimumRate": 0.032, "MaximumRate": 32.0}
 MPV_RANGE = {"MinimumRate": 0.01, "MaximumRate": 100.0}
 
 
-# ---------------------------------------------------------------------------
-# Pure mapping: GetAll / PropertiesChanged -> minimum_rate / maximum_rate
-# ---------------------------------------------------------------------------
-
-
 def test_rate_range_maps_from_getall() -> None:
     state, _ = _properties_to_state({"Rate": 1.0, **VLC_RANGE}, now=0.0)
     assert (state.minimum_rate, state.maximum_rate) == (0.032, 32.0)
@@ -83,8 +64,8 @@ def test_unusable_rate_bounds_are_unknown(value: Any) -> None:
 
 
 def test_fixed_rate_player_relays_its_one_to_one_range() -> None:
-    """Rhythmbox and Chrome publish 1/1. It is relayed as-is; the client's
-    ``MinimumRate < MaximumRate`` gate is what hides the chips."""
+    """Relayed as-is; the client's ``MinimumRate < MaximumRate`` gate hides the
+    chips."""
     state, _ = _properties_to_state({"MinimumRate": 1.0, "MaximumRate": 1.0}, now=0.0)
     assert (state.minimum_rate, state.maximum_rate) == (1.0, 1.0)
 
@@ -98,11 +79,6 @@ def test_properties_changed_updates_the_rate_range() -> None:
     # A bogus bound in a signal doesn't wipe a good one.
     kept = _apply_properties_changed(changed, {"MaximumRate": 0.0}, now=2.0)
     assert kept.maximum_rate == 4.0
-
-
-# ---------------------------------------------------------------------------
-# Pure rule: what Rate value to write
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -127,11 +103,6 @@ def test_plan_rate_write(
     minimum: float | None, maximum: float | None, requested: float, expected: float | None
 ) -> None:
     assert _plan_rate_write(minimum, maximum, requested) == expected
-
-
-# ---------------------------------------------------------------------------
-# DbusMprisBackend.send_command("rate", value)
-# ---------------------------------------------------------------------------
 
 
 def _backend(bus: FakeDbusBus) -> DbusMprisBackend:
@@ -230,8 +201,7 @@ async def test_rejected_rate_write_raises_for_feedback(
         with pytest.raises(MprisCommandError) as excinfo:
             await backend.send_command("vlc", "rate", 1.5)
     assert excinfo.value.message == "player rejected the command"
-    # The log names the D-Bus call that was really made (Properties.Set),
-    # not a non-existent Player.Set.
+    # Rate is written via Properties.Set; there is no Player.Set.
     assert f"{PROPERTIES_INTERFACE}.Set on vlc" in caplog.text
     assert f"{PLAYER_INTERFACE}.Set" not in caplog.text
 
@@ -239,8 +209,7 @@ async def test_rejected_rate_write_raises_for_feedback(
 @requires_dbus
 @pytest.mark.asyncio
 async def test_rate_command_without_a_value_is_a_noop() -> None:
-    """The wire model requires a value for ``rate``; a missing one can't
-    come from a real client, so it is dropped like an unknown command."""
+    """Can't come from a real client: the wire model requires a value."""
     bus = FakeDbusBus()
     bus.set_player_properties(BUS, {"Rate": 1.0, **VLC_RANGE})
     backend = _backend(bus)
@@ -252,19 +221,14 @@ async def test_rate_command_without_a_value_is_a_noop() -> None:
 @requires_dbus
 @pytest.mark.asyncio
 async def test_rate_write_marks_the_position_for_reread() -> None:
-    """A speed change re-times the playhead; re-read Position next tick
-    even if the player doesn't signal the new Rate."""
+    """A speed change re-times the playhead even if the player doesn't signal
+    the new Rate."""
     bus = FakeDbusBus()
     bus.set_player_properties(BUS, {"Rate": 1.0, **VLC_RANGE})
     backend = _backend(bus)
 
     await backend.send_command("vlc", "rate", 2.0)
     assert "vlc" in backend._position_dirty
-
-
-# ---------------------------------------------------------------------------
-# FakeMprisBackend: the same rule, so e2e and demo see the chip follow
-# ---------------------------------------------------------------------------
 
 
 async def test_fake_backend_applies_a_clamped_rate() -> None:
@@ -285,18 +249,11 @@ async def test_fake_backend_refuses_a_rate_without_a_range() -> None:
 
 
 async def test_fake_backend_rate_on_an_unknown_row_is_a_disappeared_player() -> None:
-    """Like the real backend: a row that isn't there is a retryable
-    "player disappeared" (404 over REST), not a "can't change speed"."""
     fake = FakeMprisBackend({})
     with pytest.raises(MprisCommandError) as excinfo:
         await fake.send_command("gone", "rate", 1.5)
     assert excinfo.value.message == "player disappeared"
     assert excinfo.value.retryable is True
-
-
-# ---------------------------------------------------------------------------
-# Wire: media_state fields, media_command over the websocket, REST
-# ---------------------------------------------------------------------------
 
 
 def test_media_state_message_carries_the_rate_range() -> None:
