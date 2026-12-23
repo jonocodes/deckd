@@ -47,7 +47,7 @@ from .mpris import (
 )
 from .mpris_art import resolve_mpris_art_async
 from .player_raise import RaisePlan, plan_player_raise
-from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, DesktopIconIndex
+from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, AppIconIndex, default_icon_index
 from .diagnostics import (
     ActionRecord,
     MprisEventRecord,
@@ -610,7 +610,7 @@ class Server:
         media_manager: MediaManager | None = None,
         mpris_backend: MprisBackend | None = None,
         mpris_art_resolver: "Callable[[str | None], Awaitable[tuple[str, bytes] | None]] | None" = None,
-        desktop_icons: DesktopIconIndex | None = None,
+        desktop_icons: AppIconIndex | None = None,
         app_state_source_factory: "Callable[[], ToggleSource] | None" = None,
     ) -> None:
         self.decks_dir = decks_dir
@@ -651,9 +651,10 @@ class Server:
             mpris_art_resolver or resolve_mpris_art_async
         )
         # ``source: desktop`` icons (issue #187): the host's installed apps,
-        # indexed lazily from its XDG data dirs. Injectable so tests point it
-        # at a fixture tree instead of the real icon theme.
-        self.desktop_icons = desktop_icons or DesktopIconIndex()
+        # indexed lazily from its XDG data dirs (Linux) or its ``.app``
+        # bundles (macOS). Injectable so tests point it at a fixture tree
+        # instead of the real icon theme.
+        self.desktop_icons = desktop_icons or default_icon_index()
         # Diagnostic surface (issue #70/71/72/73). Constructed before
         # ``_setup_routes`` so the route handlers can reference the
         # metrics / event bus / ring buffers they read from.
@@ -2629,15 +2630,16 @@ class Server:
     async def _desktop_apps(self, req: web.Request) -> web.Response:
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
-        # The (re)scan walks the XDG data dirs — tens of ms on a real host —
-        # so keep it off the event loop.
+        # The (re)scan walks the XDG data dirs / .app bundles — tens of ms on
+        # a real host — so keep it off the event loop.
         apps = await asyncio.to_thread(self.desktop_icons.apps)
         body = {"ok": True, "apps": [{"id": a.id, "name": a.name} for a in apps]}
         return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
 
     async def _desktop_app_icon(self, req: web.Request) -> web.Response:
         # The id is only ever a key into the resolver's index; an unknown or
-        # path-like id simply misses and 404s.
+        # path-like id simply misses and 404s. On macOS this may convert the
+        # app's icon to PNG on first request (sips / AppKit), hence the thread.
         path = await asyncio.to_thread(self.desktop_icons.icon_path, req.match_info["desktop_id"])
         if path is None:
             raise web.HTTPNotFound()

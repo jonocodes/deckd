@@ -370,18 +370,21 @@ Besides the bundled Lucide glyphs and Simple Icons logos, any widget or badge `i
 ```yaml
 icon:
   source: desktop
-  name: com.gexperts.Tilix   # the .desktop file's basename
+  name: com.gexperts.Tilix   # Linux: the .desktop file's basename
+# name: org.mozilla.firefox  # macOS: the app's bundle id
 ```
 
 **This is opt-in only.** deckd never swaps in a host icon by itself. The shipped decks and every default keep their bundled icons. In the deck editor, the icon picker's **Apps** tab lists installed apps so you don't need to know the id.
 
-How it resolves (ADR-0014): the daemon finds `<name>.desktop` under the XDG data dirs, then reads its `Icon=` key. It looks that up in the `hicolor` icon theme (`scalable` SVG first, then the largest PNG), then in `pixmaps/`. Besides `XDG_DATA_HOME` / `XDG_DATA_DIRS`, it always searches the Flatpak exports (`~/.local/share/flatpak/exports/share`, `/var/lib/flatpak/exports/share`) and the Nix profiles (`~/.nix-profile/share`, `/etc/profiles/per-user/$USER/share`, `/run/current-system/sw/share`). A newly installed app shows up within 30 seconds, no restart needed. The client loads the image from `GET /desktop-apps/<id>/icon`.
+How it resolves on Linux (ADR-0014): the daemon finds `<name>.desktop` under the XDG data dirs, then reads its `Icon=` key. It looks that up in the `hicolor` icon theme (`scalable` SVG first, then the largest PNG), then in `pixmaps/`. Besides `XDG_DATA_HOME` / `XDG_DATA_DIRS`, it always searches the Flatpak exports (`~/.local/share/flatpak/exports/share`, `/var/lib/flatpak/exports/share`) and the Nix profiles (`~/.nix-profile/share`, `/etc/profiles/per-user/$USER/share`, `/run/current-system/sw/share`). A newly installed app shows up within 30 seconds, no restart needed. The client loads the image from `GET /desktop-apps/<id>/icon`.
+
+How it resolves on macOS: `name` is the app's bundle id (`CFBundleIdentifier`, e.g. `org.mozilla.firefox`, `com.apple.calculator`). Find one with `osascript -e 'id of app "Firefox"'`, or just use the **Apps** tab. The daemon lists the `.app` bundles in `/Applications`, `/System/Applications` and `~/Applications`, plus one level of subfolders (`Utilities`, `Home Manager Apps`, `Chrome Apps`…), reading only each bundle's `Info.plist`. Menu-bar-only apps (`LSUIElement`) are included; bundles with no id are skipped. An icon is converted the first time it's asked for: apps with an asset catalog (`Assets.car`, most Apple apps) go through AppKit, which gives the icon Finder shows (the `.icns` beside a catalog can be a blank stub, as with Books on macOS 26); other apps' `.icns` goes through `sips`. The 256 px PNG is cached in `~/Library/Caches/deckd/app-icons/` and redone when the app's icon file changes. A newly installed app shows up within 30 seconds.
 
 Things to know:
 
-- **Portability.** A deck naming a `desktop` icon only renders it on hosts with that app installed. Elsewhere you get the usual missing-icon placeholder. macOS and Windows resolve nothing yet, so the Apps tab is empty there.
+- **Portability.** A deck naming a `desktop` icon only renders it on hosts with that app installed. Elsewhere you get the usual missing-icon placeholder. Ids are per OS and case-sensitive. A Linux desktop id and a macOS bundle id sometimes match (the Firefox Flatpak and Firefox for Mac are both `org.mozilla.firefox`) but often don't (VLC is `org.videolan.VLC` on Flathub, `org.videolan.vlc` on macOS), so a deck shared between the two may show a `desktop` icon on only one of them. Windows resolves nothing yet, so the Apps tab is empty there.
 - **Full colour.** These icons keep their own colours. They ignore the button's text colour, and in the badge they skip the themed circle. A few icons are dark (Tilix, for one) and are hard to see on the default dark button. Give that button a lighter `color` or pick a different icon.
-- **Your icon theme isn't used.** deckd shows the app's own `hicolor` icon, so a theme like Papirus that restyles your dock won't restyle deckd.
+- **Your icon theme isn't used.** deckd shows the app's own `hicolor` icon, so a theme like Papirus that restyles your dock won't restyle deckd. On macOS a custom icon you pasted onto an app in Finder isn't used either, for apps that ship an `.icns`.
 - **Demo mode.** With no daemon (`?demo=` / `?playground`), a few bundled fixture icons in `client/public/demo-app-icons/` stand in. `?demo=apps` shows them mixed with the other sources.
 
 ### Client tuning
