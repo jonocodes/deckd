@@ -129,8 +129,8 @@ All are read-only and unauthenticated unless noted.
 | `POST /mpris/<row>/command` | **Auth.** Dispatch a `play-pause` / `next` / `previous` / `seek-back` / `seek-forward` (±10 s: MPRIS `SetPosition` from the current position, else `Seek`) command to the named MPRIS row, or `rate` with a `value` (the playback speed: writes `Rate`, clamped to the player's `MinimumRate`..`MaximumRate`). Body `{"command": "…"}` or `{"command": "rate", "value": 1.5}`; `404` if the player vanished, `502` if it rejected the method or did not answer within 2 s, `422` for `rate` on a player with no usable speed range. `raise` brings the player to the front (#233): deckd's window raise when its window is open, else MPRIS `Raise` when it reports `CanRaise`; answers `{"ok": true, "via": "window" \| "mpris"}`, `409` when neither can reach it, `423` while the screen is locked. |
 | `GET /media/<widget_id>/art` | Proxy VLC album art. |
 | `GET /mpris/<row_id>/art` | Proxy MPRIS album art. |
-| `GET /desktop-apps` | **Auth.** Installed host apps with a resolvable icon (`{ok, apps: [{id, name}]}`), for the editor's icon picker (issue #187). Empty on macOS/Windows. |
-| `GET /desktop-apps/<id>/icon` | A `source: desktop` icon: the app's own SVG/PNG from the host's `hicolor` theme or `pixmaps/`. Serves only ids the resolver indexed (unknown → `404`). Sent with a sandboxing CSP + `nosniff`. |
+| `GET /desktop-apps` | **Auth.** Installed host apps with a resolvable icon (`{ok, apps: [{id, name}]}`), for the editor's icon picker (issue #187). On macOS the ids are bundle ids from installed `.app`s. Empty on Windows. |
+| `GET /desktop-apps/<id>/icon` | A `source: desktop` icon: the app's own SVG/PNG from the host's `hicolor` theme or `pixmaps/` (on macOS, a 256 px PNG converted from the app bundle's icon and cached in `~/Library/Caches/deckd/app-icons/`). Serves only ids the resolver indexed (unknown → `404`). Sent with a sandboxing CSP + `nosniff`. |
 
 ### Diagnostic workflow
 

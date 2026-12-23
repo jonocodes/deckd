@@ -129,8 +129,9 @@ What works / doesn't on macOS:
 | capability                         | macOS                                                                                   |
 | ---------------------------------- | --------------------------------------------------------------------------------------- |
 | focus detection                    | yes (osascript + System Events)                                                         |
-| running-window enumeration         | yes (Quartz `CGWindowList`, front-to-back order) — app names only, see TCC below         |
+| running-window enumeration         | yes (Quartz `CGWindowList`, front-to-back order) — app names only, see TCC below; system agents (the Accessibility-access prompt, notification and login UI, Control Center) are left out |
 | running-window raise              | yes (AppKit activation + Accessibility `AXRaise`)                                       |
+| `raise:` action                    | yes (AppKit app activation by name / bundle id / executable — no Accessibility needed)   |
 | running-window row → deck match  | yes (identity matching is case-insensitive, so `CGWindowList`'s `Firefox` matches the `firefox` token — #140) |
 | `key:` action (printable + combos) | yes (osascript `keystroke`)                                                             |
 | `key:` action (non-printable)      | partial (HID-code map covers the common ones — arrows, esc, tab, enter, F-keys)         |
@@ -370,18 +371,21 @@ Besides the bundled Lucide glyphs and Simple Icons logos, any widget or badge `i
 ```yaml
 icon:
   source: desktop
-  name: com.gexperts.Tilix   # the .desktop file's basename
+  name: com.gexperts.Tilix   # Linux: the .desktop file's basename
+# name: org.mozilla.firefox  # macOS: the app's bundle id
 ```
 
 **This is opt-in only.** deckd never swaps in a host icon by itself. The shipped decks and every default keep their bundled icons. In the deck editor, the icon picker's **Apps** tab lists installed apps so you don't need to know the id.
 
-How it resolves (ADR-0014): the daemon finds `<name>.desktop` under the XDG data dirs, then reads its `Icon=` key. It looks that up in the `hicolor` icon theme (`scalable` SVG first, then the largest PNG), then in `pixmaps/`. Besides `XDG_DATA_HOME` / `XDG_DATA_DIRS`, it always searches the Flatpak exports (`~/.local/share/flatpak/exports/share`, `/var/lib/flatpak/exports/share`) and the Nix profiles (`~/.nix-profile/share`, `/etc/profiles/per-user/$USER/share`, `/run/current-system/sw/share`). A newly installed app shows up within 30 seconds, no restart needed. The client loads the image from `GET /desktop-apps/<id>/icon`.
+How it resolves on Linux (ADR-0014): the daemon finds `<name>.desktop` under the XDG data dirs, then reads its `Icon=` key. It looks that up in the `hicolor` icon theme (`scalable` SVG first, then the largest PNG), then in `pixmaps/`. Besides `XDG_DATA_HOME` / `XDG_DATA_DIRS`, it always searches the Flatpak exports (`~/.local/share/flatpak/exports/share`, `/var/lib/flatpak/exports/share`) and the Nix profiles (`~/.nix-profile/share`, `/etc/profiles/per-user/$USER/share`, `/run/current-system/sw/share`). A newly installed app shows up within 30 seconds, no restart needed. The client loads the image from `GET /desktop-apps/<id>/icon`.
+
+How it resolves on macOS: `name` is the app's bundle id (`CFBundleIdentifier`, e.g. `org.mozilla.firefox`, `com.apple.calculator`). Find one with `osascript -e 'id of app "Firefox"'`, or just use the **Apps** tab. The daemon lists the `.app` bundles in `/Applications`, `/System/Applications` and `~/Applications`, plus one level of subfolders (`Utilities`, `Home Manager Apps`, `Chrome Apps`…), reading only each bundle's `Info.plist`. Menu-bar-only apps (`LSUIElement`) are included; bundles with no id are skipped. An icon is converted the first time it's asked for: apps with an asset catalog (`Assets.car`, most Apple apps) go through AppKit, which gives the icon Finder shows (the `.icns` beside a catalog can be a blank stub, as with Books on macOS 26); other apps' `.icns` goes through `sips`. The 256 px PNG is cached in `~/Library/Caches/deckd/app-icons/` and redone when the app's icon file changes. A newly installed app shows up within 30 seconds.
 
 Things to know:
 
-- **Portability.** A deck naming a `desktop` icon only renders it on hosts with that app installed. Elsewhere you get the usual missing-icon placeholder. macOS and Windows resolve nothing yet, so the Apps tab is empty there.
+- **Portability.** A deck naming a `desktop` icon only renders it on hosts with that app installed. Elsewhere you get the usual missing-icon placeholder. Ids are per OS and case-sensitive. A Linux desktop id and a macOS bundle id sometimes match (the Firefox Flatpak and Firefox for Mac are both `org.mozilla.firefox`) but often don't (VLC is `org.videolan.VLC` on Flathub, `org.videolan.vlc` on macOS), so a deck shared between the two may show a `desktop` icon on only one of them. Windows resolves nothing yet, so the Apps tab is empty there.
 - **Full colour.** These icons keep their own colours. They ignore the button's text colour, and in the badge they skip the themed circle. A few icons are dark (Tilix, for one) and are hard to see on the default dark button. Give that button a lighter `color` or pick a different icon.
-- **Your icon theme isn't used.** deckd shows the app's own `hicolor` icon, so a theme like Papirus that restyles your dock won't restyle deckd.
+- **Your icon theme isn't used.** deckd shows the app's own `hicolor` icon, so a theme like Papirus that restyles your dock won't restyle deckd. On macOS a custom icon you pasted onto an app in Finder isn't used either, for apps that ship an `.icns`.
 - **Demo mode.** With no daemon (`?demo=` / `?playground`), a few bundled fixture icons in `client/public/demo-app-icons/` stand in. `?demo=apps` shows them mixed with the other sources.
 
 ### Client tuning
@@ -1044,7 +1048,7 @@ A directory of YAML files in `decks/` — one per app, plus a `default.yaml` fal
 - `key: "ctrl+t"` — fire the keystroke through uinput as a single combo. Modifiers are `ctrl`, `shift`, `alt` and `super` (Cmd on macOS), plus `primary`, which sends Ctrl on Linux and Cmd on macOS, like GTK's `<Primary>`. Most apps use Ctrl on Linux for the same shortcut they put on Cmd on a Mac, so write `key: "primary+z"` and one deck works on both.
 - `dbus: "service:path org.Interface.Method arg1 arg2"` — call a D-Bus method via `dbus-fast` (the Linux-only `[dbus]` extra; on an install without it the action logs a warning and no-ops — issue #27). The bus is inferred from the interface name (`org.freedesktop.login1.*`, `systemd1.*`, `timedate1.*`, `locale1.*`, etc. → system bus; everything else → session bus). Errors are logged, not surfaced to the client. With the `service:path` prefix omitted, the daemon derives them from the first two / three segments of the interface name.
 - `applescript: tell application "Music" to playpause` — macOS's counterpart to `dbus:`: run an AppleScript with `osascript`. The script is passed as `-e` arguments, never through a shell, so its quotes need no escaping; use a YAML block string (`applescript: |`) for a multi-line script. The daemon waits up to 10 s for it, then stops it, so a hung app can't hold the press. Errors and output go to the daemon log (output at debug). The first time a script talks to an app, macOS asks whether deckd may control it; if you allow it within the 10 s window the press goes through, otherwise press again once allowed. If macOS refuses (Automation for that app is off, or a System Events `keystroke` lacks Accessibility), the phone toasts which permission is missing — turn it on under System Settings → Privacy & Security → Automation → deckd (or your terminal, from a checkout). On Linux the deck still loads and the button logs a warning and does nothing, like `dbus:` without `dbus-fast`, so one deck can carry both. Also a macro step: `type: applescript`.
-- `raise: "firefox"` — raise the most recently focused running window whose `wm_class`, GTK application id, or sandboxed application id exactly matches the identity. This is currently supported by the GNOME Shell focus extension; X11, KDE, and macOS log and ignore it. Enable the updated extension and relogin after installing it.
+- `raise: "firefox"` — bring a running app to the front. On GNOME and KDE it raises the most recently focused window whose `wm_class`, GTK application id, or sandboxed application id matches the identity (GNOME needs the updated focus extension; relogin after installing it). On macOS it activates the running app whose name, bundle id, or executable name matches, case-insensitively, with a bare name also covering a bundle id's last segment (`thunderbird`, `Thunderbird`, and `org.mozilla.thunderbird` all find Thunderbird). No Accessibility grant is needed; the whole app comes forward (not one window), a hidden app is unhidden, and an app whose windows are all minimized comes forward with none showing. X11 logs and ignores it.
 - `url: "https://…"` — open a URL in the user's default browser (`xdg-open` on Linux, `open` on macOS). Accepts `http:`, `https:`, and `file:` schemes; other schemes are rejected at load time with guidance to use `shell:` instead. The URL is passed directly to the opener binary (no shell quoting), so query strings, fragments, and percent-encoded paths survive unchanged.
 - `text: "hello world"` — inject a string into the focused window. Two modes: **simulate** (default) emits each character as a synthetic key event through the existing keyboard injection path; **paste** (`text_mode: paste`) writes the string to the clipboard, emits `primary+v` (Ctrl+V, or Cmd+V on macOS), and restores the previous clipboard contents after one second (set `restore_clipboard: false` to skip restoration). When a string contains characters not mappable to keycodes (multi-byte emoji, control chars) and the mode isn't explicitly forced to `simulate`, it automatically falls back to paste with a warning.
 
@@ -1355,9 +1359,14 @@ A fresh session receives a snapshot frame on connect (right after
 the deck + per-row `media_state` frames), so a phone that joins
 while a track is already playing tints immediately rather than
 waiting for the next boundary transition. On platforms without an
-`MprisBackend` (macOS today) no frames are produced and the icon
-stays in the default outlined state — the same
-graceful-degradation stance the rest of the media surface takes.
+`MprisBackend` (macOS today, or any install without the `[dbus]`
+extra) what happens depends on the loaded decks. If one uses
+`nowplaying`, the connect snapshot still arrives, carrying
+`available: false, supported: false`, so the chrome `now playing`
+button is **hidden** (it could never do anything here); a session
+already on the `/now-playing` route reads "now playing: unsupported on
+this platform" (see below). If no deck uses `nowplaying`, no frame is
+sent and the button stays in the default outlined state.
 
 #### What the view shows
 
@@ -1675,8 +1684,13 @@ right now," which the user can change. It does not apply when the host
 can't run MPRIS at all: there the daemon sends `supported: false` on
 the `chrome_media` frame and the view says **"now playing: unsupported
 on this platform"** regardless of `empty_state`, because collapsing to
-a blank screen would answer the user's question with silence. macOS is
-the case today (no session bus — [#56](https://github.com/jonocodes/deckd/issues/56)).
+a blank screen would answer the user's question with silence. The same
+frame carries `available: false`, so the chrome `now playing` button is
+hidden; the message is what a session already on `/now-playing` (a
+bookmark, or a reload) sees. macOS is
+the case today (no session bus, and no `[dbus]` extra —
+[#56](https://github.com/jonocodes/deckd/issues/56)); so is Linux
+without the `[dbus]` extra.
 
 Row order is the order the session bus's `org.freedesktop.DBus.ListNames`
 reply reports the players — the same order GNOME Shell's quick-settings
@@ -1833,7 +1847,9 @@ The platform backend advertises `watch_windows` in its
 `capabilities()`; today's GNOME Shell extension ships a
 `ListWindows()` method on the `org.deckd.Focus` interface that the
 daemon polls at ~100ms, and macOS ships the same surface via Quartz
-`CGWindowList` (#135). Backends that can't enumerate (X11, headless)
+`CGWindowList` (#135), keeping only windows whose app is a regular
+(Dock) app or a non-Apple menu-bar app, so macOS's own agents never
+show up as rows. Backends that can't enumerate (X11, headless)
 don't advertise the capability — the chrome icon stays rendered (the
 affordance is discoverable for users on a platform that ships it
 later) but tapping it shows the "running programs: unsupported on

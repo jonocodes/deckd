@@ -368,8 +368,9 @@ export type ActionErrorMessage = {
  *     indicator has the raw tally without a separate wire message.
  *
  *     ``supported`` is false when the MPRIS surface can't work on this
- *     host at all — the configured backend failed to reach a session bus
- *     (macOS has none). It defaults to true so an older client, or a
+ *     host at all — ``dbus-fast`` isn't installed (macOS, or Linux without
+ *     the ``[dbus]`` extra) or the configured backend failed to reach a
+ *     session bus. It defaults to true so an older client, or a
  *     frame built before this field existed, reads as "supported" and
  *     behaves exactly as before. The client uses it to pick between two
  *     empty states that would otherwise be indistinguishable: "no media

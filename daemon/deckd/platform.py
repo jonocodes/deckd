@@ -466,14 +466,14 @@ class PlatformBackend:
         """Yield a :class:`SessionState` on every locked/blanked transition.
 
         Only backends that can observe the desktop's lock state
-        (normally the GNOME backend, via ``org.gnome.ScreenSaver`` and
-        the ``login1`` session's ``LockedHint``) override this and
+        (GNOME via ``org.gnome.ScreenSaver`` and the ``login1``
+        session's ``LockedHint``; macOS via Quartz) override this and
         advertise the ``session_lock`` / ``session_blank`` capabilities
         alongside. The default refuses with
         :class:`UnimplementedCapability`, mirroring
         :meth:`watch_windows`: the daemon checks the capabilities
-        *before* starting the watcher, so a legacy backend (X11, macOS
-        until its follow-up, headless) never produces a ``state`` frame
+        *before* starting the watcher, so a legacy backend (X11,
+        headless) never produces a ``state`` frame
         and the client never strands itself in a lock view it can't
         clear.
         """
@@ -576,11 +576,10 @@ class GnomeShellFocusBackend(PlatformBackend):
 
     def capabilities(self) -> frozenset[str]:
         # Stage 2 (#120): enumeration of every open window joins the
-        # legacy focus-only surface. GNOME-only today — the KDE subclass
-        # reuses this class for the *poll* path but overrides
-        # ``capabilities()`` back down to focus-only (#133), since it has
-        # no KWin-side enumeration/raise implementation to back these
-        # flags.
+        # legacy focus-only surface. The KDE subclass reuses this class
+        # for the *poll* path and overrides ``capabilities()`` with its
+        # own set: enumeration and raise (fed by the KWin script, #133
+        # follow-up) but not the session pair below.
         #
         # Session screen awareness (issue #160) joins here too: GNOME can
         # observe both halves (``org.gnome.ScreenSaver.GetActive`` for

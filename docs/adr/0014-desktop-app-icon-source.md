@@ -58,3 +58,12 @@ off by default.
   the client shows the standard missing-icon placeholder, never an error.
   macOS and Windows resolve nothing today, so the picker's Apps tab is
   empty there.
+
+## Update: macOS
+
+macOS now resolves `desktop` icons too, behind the same routes and the
+same opt-in rule. The id is the app's bundle id (`CFBundleIdentifier`);
+`deckd.mac_app_icons.MacAppIconIndex` lists `.app` bundles from their
+`Info.plist` and converts an icon to a cached 256 px PNG only when it is
+first requested (`sips` for an `.icns`, AppKit for `Assets.car`-only
+apps). Windows still resolves nothing.

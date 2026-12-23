@@ -103,7 +103,7 @@ _Avoid_: permission error, failure toast
 ### Session screen state (issue #160)
 
 **Screen locked**:
-The desktop session requires credentials (GNOME lock, `loginctl lock-session` — detected via the `login1` session's `LockedHint`). The client renders the full lock takeover over focus-targeting surfaces, the app badge reads "Screen locked", and the daemon **refuses** presses, key/type injection, jog/trackpad input, and window raising (with an `error` frame, reason `screen_locked`, recorded as `lock_dropped`). Now playing, settings, and the deck editor keep working. Not the same state as the deckd password gate.
+The desktop session requires credentials (GNOME lock, `loginctl lock-session` — detected via the `login1` session's `LockedHint`; on macOS the lock screen or another user at the console after a fast user switch — `CGSSessionScreenIsLocked` / `kCGSSessionOnConsoleKey` from `CGSessionCopyCurrentDictionary`). The client renders the full lock takeover over focus-targeting surfaces, the app badge reads "Screen locked", and the daemon **refuses** presses, key/type injection, jog/trackpad input, and window raising (with an `error` frame, reason `screen_locked`, recorded as `lock_dropped`). Now playing, settings, and the deck editor keep working. Not the same state as the deckd password gate.
 _Avoid_: sign-in, login gate, password screen
 
 **Sign-in needed**:
@@ -111,5 +111,5 @@ The deckd *client-auth* state: an `unauthorized` socket — the user has to type
 _Avoid_: locked, screen locked, auth screen
 
 **Screen blanked**:
-The session isn't on the screen (GNOME screen blank). Detection and *policy* are deliberately separate: blanking alone (`org.gnome.ScreenSaver.GetActive`) with Automatic Screen Lock off keeps input **enabled** — a press wakes the machine, exactly like poking a real keyboard. Only the soft "Screen asleep — press anything to wake" banner shows. Blanked **and** locked is the lock takeover.
+The session isn't on the screen (GNOME screen blank; on macOS, every online display asleep — `CGDisplayIsAsleep`). Detection and *policy* are deliberately separate: blanking alone (`org.gnome.ScreenSaver.GetActive`) with Automatic Screen Lock off keeps input **enabled** — a press wakes the machine, exactly like poking a real keyboard. Only the soft "Screen asleep — press anything to wake" banner shows. Blanked **and** locked is the lock takeover.
 _Avoid_: screen off, standby, sleep

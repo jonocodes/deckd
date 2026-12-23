@@ -19,7 +19,8 @@ from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "daemon"))
 
-from deckd.desktop_icons import DesktopIconIndex
+from deckd.desktop_icons import AppIconIndex, DesktopIconIndex
+from deckd.mac_app_icons import MacAppIconIndex
 from deckd.input import ScrollController
 from deckd.server import Server
 
@@ -40,14 +41,16 @@ def _install(data: Path, desktop_id: str, name: str, icon_file: str, payload: by
 
 
 @asynccontextmanager
-async def _client(data: Path, password: str | None = None) -> AsyncIterator[TestClient]:
+async def _client(
+    data: Path, password: str | None = None, index: AppIconIndex | None = None
+) -> AsyncIterator[TestClient]:
     server = Server(
         decks_dir=DECKS_DIR,
         host="127.0.0.1",
         port=0,
         scroll=ScrollController(FakeScrollSink()),
         password=password,
-        desktop_icons=DesktopIconIndex([data]),
+        desktop_icons=index or DesktopIconIndex([data]),
     )
     client = TestClient(TestServer(server.app))
     await client.start_server()
@@ -144,3 +147,35 @@ async def test_list_route_empty_when_no_apps(tmp_path: Path) -> None:
     async with _client(tmp_path) as client:
         resp = await client.get("/desktop-apps")
         assert await resp.json() == {"ok": True, "apps": []}
+
+
+@pytest.mark.asyncio
+async def test_macos_index_lists_bundle_ids_and_serves_converted_png(tmp_path: Path) -> None:
+    """The same routes backed by the macOS index: bundle ids in, PNG out."""
+    import plistlib
+
+    bundle = tmp_path / "Applications" / "Firefox.app"
+    (bundle / "Contents" / "Resources").mkdir(parents=True)
+    (bundle / "Contents" / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleIdentifier": "org.mozilla.firefox", "CFBundleName": "Firefox", "CFBundleIconFile": "firefox"})
+    )
+    (bundle / "Contents" / "Resources" / "firefox.icns").write_bytes(b"icns")
+
+    def fake_sips(src: Path, dest: Path) -> bool:
+        dest.write_bytes(b"\x89PNG-from-" + src.name.encode())
+        return True
+
+    index = MacAppIconIndex(
+        [tmp_path / "Applications"],
+        cache_dir=tmp_path / "cache",
+        icns_to_png=fake_sips,
+        bundle_to_png=lambda app, dest: False,
+    )
+    async with _client(tmp_path, index=index) as client:
+        resp = await client.get("/desktop-apps")
+        assert await resp.json() == {"ok": True, "apps": [{"id": "org.mozilla.firefox", "name": "Firefox"}]}
+        resp = await client.get("/desktop-apps/org.mozilla.firefox/icon")
+        assert resp.status == 200
+        assert resp.content_type == "image/png"
+        assert await resp.read() == b"\x89PNG-from-firefox.icns"
+        assert (await client.get("/desktop-apps/org.mozilla.chrome/icon")).status == 404

@@ -9,8 +9,9 @@ moves -- Quartz's ``LeftMouseDragged`` is.
 
 Window enumeration + raise (switcher parity, #135) happen in-process
 too: ``Quartz.CGWindowListCopyWindowInfo`` yields on-screen windows
-(front-to-back = MRU proxy) and AppKit ``NSRunningApplication`` +
-``ApplicationServices`` Accessibility raise the chosen one. Window
+(front-to-back = MRU proxy), kept only when the owning app's
+``NSRunningApplication`` activation policy marks it a user app, and
+AppKit + ``ApplicationServices`` Accessibility raise the chosen one. Window
 numbers are stable for a window's lifetime and serve as the opaque
 ``window_id`` sent to the client. Accessibility consent is gated by
 ``MacKeySink._check_system_events`` at keysink startup.
@@ -23,6 +24,7 @@ Capability matrix (sketch):
   | focus detection             | yes    | osascript + System Events    |
   | window enumeration          | yes    | Quartz ``CGWindowList``      |
   | raise window                | yes    | AppKit + Accessibility (AX)  |
+  | raise app (``raise:``)      | yes    | AppKit app activation (no AX)|
   | key injection (printable)   | yes    | osascript ``keystroke``      |
   | key injection (non-print)   | partial| osascript ``key code`` (map) |
   | combo modifiers             | yes    | ``using {command down}``     |
@@ -31,6 +33,8 @@ Capability matrix (sketch):
   | mouse drag (held-button)    | yes    | PyObjC Quartz LeftMouseDragged |
   | high-res wheel scroll       | yes    | PyObjC ``Quartz.CGEvent-     |
   |                             |        | CreateScrollWheelEvent``     |
+  | session lock / display sleep| yes    | ``CGSessionCopyCurrent-      |
+  |                             |        | Dictionary`` + display sleep |
   +-----------------------------+--------+------------------------------+
 
 The Linux ``UinputSink`` covers the same wire protocol but emits Linux
@@ -48,13 +52,22 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from types import ModuleType
 from typing import Any
 
 from .macos_app import BUNDLE_ID, GRANT_ACCESSIBILITY_TITLE
 from .input import MODIFIER_MAP, KeySink, PermissionDenied, ScrollSink, name_from_keycode
-from .platform import AppInfo, PlatformBackend, RaiseWindowFailed, WindowInfo, _run
+from .decks import identity_matches
+from .platform import (
+    AppInfo,
+    PlatformBackend,
+    RaiseWindowFailed,
+    SessionState,
+    WindowInfo,
+    _run,
+)
 from .protocol import HealthIssue
 
 log = logging.getLogger("deckd.platform_macos")
@@ -469,7 +482,19 @@ class MacFocusBackend(PlatformBackend):
     _app_name: str | None = None
 
     def capabilities(self) -> frozenset[str]:
-        return frozenset({"watch_active_app", "watch_windows", "raise_window"})
+        # ``session_lock`` / ``session_blank`` (#161): both halves come from
+        # Quartz with no permission grant -- see :meth:`watch_session_state`.
+        # ``raise_app``: NSRunningApplication activation, no grant needed.
+        return frozenset(
+            {
+                "watch_active_app",
+                "watch_windows",
+                "raise_window",
+                "session_lock",
+                "session_blank",
+                "raise_app",
+            }
+        )
 
     def health_issues(self) -> list[HealthIssue]:
         """Report missing Accessibility (#195) and Automation (#196) grants.
@@ -503,7 +528,10 @@ class MacFocusBackend(PlatformBackend):
     async def watch_windows(
         self, *, interval_s: float = 0.1
     ) -> AsyncIterator[Sequence[WindowInfo]]:
-        """Poll on-screen standard windows in front-to-back order.
+        """Poll on-screen app windows in front-to-back order.
+
+        System agents (the TCC prompt, notification and login UI, Control
+        Center…) are filtered out — see :func:`_is_user_app_window`.
 
         CGWindowList's order is front-to-back, which is the closest native
         macOS equivalent to the MRU ordering used by the Linux backends.
@@ -528,11 +556,7 @@ class MacFocusBackend(PlatformBackend):
         payloads = quartz.CGWindowListCopyWindowInfo(
             options, quartz.kCGNullWindowID
         ) or []
-        return [
-            _window_info_from_cg_payload(payload)
-            for payload in payloads
-            if _is_standard_cg_window(payload)
-        ]
+        return _user_windows_from_cg_payloads(payloads, _running_app_lookup())
 
     async def raise_window(self, window_id: str) -> None:
         """Activate the owning app and raise the matching AX window."""
@@ -591,12 +615,138 @@ class MacFocusBackend(PlatformBackend):
                 raise
             raise RaiseWindowFailed(window_id) from exc
 
+    async def watch_session_state(
+        self, *, interval_s: float = 2.0
+    ) -> AsyncIterator[SessionState]:
+        """Poll the session's lock + display-sleep state; yield on change (#161).
+
+        Mirrors the GNOME backend's poll (same cadence, same failure
+        model): one cheap Quartz read per tick, off the event loop via
+        :func:`asyncio.to_thread`. No permission grant is needed, unlike
+        injection. The push alternative (``com.apple.screenIsLocked`` on
+        ``NSDistributedNotificationCenter``) needs a live ``CFRunLoop``,
+        which costs more to bridge into asyncio than a 2 s poll saves.
+
+        A failing read (no Quartz, no window-server session -- e.g. the
+        daemon started over ssh) is logged once at warning and the
+        watcher keeps polling, so it self-heals and never strands the
+        client in a lock view: no snapshot means no ``state`` frame.
+        """
+        last: SessionState | None = None
+        warned = False
+        while True:
+            try:
+                state: SessionState | None = await asyncio.to_thread(
+                    _read_session_state, self._quartz()
+                )
+            except Exception as exc:
+                if not warned:
+                    warned = True
+                    log.warning(
+                        "macOS session-state read failed (%s); lock/sleep "
+                        "awareness is off until it succeeds", exc,
+                    )
+                else:
+                    log.debug("macOS watch_session_state: %s", exc)
+                state = None
+            if state is not None and state != last:
+                last = state
+                yield state
+            await asyncio.sleep(interval_s)
+
+    async def raise_app(self, identity: str) -> bool:
+        """Activate the running app ``identity`` names (the ``raise:`` action).
+
+        Resolved against ``NSWorkspace.runningApplications`` with the deck
+        matcher's rule (:func:`deckd.decks.identity_matches`: casefolded,
+        and a bare token covers a reverse-DNS id's last segment) over each
+        app's localized name, bundle id and executable name — so
+        ``thunderbird``, ``Thunderbird`` and ``org.mozilla.thunderbird``
+        all find Thunderbird. Only regular (Dock) apps are candidates; an
+        agent or helper process never wins.
+
+        Returns ``False`` when no running app matches (same contract as
+        the GNOME / KDE backends); raises :class:`RaiseAppDeclined` when
+        one matched but macOS refused to activate it. App activation needs
+        no Accessibility grant — unlike :meth:`raise_window`, nothing is
+        raised per-window, so the app comes forward with its own
+        frontmost window (a hidden app is unhidden first; an app whose
+        windows are all minimized comes forward with none showing).
+        """
+        appkit = _load_appkit()
+        _refresh_running_applications(appkit)
+        app = _find_running_app(
+            appkit.NSWorkspace.sharedWorkspace().runningApplications() or [],
+            identity,
+            regular_policy=appkit.NSApplicationActivationPolicyRegular,
+        )
+        if app is None:
+            return False
+        if app.isHidden():
+            app.unhide()
+        if not app.activateWithOptions_(appkit.NSApplicationActivateIgnoringOtherApps):
+            raise RaiseAppDeclined(identity)
+        return True
+
     @staticmethod
     def _quartz() -> Any:
         quartz, available = _load_quartz()
         if not available or quartz is None:
             raise RuntimeError("PyObjC Quartz is required for macOS window enumeration")
         return quartz
+
+
+# ---------------------------------------------------------------------------
+# Session lock / display sleep (#161, #26)
+# ---------------------------------------------------------------------------
+
+# Literal key names (not the PyObjC constants) so the pure mapper runs
+# without Quartz. ``kCGSessionOnConsoleKey``'s *value* carries the extra
+# "S" -- that is the key the dictionary actually uses.
+_CG_SCREEN_IS_LOCKED = "CGSSessionScreenIsLocked"
+_CG_ON_CONSOLE = "kCGSSessionOnConsoleKey"
+
+# Upper bound for ``CGGetOnlineDisplayList``; far beyond any real desk.
+_MAX_DISPLAYS = 32
+
+
+def _session_state_from_cg(
+    session: Mapping[str, Any], displays_asleep: Sequence[bool]
+) -> SessionState:
+    """Map a ``CGSessionCopyCurrentDictionary`` dict + per-display sleep
+    flags to deckd's two-state :class:`SessionState`.
+
+    - ``locked``: ``CGSSessionScreenIsLocked`` is true (the key is
+      *absent* while unlocked), or ``kCGSSessionOnConsoleKey`` is
+      explicitly false -- fast user switching put another user at the
+      console, so nothing deckd does reaches a screen and the
+      command-execution gate has to hold just the same. An absent
+      console key reads as on-console (never lock on missing data).
+    - ``blanked``: every online display is asleep. No displays at all
+      (headless) is *not* blanked -- nothing to observe. A screensaver
+      over an awake display is not detected; with "require password"
+      set it shows up as ``locked`` anyway.
+    """
+    locked = bool(session.get(_CG_SCREEN_IS_LOCKED, False))
+    on_console = session.get(_CG_ON_CONSOLE)
+    if on_console is not None and not bool(on_console):
+        locked = True
+    blanked = bool(displays_asleep) and all(displays_asleep)
+    return SessionState(locked=locked, blanked=blanked)
+
+
+def _read_session_state(quartz: Any) -> SessionState:
+    """One blocking Quartz read (call via :func:`asyncio.to_thread`)."""
+    session = quartz.CGSessionCopyCurrentDictionary()
+    if session is None:
+        # No window-server session for this process (ssh, launchd
+        # daemon context): we can't tell, so don't claim anything.
+        raise RuntimeError("CGSessionCopyCurrentDictionary returned None")
+    err, displays, count = quartz.CGGetOnlineDisplayList(_MAX_DISPLAYS, None, None)
+    if err != 0:
+        raise RuntimeError(f"CGGetOnlineDisplayList failed: {err}")
+    asleep = [bool(quartz.CGDisplayIsAsleep(d)) for d in list(displays or ())[:count]]
+    return _session_state_from_cg(session, asleep)
 
 
 def _ax_trusted() -> bool | None:
@@ -641,6 +791,69 @@ def request_accessibility() -> bool | None:
     )
 
 
+class RaiseAppDeclined(RuntimeError):
+    """A running app matched a ``raise:`` identity but
+    ``activateWithOptions_`` returned ``NO`` (the app is terminating, or
+    the system refused the activation)."""
+
+    def __init__(self, identity: str) -> None:
+        super().__init__(f"macOS declined to activate the app matching {identity!r}")
+        self.identity = identity
+
+
+def _load_appkit() -> ModuleType:
+    """Load AppKit lazily so Linux can import this module."""
+    import AppKit  # type: ignore[import-not-found]
+
+    return AppKit
+
+
+def _refresh_running_applications(appkit: Any) -> None:
+    """Let ``NSWorkspace.runningApplications`` catch up with reality.
+
+    AppKit only updates that list (and each ``NSRunningApplication``'s
+    properties) while the *main* run loop runs. The CLI daemon runs
+    asyncio on the main thread and never spins a Cocoa run loop, so
+    without this the list is frozen at first use: an app launched after
+    the daemon started is invisible, one that quit still looks alive
+    (observed on macOS 26: a freshly launched Calculator only appeared
+    after a pump). One non-blocking pass — ``distantPast`` returns at once
+    — is enough. Off the main thread (the menu-bar app runs the server on
+    a worker thread while AppKit drives the main run loop) the list is
+    already live and the main run loop isn't ours to drive, so skip.
+    """
+    if not appkit.NSThread.isMainThread():
+        return
+    appkit.NSRunLoop.mainRunLoop().runMode_beforeDate_(
+        appkit.NSDefaultRunLoopMode, appkit.NSDate.distantPast()
+    )
+
+
+def _running_app_identities(app: Any) -> tuple[str | None, ...]:
+    """The names a ``raise:`` identity may use for ``app``: its localized
+    name, bundle id, and executable file name."""
+    executable = app.executableURL()
+    return (
+        _str_or_none(app.localizedName()),
+        _str_or_none(app.bundleIdentifier()),
+        _str_or_none(executable.lastPathComponent()) if executable is not None else None,
+    )
+
+
+def _str_or_none(value: Any) -> str | None:
+    return str(value) if value else None
+
+
+def _find_running_app(apps: Any, identity: str, *, regular_policy: int) -> Any | None:
+    """First regular, live app in ``apps`` whose identity ``identity`` covers."""
+    for app in apps:
+        if app.activationPolicy() != regular_policy or app.isTerminated():
+            continue
+        if identity_matches((identity,), _running_app_identities(app)):
+            return app
+    return None
+
+
 def _load_raise_apis() -> tuple[ModuleType, ModuleType]:
     """Load AppKit and Accessibility lazily so Linux can import this module."""
     import AppKit  # type: ignore[import-not-found]
@@ -658,6 +871,131 @@ def _is_standard_cg_window(payload: dict[str, Any]) -> bool:
     )
 
 
+# NSApplicationActivationPolicy values (AppKit). Spelled out so the
+# filter below stays pure and importable off macOS.
+_POLICY_REGULAR = 0
+_POLICY_ACCESSORY = 1
+
+# Owners never listed when their app can't be looked up (AppKit missing,
+# or the process exited between the window list and the lookup). With a
+# working lookup, the activation-policy rule in ``_is_user_app_window``
+# already drops all of them.
+_SYSTEM_OWNER_DENYLIST: frozenset[str] = frozenset(
+    {
+        "universalAccessAuthWarn",  # TCC "Accessibility Access" prompt
+        "UserNotificationCenter",
+        "loginwindow",
+        "CoreServicesUIAgent",
+        "SecurityAgent",
+        "coreautha",
+        "Control Center",
+        "Notification Center",
+        "Window Server",
+        "Dock",
+        "SystemUIServer",
+        "Spotlight",
+    }
+)
+
+
+@dataclass(frozen=True)
+class _OwnerApp:
+    """What AppKit knows about a window's owning process."""
+
+    policy: int
+    bundle_id: str | None = None
+    bundle_path: str | None = None
+
+    @property
+    def is_system(self) -> bool:
+        """Ships with macOS: lives on the sealed system volume, or is Apple's."""
+        return bool(
+            (self.bundle_path and self.bundle_path.startswith("/System/"))
+            or (self.bundle_id and self.bundle_id.startswith("com.apple."))
+        )
+
+
+OwnerLookup = Callable[[int], "_OwnerApp | None"]
+
+
+def _is_user_app_window(payload: dict[str, Any], lookup: OwnerLookup) -> bool:
+    """Is this a window the switcher should list?
+
+    Standard (layer-0, real pid) windows only, then by the owning app's
+    activation policy:
+
+    - **Regular** (has a Dock icon) — listed, Apple's own apps included.
+    - **Accessory** (no Dock icon) — listed unless it ships with macOS.
+      System agents such as the TCC prompt ``universalAccessAuthWarn``,
+      ``UserNotificationCenter`` or ``CoreServicesUIAgent`` are accessory
+      apps under ``/System/``; a third-party app with its Dock icon hidden
+      (TickTick's menu-bar mode) is accessory too and must stay.
+    - **Prohibited** (background-only) — never listed.
+
+    When the owner can't be looked up, fall back to an owner-name denylist.
+    """
+    if not _is_standard_cg_window(payload):
+        return False
+    owner = payload.get("kCGWindowOwnerName")
+    app = lookup(payload["kCGWindowOwnerPID"])
+    if app is None:
+        return owner not in _SYSTEM_OWNER_DENYLIST
+    if app.policy == _POLICY_REGULAR:
+        return True
+    if app.policy == _POLICY_ACCESSORY:
+        return not app.is_system
+    return False
+
+
+def _user_windows_from_cg_payloads(
+    payloads: Sequence[dict[str, Any]], lookup: OwnerLookup
+) -> list[WindowInfo]:
+    """CGWindowList payloads (front-to-back) → the switcher's window rows."""
+    cached: dict[int, _OwnerApp | None] = {}
+
+    def memo(pid: int) -> _OwnerApp | None:
+        if pid not in cached:
+            cached[pid] = lookup(pid)
+        return cached[pid]
+
+    return [
+        _window_info_from_cg_payload(payload)
+        for payload in payloads
+        if _is_user_app_window(payload, memo)
+    ]
+
+
+def _running_app_lookup() -> OwnerLookup:
+    """An :data:`OwnerLookup` over AppKit's ``NSRunningApplication``.
+
+    Returns ``None`` for every pid when AppKit can't be imported, and for
+    a pid AppKit doesn't know (exited, or not an app — e.g. Window Server).
+    """
+    try:
+        import AppKit  # type: ignore[import-not-found]
+    except ImportError:
+        return lambda _pid: None
+
+    def lookup(pid: int) -> _OwnerApp | None:
+        try:
+            app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)  # pyright: ignore[reportAttributeAccessIssue]
+            if app is None:
+                return None
+            url = app.bundleURL()
+            path = url.path() if url is not None else None
+            bundle_id = app.bundleIdentifier()
+            return _OwnerApp(
+                policy=int(app.activationPolicy()),
+                bundle_id=str(bundle_id) if bundle_id else None,
+                bundle_path=str(path) if path else None,
+            )
+        except Exception as exc:  # pragma: no cover - defensive, PyObjC only
+            log.debug("NSRunningApplication lookup for pid %s: %s", pid, exc)
+            return None
+
+    return lookup
+
+
 def _cg_window_list_options(quartz: Any) -> int:
     return (
         quartz.kCGWindowListOptionOnScreenOnly
@@ -669,6 +1007,7 @@ def _window_info_from_cg_payload(payload: dict[str, Any]) -> WindowInfo:
     """Map a CGWindowList dictionary to deckd's platform-neutral shape."""
     owner = payload.get("kCGWindowOwnerName")
     title = payload.get("kCGWindowName")
+    pid = payload.get("kCGWindowOwnerPID")
     return WindowInfo(
         window_id=str(payload["kCGWindowNumber"]),
         wm_class=owner if isinstance(owner, str) else None,
@@ -678,6 +1017,7 @@ def _window_info_from_cg_payload(payload: dict[str, Any]) -> WindowInfo:
         title=title if isinstance(title, str) and title else None,
         workspace=None,
         minimized=False,
+        pid=pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None,
     )
 
 
