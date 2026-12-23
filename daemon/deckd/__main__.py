@@ -6,7 +6,7 @@ import logging
 import os
 import signal
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 from aiohttp import web
@@ -308,21 +308,29 @@ def build_server(args: argparse.Namespace) -> Server:
     )
 
     if args.client_dist is not None:
-        index_text = (args.client_dist / "index.html").read_text()
-
-        async def spa(_req):
-            return web.Response(text=index_text, content_type="text/html")
-
-        # Before add_static, which would otherwise claim ``/`` with a
-        # directory listing and break ``/?demo=meter``-style entry points.
-        server.app.router.add_get("/", spa)
-        server.app.router.add_get(
-            "/{path:^(?!ws$|health$|reload$|deck($|/)).+}", spa
-        )
-        server.app.router.add_static("/", args.client_dist, show_index=False, append_version=False)
+        serve_client(server.app, args.client_dist)
 
     return server
 
+
+def serve_client(app: web.Application, dist: Path) -> None:
+    """Must run after the daemon's routes are registered so they match first."""
+    index_text = (dist / "index.html").read_text()
+
+    async def client(req: web.Request) -> web.StreamResponse:
+        rel = PurePosixPath(req.match_info["tail"])
+        if ".." in rel.parts:
+            raise web.HTTPNotFound()
+        candidate = dist / rel
+        if rel.parts and candidate.is_file():
+            return web.FileResponse(candidate)
+        # The client routes by path, so a reload of /trackpad needs index.html;
+        # a missing /assets/x.js must stay a 404, not parse HTML as a script.
+        if "." in rel.name:
+            raise web.HTTPNotFound()
+        return web.Response(text=index_text, content_type="text/html")
+
+    app.router.add_get("/{tail:.*}", client)
 
 def main() -> None:
     args = parse_args()
