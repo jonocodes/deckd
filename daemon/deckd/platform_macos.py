@@ -23,6 +23,7 @@ Capability matrix (sketch):
   | focus detection             | yes    | osascript + System Events    |
   | window enumeration          | yes    | Quartz ``CGWindowList``      |
   | raise window                | yes    | AppKit + Accessibility (AX)  |
+  | raise app (``raise:``)      | yes    | AppKit app activation (no AX)|
   | key injection (printable)   | yes    | osascript ``keystroke``      |
   | key injection (non-print)   | partial| osascript ``key code`` (map) |
   | combo modifiers             | yes    | ``using {command down}``     |
@@ -56,6 +57,7 @@ from typing import Any
 
 from .macos_app import BUNDLE_ID, GRANT_ACCESSIBILITY_TITLE
 from .input import MODIFIER_MAP, KeySink, PermissionDenied, ScrollSink, name_from_keycode
+from .decks import identity_matches
 from .platform import (
     AppInfo,
     PlatformBackend,
@@ -480,6 +482,7 @@ class MacFocusBackend(PlatformBackend):
     def capabilities(self) -> frozenset[str]:
         # ``session_lock`` / ``session_blank`` (#161): both halves come from
         # Quartz with no permission grant -- see :meth:`watch_session_state`.
+        # ``raise_app``: NSRunningApplication activation, no grant needed.
         return frozenset(
             {
                 "watch_active_app",
@@ -487,6 +490,7 @@ class MacFocusBackend(PlatformBackend):
                 "raise_window",
                 "session_lock",
                 "session_blank",
+                "raise_app",
             }
         )
 
@@ -649,6 +653,40 @@ class MacFocusBackend(PlatformBackend):
                 yield state
             await asyncio.sleep(interval_s)
 
+    async def raise_app(self, identity: str) -> bool:
+        """Activate the running app ``identity`` names (the ``raise:`` action).
+
+        Resolved against ``NSWorkspace.runningApplications`` with the deck
+        matcher's rule (:func:`deckd.decks.identity_matches`: casefolded,
+        and a bare token covers a reverse-DNS id's last segment) over each
+        app's localized name, bundle id and executable name — so
+        ``thunderbird``, ``Thunderbird`` and ``org.mozilla.thunderbird``
+        all find Thunderbird. Only regular (Dock) apps are candidates; an
+        agent or helper process never wins.
+
+        Returns ``False`` when no running app matches (same contract as
+        the GNOME / KDE backends); raises :class:`RaiseAppDeclined` when
+        one matched but macOS refused to activate it. App activation needs
+        no Accessibility grant — unlike :meth:`raise_window`, nothing is
+        raised per-window, so the app comes forward with its own
+        frontmost window (a hidden app is unhidden first; an app whose
+        windows are all minimized comes forward with none showing).
+        """
+        appkit = _load_appkit()
+        _refresh_running_applications(appkit)
+        app = _find_running_app(
+            appkit.NSWorkspace.sharedWorkspace().runningApplications() or [],
+            identity,
+            regular_policy=appkit.NSApplicationActivationPolicyRegular,
+        )
+        if app is None:
+            return False
+        if app.isHidden():
+            app.unhide()
+        if not app.activateWithOptions_(appkit.NSApplicationActivateIgnoringOtherApps):
+            raise RaiseAppDeclined(identity)
+        return True
+
     @staticmethod
     def _quartz() -> Any:
         quartz, available = _load_quartz()
@@ -750,6 +788,69 @@ def request_accessibility() -> bool | None:
     return bool(
         ApplicationServices.AXIsProcessTrustedWithOptions({key: True})  # pyright: ignore[reportAttributeAccessIssue]
     )
+
+
+class RaiseAppDeclined(RuntimeError):
+    """A running app matched a ``raise:`` identity but
+    ``activateWithOptions_`` returned ``NO`` (the app is terminating, or
+    the system refused the activation)."""
+
+    def __init__(self, identity: str) -> None:
+        super().__init__(f"macOS declined to activate the app matching {identity!r}")
+        self.identity = identity
+
+
+def _load_appkit() -> ModuleType:
+    """Load AppKit lazily so Linux can import this module."""
+    import AppKit  # type: ignore[import-not-found]
+
+    return AppKit
+
+
+def _refresh_running_applications(appkit: Any) -> None:
+    """Let ``NSWorkspace.runningApplications`` catch up with reality.
+
+    AppKit only updates that list (and each ``NSRunningApplication``'s
+    properties) while the *main* run loop runs. The CLI daemon runs
+    asyncio on the main thread and never spins a Cocoa run loop, so
+    without this the list is frozen at first use: an app launched after
+    the daemon started is invisible, one that quit still looks alive
+    (observed on macOS 26: a freshly launched Calculator only appeared
+    after a pump). One non-blocking pass — ``distantPast`` returns at once
+    — is enough. Off the main thread (the menu-bar app runs the server on
+    a worker thread while AppKit drives the main run loop) the list is
+    already live and the main run loop isn't ours to drive, so skip.
+    """
+    if not appkit.NSThread.isMainThread():
+        return
+    appkit.NSRunLoop.mainRunLoop().runMode_beforeDate_(
+        appkit.NSDefaultRunLoopMode, appkit.NSDate.distantPast()
+    )
+
+
+def _running_app_identities(app: Any) -> tuple[str | None, ...]:
+    """The names a ``raise:`` identity may use for ``app``: its localized
+    name, bundle id, and executable file name."""
+    executable = app.executableURL()
+    return (
+        _str_or_none(app.localizedName()),
+        _str_or_none(app.bundleIdentifier()),
+        _str_or_none(executable.lastPathComponent()) if executable is not None else None,
+    )
+
+
+def _str_or_none(value: Any) -> str | None:
+    return str(value) if value else None
+
+
+def _find_running_app(apps: Any, identity: str, *, regular_policy: int) -> Any | None:
+    """First regular, live app in ``apps`` whose identity ``identity`` covers."""
+    for app in apps:
+        if app.activationPolicy() != regular_policy or app.isTerminated():
+            continue
+        if identity_matches((identity,), _running_app_identities(app)):
+            return app
+    return None
 
 
 def _load_raise_apis() -> tuple[ModuleType, ModuleType]:
