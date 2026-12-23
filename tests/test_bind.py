@@ -143,6 +143,8 @@ def _fake_ifaces(
 
 
 def test_resolve_iface_returns_one_bind_per_address(monkeypatch) -> None:
+    import psutil
+
     _fake_ifaces(
         monkeypatch,
         {
@@ -150,7 +152,7 @@ def test_resolve_iface_returns_one_bind_per_address(monkeypatch) -> None:
             "wlan0": [
                 (socket.AF_INET, "10.0.0.5"),
                 (socket.AF_INET6, "2001:db8::5"),
-                (socket.AF_LINK, "aa:bb:cc:dd:ee:ff"),
+                (psutil.AF_LINK, "aa:bb:cc:dd:ee:ff"),
             ],
         },
     )
