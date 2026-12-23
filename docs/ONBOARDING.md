@@ -1,156 +1,144 @@
-# Agent onboarding
+# Onboarding
 
-This document is the primary navigation map for AI agents (and human developers) working in the deckd repository. It covers the repository map, mandatory read order, protocol locations, development modes, verification ladder, and authoritative artifact guide.
+The navigation map for contributors and coding agents working in the deckd repository: what's where, what to read first, which artifact is authoritative for what, the dev loop, worktrees, and the verification ladder. Installing and using deckd is in the [guide](GUIDE.md); the full doc index is the [README](../README.md#documentation).
 
 ## Repository map
 
 ```
 .
-├── AGENTS.md               # Stable operating rules for agents (you're reading the linked guide)
-├── CONTEXT.md              # Domain vocabulary (ubiquitous language — read first)
-├── Justfile                # All common commands: setup, dev, test, build, smoke
-├── LICENSE                 # MIT
-├── README.md               # Human-facing showcase: pitch, screenshots, status, comparison
-├── pyproject.toml          # Python package metadata, deps, entry points
-├── flake.nix               # Nix flake: packages, NixOS + home-manager modules, checks
-├── nix/                    # Flake internals
-│   ├── deckd.nix           # daemon + built client package
-│   ├── focus-gnome.nix     # deckd-focus@local extension bundle
-│   ├── focus-kwin.nix      # deckd-focus KWin script bundle
-│   ├── seed-decks.nix      # activation-time decks seeding
-│   ├── seed-decks.sh       #   the shell unit it wraps
-│   ├── install-kwin.nix    # activation-time KWin script install
-│   ├── install-kwin.sh     #   the shell unit it wraps
-│   ├── modules/            # nixos.nix, home.nix, home-gnome.nix, home-kde.nix
-│   └── tests/              # flake checks: script units, module evals, runtime smoke
-├── daemon/                 # Python daemon (deckd) — the brains of the system
-│   └── deckd/
-│       ├── __main__.py     # CLI entry point (argparse)
-│       ├── __init__.py
-│       ├── a11y.py         # App state from the AT-SPI accessibility bus: control/variant faces (ADR-0015)
-│       ├── actions.py      # Action dispatch: shell, key, dbus, terminal
-│       ├── auth.py         # Shared-password auth, password file management
-│       ├── bind.py         # Bind address resolution (literal IPs + iface:<name>)
-│       ├── cli.py          # deckctl CLI: status, reload, deck, metrics
-│       ├── dev.py          # deckd-dev: file-watching supervisor for Python edits
-│       ├── diagnostics.py  # GET /diag endpoint: focus, input, decks, MPRIS snapshot
-│       ├── events.py       # Diagnostic event stream / sensor polling
-│       ├── input.py        # uinput sink: key/scroll/pointer injection
-│       ├── decks.py        # YAML deck loader + Pydantic schema + hot-reload watcher
-│       ├── logging_setup.py
-│       ├── media.py        # VLC media widget: HTTP polling, art, commands
-│       ├── mpris.py        # MPRIS D-Bus backend: player discovery, playback state
-│       ├── mpris_art.py    # Album art resolution: local, remote, data URI, iTunes lookup
-│       ├── platform.py     # Linux platform backend: focus watchers, input injection
-│       ├── platform_macos.py  # macOS platform backend: osascript focus, Quartz input
-│       ├── protocol.py     # Wire protocol types in both directions (source of truth)
-│       └── server.py       # aiohttp HTTP + WebSocket server, main app assembly
-├── client/                 # TypeScript/React web frontend
-│   ├── index.html          # SPA entry point
-│   ├── gallery.html        # Responsive device gallery
-│   ├── vite.config.ts      # Vite config: HTTPS, proxy, multi-page, chunks
-│   └── src/
-│       ├── main.tsx        # React root
-│       ├── App.tsx         # Root component: deck, chrome, views
-│       ├── protocol.ts     # Public wire-type entry: re-exports protocol.generated.ts + schema types
-│       ├── protocol.generated.ts  # AUTO-GENERATED TS mirror of daemon protocol.py (#76)
-│       ├── socket.ts       # WebSocket hook: connect, reconnect, auth
-│       ├── ButtonGrid.tsx  # Button grid rendering
-│       ├── JogStrip.tsx    # Scroll strip widget
-│       ├── Trackpad.tsx    # Trackpad surface for manual control
-│       ├── ManualControl.tsx  # Combined trackpad + keyboard passthrough mode
-│       ├── MediaCell.tsx   # VLC media widget cell
-│       ├── NowPlayingCell.tsx  # Now playing list (rows + which player is expanded)
-│       ├── NowPlayingExpanded.tsx  # Full-screen player for one row (#227; slots for #228–#233)
-│       ├── MeterCell.tsx   # Live sensor meter widget
-│       ├── StatsCell.tsx   # Stats display cell
-│       ├── Settings.tsx    # Per-device client tuning panel
-│       ├── PasswordGate.tsx  # Auth password entry screen
-│       ├── Icon.tsx        # Icon component: Lucide + Simple Icons
-│       ├── Tooltip.tsx     # Tooltip component
-│       ├── demo.ts         # Demo/fixture decks (backend-free mode)
-│       ├── settings-store.ts  # Per-device settings in localStorage
-│       ├── media-store.ts  # VLC media state store
-│       ├── meter-store.ts  # Live meter sensor state store
-│       ├── orientation.ts  # Grid transpose for portrait mode
-│       ├── wake-lock.ts    # Screen Wake Lock API wrapper
-│       ├── widget-state.ts # App-mirrored button faces from widget_state frames (ADR-0015)
-│       ├── a11y.ts         # Accessibility helpers
-│       └── style.css       # Global styles
-├── decks/                  # Per-app YAML decks (Linux desktop)
-├── decks.macos/            # macOS overlay decks (shadow shared ids)
-├── packaging/              # Platform packaging artifacts
-│   ├── udev/               # udev rule for /dev/uinput access
-│   ├── nixos/              # retired spike module (points at the flake modules)
-│   ├── kwin-script/        # KWin focus script (KDE Plasma Wayland)
-│   └── gnome-shell/        # GNOME Shell focus extension
-├── scripts/                # Diagnostic and testing utilities; build_pages.sh assembles the Pages site
-├── site/                   # GitHub Pages homepage (jonocodes.github.io/deckd/); the client deploys under demo/client/ (embedded by the homepage and demo page)
-├── tests/                  # Python test suite (pytest + pytest-asyncio)
-└── docs/                   # Documentation (see below)
-    ├── GUIDE.md            # User & setup guide: install, per-platform setup, config walkthrough, client features, dev loop
-    ├── SPIKES.md           # Spike progress and implementation plan
-    ├── spike-kde-wayland-focus.md  # KWin focus detection investigation
-    ├── adr/                # Architecture Decision Records (index at adr/README.md)
-    ├── agents/             # Agent workflow docs (issue tracker, triage labels, domain)
-    └── research/           # Research notes
+├── AGENTS.md         operating rules for coding agents (points here)
+├── CONTEXT.md        domain glossary: read before naming anything
+├── README.md         pitch, status, quickstart, and the doc index
+├── Justfile          every common command (`just --list`)
+├── pyproject.toml    Python package, extras, and the deckd / deckd-dev / deckctl entry points
+├── flake.nix, nix/   Nix packages, NixOS + home-manager modules, flake checks
+├── daemon/deckd/     the daemon: HTTP + WebSocket server, deck loader and schema, actions,
+│                     platform backends (Linux, macOS), input sinks, media (MPRIS, VLC),
+│                     diagnostics, auth, and the packaged-app launchers
+├── client/           React + TypeScript client (Vite); e2e/ holds the Playwright specs
+├── decks/            the shipped decks; decks.macos/ is the macOS overlay
+├── packaging/        GNOME Shell extension, KWin script, udev rule, systemd + launchd
+│                     units, macOS app and signing, Linux AppImage and tarball
+├── scripts/          dev and diagnostic tools: smoke tests, protocol codegen, focus and
+│                     uinput checks, the Pages build, worktree tooling
+├── site/             GitHub Pages homepage and live demo
+├── tests/            pytest suite, including the drift guards (protocol, docs, CI ladder,
+│                     platform parity)
+├── assets/           logo and mark sources
+├── docs/             see the README's index
+└── LICENSE           GPL-3.0-or-later
 ```
 
-## Mandatory read order
+## Read order
 
-For an agent or developer new to the codebase, read in this order:
+For an agent or developer new to the codebase:
 
-1. **README.md** — Pitch, screenshots, status, comparison (the showcase).
-2. **docs/GUIDE.md** — Install, per-platform setup, deck/configuration walkthrough, client features, and the dev loop.
-3. **CONTEXT.md** — Domain vocabulary (ubiquitous language). Every concept used in code, tests, and docs is defined here.
-3. **docs/REFERENCE.md** — Canonical CLI flags, environment variables, diagnostic endpoints, and project status.
-4. **docs/adr/README.md** — ADR index with summaries and amend/supersede relationships.
-5. **daemon/deckd/protocol.py** — Wire protocol, the executable contract between client and daemon. All message types in both directions. Single source of truth (#76); TS mirror is generated by `scripts/codegen_protocol_ts.py`.
-6. **daemon/deckd/decks.py** — Deck YAML schema (Pydantic models). How decks are parsed, validated, and matched to focused apps.
-7. **client/src/protocol.generated.ts** — Auto-generated TS mirror of the wire protocol. Do not hand-edit; run `just gen-protocol` instead. Drift guard: `tests/test_protocol_ts_drift.py`.
-8. **client/src/protocol.ts** — Public surface consumers import from. Re-exports the generated wire types and adds hand-curated schema-layer types (`Widget`, `Icon`) that mirror `daemon/deckd/decks.py`.
-8. **Justfile** — All common commands (setup, dev, test, build).
-9. Skim the ADRs relevant to the area you're working in.
+1. **README.md** — what deckd is, what works, what doesn't.
+2. **CONTEXT.md** — the domain language. Every concept in code, tests, and docs is defined here.
+3. **docs/ARCHITECTURE.md** — the diagram, key flows, and boundaries.
+4. **docs/adr/README.md** — the decision index, with amend/supersede relationships.
+5. **daemon/deckd/protocol.py** — the wire protocol, both directions: the executable contract between client and daemon.
+6. **daemon/deckd/decks.py** — the deck YAML schema, and how decks match focused apps.
+7. **client/src/protocol.ts** — what client code imports: the generated wire types plus the schema-layer types (`Widget`, `Icon`) that mirror `decks.py`.
+8. **Justfile** (`just --list`) — how everything is run.
+9. The ADRs and [GUIDE.md](GUIDE.md) sections for the area you're working in.
 
-## Protocol locations
+## Authoritative artifacts
 
-The wire protocol has one authoring location (#76):
+For each concern exactly one artifact is authoritative; everything else derives from it or points at it.
 
-| Direction | Authoritative source | Generated mirror |
+| Concern | Authoritative source | Notes |
 |---|---|---|
-| Server to Client | `daemon/deckd/protocol.py` (`ServerMessage`) | `client/src/protocol.generated.ts` |
-| Client to Server | `daemon/deckd/protocol.py` (`ClientMessage`) | `client/src/protocol.generated.ts` |
+| Domain vocabulary | `CONTEXT.md` | All code, tests, and docs use these terms |
+| Architecture decisions | `docs/adr/` | Numbered ADRs, indexed in `docs/adr/README.md` |
+| Wire protocol (both directions) | `daemon/deckd/protocol.py` (`ServerMessage`, `ClientMessage`) | `scripts/codegen_protocol_ts.py` generates `client/src/protocol.generated.ts`; never hand-edit it — change the Python and run `just gen-protocol`. Drift guard: `tests/test_protocol_ts_drift.py` / `just check-protocol` |
+| Client-side schema types | `client/src/protocol.ts` | Re-exports the generated wire types and adds `Widget`, `Icon`, … mirroring `decks.py` |
+| Deck schema | `daemon/deckd/decks.py` (`Deck`, `Widget`, `Action`) | Valid YAML is whatever passes these models |
+| Action dispatch | `daemon/deckd/actions.py` | What happens when a button is pressed |
+| Platform backend interface | `daemon/deckd/platform.py` (`PlatformBackend`) | macOS in `platform_macos.py`; input sinks in `input.py` |
+| Platform capabilities | `capabilities()` on each backend | `docs/PLATFORM-PARITY.md` mirrors it; `tests/test_platform_parity.py` keeps them in step |
+| CLI flags | `daemon/deckd/__main__.py`, `daemon/deckd/cli.py` | `deckd --help`, `deckctl --help` |
+| HTTP routes | `daemon/deckd/server.py` | |
+| Build/test commands | `Justfile` | `just --list` |
+| Verification ladder | `Justfile` (`test-all`) | The ubuntu `test` job in `.github/workflows/ci.yml` mirrors it; drift guard `tests/test_ci_ladder_parity.py` |
+| Code facts named in docs | the code | `tests/test_docs_drift.py` fails when a doc names a metric, endpoint, recipe, or env var the code lacks |
+| Triage labels | `docs/agents/triage-labels.md` | Five-label vocabulary + the `human-verification-required` state |
 
-`daemon/deckd/protocol.py` is the single source of truth. `scripts/codegen_protocol_ts.py` reads it via AST and emits `client/src/protocol.generated.ts`; the drift guard (`tests/test_protocol_ts_drift.py` + `just check-protocol`) fails CI if the two diverge. When adding or changing a message type, edit the Python side and regenerate (`just gen-protocol`); the TS file is a build artifact and must not be hand-edited.
+Prose documentation links to code for schema, flag, endpoint, and behavioural detail rather than copying it. When in doubt, the code wins.
 
-`client/src/protocol.ts` is the public surface consumers import from. It re-exports the wire types from `protocol.generated.ts` and adds hand-curated schema-layer types (`Widget`, `Icon`, …) that mirror `daemon/deckd/decks.py` — the YAML-loader concern, not the wire. The client-facing interfaces (`ServerDeck` for `DeckMessage`, etc.) widen the wire's opaque `widgets` / `icon` blobs to those schema types.
+## Dev loop
 
-## Development modes
+```sh
+just setup          # venv + Python and JS deps (picks setup-linux / setup-macos)
+just dev            # daemon (restarts on Python edits) + Vite client over Tailscale HTTPS
+just dev-lan        # the same with a plain-HTTP LAN client
+```
 
-All commands are `just` recipes (see `Justfile`). Key modes:
+`just dev-daemon` runs the daemon alone under `deckd-dev`, a supervisor that restarts it whenever `daemon/**/*.py` changes; deck YAML hot-reloads either way. `just dev-client-lan` runs Vite alone: open `http://<hostname>:5173` on a phone, and Vite proxies the daemon's routes to the dev daemon on `:8865`, leaving an installed deckd on `:8765` alone. `just run-daemon` is a one-shot daemon serving the built client. For an installable client over HTTPS, see [PWA over HTTPS from the dev server](#pwa-over-https-from-the-dev-server).
 
-| Mode | Command | What it does |
-|---|---|---|
-| Setup | `just setup` | Auto-detects platform, installs Python + Node deps |
-| Full dev stack | `just dev` | Daemon (LAN, auto-restart) + Vite (Tailscale HTTPS) |
-| Dev LAN (no HTTPS) | `just dev-lan` | Daemon (LAN) + Vite (plain HTTP) |
-| Daemon-only dev | `just dev-daemon` | Daemon under file-watch supervisor |
-| Daemon LAN dev | `just dev-daemon-lan` | Same but binds 0.0.0.0 |
-| Client-only dev | `just dev-client-lan` | Vite on LAN, proxies to local daemon |
-| Client Tailscale | `just dev-client-tailscale` | Vite with HTTPS for PWA install |
-| Build client | `just build-client` | TypeScript compile + Vite production build |
-| Static daemon | `just run-daemon` | Daemon with `--client-dist` (serves built client) |
-| Static daemon LAN | `just run-daemon-lan` | Same but binds 0.0.0.0 |
+**Why a venv, not a Nix shell?** The daemon is normal Python — `pip install -e .` is the contract, and the edit/run loop shouldn't need a sandbox. The flake is the clean-machine install story ([GUIDE.md](GUIDE.md#nix-flake-nixos-and-home-manager)): it builds the same source and wires up the udev rule, `input` group, and user service declaratively.
 
-Key daemon CLI flags (in `daemon/deckd/__main__.py`):
-- `--decks-dir PATH` — where to load YAML decks from
-- `--client-dist PATH` — serve built client static files
-- `--bind ADDR` — repeatable, literal IP or `iface:<name>` (default: `127.0.0.1` + `::1`)
-- `--port N` — listen port (default `8765`; `0` asks the kernel for an ephemeral one)
-- `--no-auth` — disable shared-password auth (dev only)
-- `--verbose` — debug-level logging
+### Design tooling (no daemon required)
 
-### Worktrees (`git worktree`)
+The client can be viewed and design-iterated without a running daemon:
+
+- **Demo mode** — append `?demo=<name>` to the client URL (`firefox`, `default`, or `showcase`) to render a fixture deck with the WebSocket disabled. The `showcase` fixture exercises every icon path (Lucide glyphs, Simple Icons brand logos, per-button colour, a no-icon button, and the unknown-icon placeholder). Dev-only; adds no cost when the param is absent. (To pin a *real* daemon deck instead, use `?deck=<name>`; see the guide's [Pinning and overriding decks](GUIDE.md#pinning-and-overriding-decks).)
+- **Responsive gallery** — `cd client && npm run dev`, then open `/gallery.html`. Renders the real client in phone / large-phone / 7" / 10"-tablet iframes at once, with deck, orientation, and **key hints** selectors — for checking how a deck reads across screen sizes (the key-hints toggle drives each frame's `?showKeyHints=1`). Dev-only entry, not in the production build.
+- **Screenshot page** — `cd client && npm run dev`, then open `/screenshots.html`. Renders curated demo views inside phone-framed iframes, one per configured shot — the source of truth for `just screenshots`. Curate the list by editing the `SHOTS` array in `client/src/Screenshots.tsx`.
+- **Layout explainer** — `cd client && npm run dev`, then open `/help`. The user-facing help page (also mounted standalone as `/help.html`, and from Settings via the **How layout and sizing work** link). It imports the real `client/src/reflow.ts`, so its diagrams cannot disagree with the app; a design mockup with chrome modelling and every settled-fork toggle lives at `docs/mockups/reflow-adr0011.html`.
+- **Ladle** (component workbench) — `cd client && npm run ladle`. Components in isolation, plus `Surface → Device sizes` stories that render the grid in fixed phone/tablet frames. Stories live in `src/*.stories.tsx`.
+
+### Hosted demo (GitHub Pages)
+
+Every push to `main` builds the homepage, the client and Ladle and publishes them to GitHub Pages, so the previews above can be browsed with no daemon and no local checkout. `scripts/build_pages.sh` assembles the site, and `just pages` builds and serves the same thing locally on :5290.
+
+- **Homepage** — [jonocodes.github.io/deckd/](https://jonocodes.github.io/deckd/). Source in `site/`; its phones embed the client's showcase demo decks (`?demo=home`, `gmail`, `meet`, `media`, …). `media-player` seeds a single player, so it opens straight into the full-screen player shown next to the `media` list.
+- **Live demo** — [jonocodes.github.io/deckd/demo/](https://jonocodes.github.io/deckd/demo/). Pick an app on a pretend desktop and the client (below) switches to its deck. Source in `site/demo/`.
+- **Demo client** — `demo/client/` is the real client running on pretend data. It's there only for the homepage and the demo page to embed (`demo/client/?demo=gmail`, …), so nothing links to it; a visit without `?demo=` (or `?playground`) forwards to the demo page (`VITE_DEMO_PAGE`, set by `scripts/build_pages.sh`). A daemon-served client never redirects. Deep links to a view (`demo/client/trackpad?demo=firefox`) work because the site's `404.html` is the client.
+- **Responsive gallery** — [jonocodes.github.io/deckd/demo/client/gallery.html](https://jonocodes.github.io/deckd/demo/client/gallery.html).
+- **Layout help** — [jonocodes.github.io/deckd/demo/client/help.html](https://jonocodes.github.io/deckd/demo/client/help.html). The standalone build of the in-app explainer (below); no daemon, no icons.
+- **Ladle stories** — [jonocodes.github.io/deckd/ladle/](https://jonocodes.github.io/deckd/ladle/).
+
+The workflow is `.github/workflows/deploy-pages.yml`; the client and Ladle are built with sub-path bases so they resolve under `/deckd/`. `PAGES_HOST=0.0.0.0 just pages` serves the local copy to another device.
+
+### PWA over HTTPS from the dev server
+
+For an installable client that still hot-reloads, `just dev-client-tailscale` serves Vite over HTTPS on your tailnet. It:
+
+1. Uses `tailscale cert` to provision (or reuse) a Let's-Encrypt cert for your tailnet hostname.
+2. Runs Vite's dev server on `:5173` with HTTPS backed by that cert.
+3. Configures Vite to proxy the daemon's routes (`/ws`, `/health`, …) to the local dev daemon on `:8865`, so the whole app is same-origin — no extra `VITE_DECKD_WS` config, HMR still works, PWA install still eligible.
+
+```sh
+# One-time: enable HTTPS certs for your tailnet
+# https://login.tailscale.com/admin/dns  →  "Enable HTTPS"
+
+# Terminal 1 — daemon on localhost (the recipe expects it at 127.0.0.1:8865):
+just dev-daemon
+
+# Terminal 2 — Vite HTTPS backed by tailscale cert:
+just dev-client-tailscale
+```
+
+On first run the recipe writes `<host>.crt` / `<host>.key` under `client/.tls/` (gitignored). Then it prints the URL. Open `https://<hostname>.<tailnet>.ts.net:5173/` on the phone — Chrome's install banner should appear, tap "Add to Home Screen", and deckd installs fullscreen.
+
+Cert files last ~3 months (Let's Encrypt); delete `client/.tls/*` and rerun the recipe to renew.
+
+**What Tailscale is (and isn't) doing.** This flow uses Tailscale for three lightweight things, and nothing else:
+
+1. **DNS.** `<host>.<tailnet>.ts.net` resolves to the desktop's tailnet IP.
+2. **Routing.** The phone (on the tailnet) can reach that IP.
+3. **The cert.** `tailscale cert` mints a Let's Encrypt cert for the hostname and drops the `.crt` / `.key` files where Vite reads them.
+
+Tailscale is **not** running an application proxy — `tailscale serve status` will show nothing when this is set up, and that's correct. Vite binds `0.0.0.0:5173` directly with HTTPS, terminates TLS with the cert itself, and proxies `/ws` internally to the daemon at `127.0.0.1:8865`. The phone's connection lands on Vite; the daemon only ever sees localhost traffic.
+
+That's why the URL you see in devtools is `wss://<host>.<tailnet>.ts.net:5173/ws` (Vite's port), not `:8865` (daemon's port).
+
+**Troubleshooting — page loads but `wss://…:5173/ws` won't connect and no password prompt appears.** This is almost always the daemon being down, not a cert problem: the page loads over HTTPS (so the cert is fine, and `wss://` reuses it), but Vite's `/ws` proxy has no upstream to forward to, so the socket is dropped mid-handshake. Because the password exchange never completes, the password screen never renders — the client just loops on reconnect. Check `curl -s http://127.0.0.1:8865/health`; if it fails, (re)start the daemon. Note the password lives in per-origin `localStorage`, so entering it once at `localhost:5173` does **not** carry over to the `<host>.ts.net:5173` origin — enter it again there. If the daemon itself won't start, it fails fast with `cannot bind 127.0.0.1:8865 — another process is already listening there` (usually a stale `deckd`); clear it with `pkill -f bin/deckd` and relaunch.
+
+For the installed daemon, without a dev server, see [PWA install over HTTPS](GUIDE.md#pwa-install-over-https-tailscale) in the guide.
+
+## Worktrees (`git worktree`)
 
 Each `git worktree add` is a fully independent checkout. Paths inside the
 daemon, tests, and scripts are anchored to the file's own location
@@ -169,17 +157,11 @@ just worktree-adopt
 ```
 
 "Adopt", not "create", because the checkout usually already exists — an agent
-harness (Paseo, Cursor) or a plain `git worktree add` made it, and this claims
-it afterwards. It is idempotent, so it's also the repair command. It:
-
-1. assigns the lowest free port offset and writes it to a gitignored `./.env`
-   (the primary prefers offset 0, but moves off it if those ports are taken);
-2. writes an `.envrc` that resolves the **primary** checkout's flox
-   environment (only if the primary itself uses direnv/flox — the repo doesn't
-   prescribe either), and runs `direnv allow`;
-3. copies gitignored-but-shareable files over, currently `client/.tls`
-   (host-wide certs that otherwise cost a `sudo` prompt per worktree);
-4. runs `just setup` — pass `--no-install` to skip that and do it yourself.
+harness or a plain `git worktree add` made it, and this claims it afterwards.
+It's idempotent, so it's also the repair command: it assigns a port offset
+(written to a gitignored `./.env`), writes an `.envrc` that reuses the primary
+checkout's toolchain, copies shareable gitignored files such as `client/.tls`,
+and runs `just setup` (`--no-install` skips that).
 
 Then:
 
@@ -189,7 +171,7 @@ just worktree-list     # all worktrees, their ports, and whether they're ready
 just worktree-create B # git worktree add ../deckd-B on a new branch, then adopt it
 ```
 
-#### Ports
+### Ports
 
 The one genuinely shared resource is the host's port space. Every checkout
 gets an offset applied to all four bases at once, so its ports stay mentally
@@ -212,35 +194,16 @@ The primary prefers offset 0 and normally needs no `.env` at all. It does
 and says so. Delete its `.env` and re-adopt to move back once the port frees
 up.
 
-Worktrees adopted before the dev base moved have `DECKD_PORT` in the prod
-range (`8766`, …). They keep their offset; `just worktree-doctor` flags them
-and `just worktree-adopt` rewrites the daemon port onto the new base (and
-drops a primary's `.env` entirely, since the installed deckd was the only
-reason it moved).
-
 An offset is only free when *all four* of its ports are, so a stray process on
 one port pushes the whole group along rather than producing a half-working
 checkout.
 
-`.env` is loaded automatically by every recipe (`set dotenv-load` in the
-Justfile), so `just dev`, `just kill`, `just smoke`, and `just test-all` all
-target the current checkout with no env-var juggling. An explicit variable
-still wins for a one-off: `DECKD_PORT=9000 just dev`.
+`.env` is loaded by every recipe, so `just dev`, `just status`, `just kill`,
+`just smoke`, and `just test-all` all target the current checkout — including
+the e2e and smoke ports, so two checkouts can run `just test-all` at once. An
+explicit variable still wins for a one-off: `DECKD_PORT=9000 just dev`.
 
-- `DECKD_PORT` becomes `deckd-dev`'s `--port` (`dev-daemon`, `dev-daemon-lan`,
-  `dev`, `dev-lan`) — and `deckctl`'s `--port` in `just status`, `diag`,
-  `decks`, and `metrics`, so those report on *this* checkout's daemon rather
-  than whatever holds the default port.
-- `VITE_PORT` becomes Vite's `--port`; when it differs from 5173 the recipe
-  drops `--strictPort` so Vite falls through if the port is busy, and sets
-  `DECKD_UPSTREAM` so the `/ws` + `/health` proxy reaches *this* checkout's
-  daemon.
-- `DECKD_E2E_PORT` moves the Playwright fixture daemon and its throwaway
-  decks dir; `DECKD_SMOKE_PORT` moves the in-process smoke server. Together
-  they let two checkouts run `just test-all` simultaneously.
-- `just kill` only tears down the current checkout's ports.
-
-#### Running dev alongside an installed deckd
+### Running dev alongside an installed deckd
 
 A machine can run an installed deckd service (systemd/launchd/home-manager)
 and any number of dev instances at once. What's isolated, and what isn't:
@@ -274,7 +237,7 @@ In practice: run as many daemons as you like, but only drive *one* client at a
 time, and on KDE expect focus-dependent behaviour to follow the most recently
 started daemon.
 
-#### Toolchain: shared env, per-worktree venv
+### Toolchain: shared env, per-worktree venv
 
 A worktree has no `.flox/` of its own, and direnv's stdlib `use flox` requires
 a local one — so the generated `.envrc` calls `flox activate -d <primary>`
@@ -313,49 +276,26 @@ Run these in order. Each step must pass before the next.
 | Step | Command | What it verifies |
 |---|---|---|
 | 1. Python typecheck | `pyright daemon` | Type correctness of the daemon |
-| 2. Python tests | `pytest` (or `just test`) | Full unit + integration test suite, including the protocol drift guard (#76) |
-| 3. Focus-wire contracts | `node scripts/test_focus_wire_shape.mjs && node scripts/test_kwin_focus_bridge.mjs` | GNOME + KWin producers agree on the window-JSON shape and the daemon parser reconciles it (pure, no compositor; #130) |
+| 2. Python tests | `pytest` (or `just test`) | Full unit + integration test suite, including the protocol drift guard |
+| 3. Focus-wire contracts | `node scripts/test_focus_wire_shape.mjs && node scripts/test_kwin_focus_bridge.mjs` | GNOME + KWin producers agree on the window-JSON shape and the daemon parser reconciles it (pure, no compositor) |
 | 4. TypeScript compile | `cd client && npx tsc --noEmit` | Type correctness of the client |
 | 5. Client unit tests | `cd client && npm run test:unit` | Vitest unit tests |
 | 6. Client E2E tests | `cd client && npm run test:e2e` | Playwright browser tests (boots daemon) |
-| 7. Smoke test | `just smoke` | End-to-end: boots daemon, connects WS, fires all action primitives against a stable fixture (`scripts/smoke_fixtures/`, #77) |
+| 7. Smoke test | `just smoke` | End-to-end: boots daemon, connects WS, fires all action primitives against a stable fixture (`scripts/smoke_fixtures/`) |
 | 8. Client lint | `cd client && npm run lint` | ESLint |
 
 Steps 1, 3, and 4 are cheap gates. Always run at least steps 1–4 before considering changes complete.
 
-One-command reproduction of CI locally (#77): `just test-all` runs the whole ladder in order, with the same per-step headers CI emits so failures identify the subsystem and how to re-run. The ubuntu `test` job in `.github/workflows/ci.yml` mirrors this ladder step-for-step, including `npm ci` for a lockfile-exact install; the macOS, Nix, and 3.12 jobs are CI-only (run `just nix-check` for the Nix one). `tests/test_ci_ladder_parity.py` fails the build if the two ladders drift.
+One-command reproduction of CI locally: `just test-all` runs the whole ladder in order, with the same per-step headers CI emits so failures identify the subsystem and how to re-run. The ubuntu `test` job in `.github/workflows/ci.yml` mirrors this ladder step-for-step, including `npm ci` for a lockfile-exact install; the macOS, Nix, and 3.12 jobs are CI-only (run `just nix-check` for the Nix one). `tests/test_ci_ladder_parity.py` fails the build if the two ladders drift.
 
 Nix packaging has its own ladder entry: `just nix-check` (or `nix flake check -L`) builds `packages.deckd` and the watcher bundles, evaluates the NixOS and home-manager modules against dummy configs (`nix/tests/modules.nix`), unit-tests the activation scripts in a sandbox (`nix/tests/scripts.nix`), and boots the packaged daemon on loopback to check `/health`, the bundled client, and the bundled decks (`nix/tests/smoke.nix`).
 
 **Python version policy.** The declared floor is 3.11 (`requires-python`): the main ladder runs on 3.11 and local dev venvs use it. The Nix package ships 3.12 because nixos-unstable's 3.11 package set can no longer build the dependency closure, so CI carries a separate 3.12 job (pytest + smoke) to cover the interpreter Nix users actually run. Don't add a third version without a reason recorded here.
 
-Host-safe modes (#77): `just smoke` boots the daemon against `scripts/smoke_fixtures/` — no real desktop, no real input devices, no media player required. The `scripts/no-evdev/` shim (used by `client/e2e`) replaces the uinput sink with a logging-only one when the host can't open `/dev/uinput`. The macOS CI job runs the platform-parity + macOS-backend tests only, which read PyObjC capability flags and never require a live desktop or input device.
+Host-safe modes: `just smoke` boots the daemon against `scripts/smoke_fixtures/` — no real desktop, no real input devices, no media player required. The `scripts/no-evdev/` shim (used by `client/e2e`) replaces the uinput sink with a logging-only one when the host can't open `/dev/uinput`. The macOS CI job runs the platform-parity + macOS-backend tests only, which read PyObjC capability flags and never require a live desktop or input device.
 
 Some behaviour sits **above** this ladder — it can only be confirmed by a human on real hardware / a live session (e.g. actual `uinput` injection, focus-watching on a real desktop). When a change is merged but this is its only remaining gate, label the issue `human-verification-required` and keep it open until a human signs off. See [docs/agents/triage-labels.md](agents/triage-labels.md#verification-state-repo-extension).
 
 The full picture — what each layer covers, what it fakes, and the planned
 desktop-integration tier that would automate parts of the human step — is in
 [docs/TESTING.md](TESTING.md).
-
-## Authoritative artifacts
-
-For each concern, exactly one artifact is authoritative. Others derive from it.
-
-| Concern | Authoritative source | Notes |
-|---|---|---|
-| Domain vocabulary | `CONTEXT.md` | Ubiquitous language; all code, tests, and docs use these terms |
-| Architecture decisions | `docs/adr/` | Individual ADRs are numbered; `docs/adr/README.md` indexes them |
-| Wire protocol (downstream) | `daemon/deckd/protocol.py` (`ServerMessage`) | TS mirror generated to `client/src/protocol.generated.ts` by `scripts/codegen_protocol_ts.py`; drift guard in `tests/test_protocol_ts_drift.py` |
-| Wire protocol (upstream) | `daemon/deckd/protocol.py` (`ClientMessage`) | (same as downstream) |
-| Deck schema | `daemon/deckd/decks.py` (`Deck`, `Widget`, `Action`) | Deck YAML is validated against these Pydantic models |
-| Action dispatch | `daemon/deckd/actions.py` | What happens when a button is pressed |
-| Platform backend interface | `daemon/deckd/platform.py` (`PlatformBackend` Protocol) | OS-specific backends implement this |
-| CLI flags | `daemon/deckd/__main__.py` (argparse) | The running daemon is self-documenting via `--help` |
-| HTTP endpoints | `daemon/deckd/server.py` (aiohttp routes) | `/health`, `/diag`, `/decks`, `/metrics`, `/media/...`, `/mpris/...`; mutating: `POST /reload`, `POST /deck/{id}` (runtime override), `PUT /decks/{id}` (save), `POST /decks` (create) |
-| Build/test commands | `Justfile` | All common commands in one place |
-| Verification ladder | `Justfile` (`test-all`) | `docs/ONBOARDING.md` lists the steps; the ubuntu `test` job in `.github/workflows/ci.yml` mirrors them; drift guard in `tests/test_ci_ladder_parity.py` |
-| Client rendering | `client/src/App.tsx` | Root component; widget components render per their kind |
-| Triage labels | `docs/agents/triage-labels.md` | Five-label triage vocabulary + the `human-verification-required` lifecycle state |
-| Research notes | `docs/research/` | Built-in actions catalog, etc. |
-
-Prose documentation links to code for schematic, flag, endpoint, and behavioral details — it does not duplicate them. The code is the ultimate source of truth for behavior.

@@ -1,17 +1,4 @@
-"""Dev supervisor: runs the daemon as a child and restarts it on Python edits.
-
-Deck YAML is watched by the daemon itself (see
-``Server.run_decks_watcher``) so live-config editing works regardless of
-whether this supervisor is running. This process exists solely because
-Python doesn't hot-reload itself — any edit under ``daemon/**/*.py``
-requires spawning a fresh process.
-
-Any CLI args this supervisor doesn't recognise are forwarded verbatim to
-the child, so ``deckd-dev --host 0.0.0.0 --verbose`` works the same as
-``deckd --host 0.0.0.0 --verbose`` (plus the restart-on-edit behaviour).
-
-Run with: python -m deckd.dev  (or `deckd-dev` once installed)
-"""
+"""Dev supervisor: restarts the daemon on Python edits (deck YAML is hot-reloaded by the daemon itself)."""
 from __future__ import annotations
 
 import argparse

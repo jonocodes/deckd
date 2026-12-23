@@ -9,9 +9,8 @@ import urllib.request
 
 from . import PASSWORD_HEADER, __version__
 
-# deckctl deliberately does NOT read ~/.config/deckd/password itself (that's
-# the daemon's file; reaching into it would be a layering violation) — a
-# remote password comes from --password or $DECKD_PASSWORD only.
+# Deliberately does not read ~/.config/deckd/password: that file is the
+# daemon's, so the password comes from --password or $DECKD_PASSWORD only.
 
 
 def main() -> None:
@@ -68,14 +67,7 @@ def main() -> None:
 
 
 def _status(base: str, headers: dict[str, str]) -> None:
-    """``deckctl status``: GET /health and pretty-print the bind surface.
-
-    Issue #66: ``/health`` now carries ``bind``, ``addresses``, and
-    ``url`` so an operator can confirm the daemon is listening on the
-    addresses they expect. The output still ends with the raw JSON
-    so a script can pipe it through ``jq`` unchanged — ``_status``
-    just prepends a one-line summary when ``url`` is present.
-    """
+    """The output still ends with the raw /health JSON so scripts can parse it."""
     req = urllib.request.Request(f"{base}/health", headers=headers)
     with urllib.request.urlopen(req, timeout=3) as resp:
         body = json.loads(resp.read())
@@ -100,7 +92,6 @@ def _get_and_print(url: str, headers: dict[str, str]) -> None:
 
 
 def _get_and_print_text(url: str, headers: dict[str, str]) -> None:
-    """Variant of :func:`_get_and_print` for non-JSON endpoints (e.g. ``/metrics``)."""
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=3) as resp:
         body = resp.read().decode("utf-8")

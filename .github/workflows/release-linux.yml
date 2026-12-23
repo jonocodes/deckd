@@ -1,7 +1,7 @@
 name: Release Linux (AppImage + tarball)
 
-# The build is the same `just` recipes a contributor runs locally, so CI and
-# the documented path can't drift; this workflow only supplies the runner,
+# The build is the same `just` recipes a contributor runs locally
+# (docs/RELEASING.md), so CI and the documented path can't drift; this workflow only supplies the runner,
 # toolchain and publish step.
 #
 # aarch64 has no evdev-binary wheel, so the recipe source-builds python-evdev.

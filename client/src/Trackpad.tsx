@@ -47,7 +47,7 @@ type PointerState = {
  *     a keyboard user can drive the cursor without leaving the keys.
  *
  * All state is held in refs so React re-renders never touch the pointer hot
- * path (see INCEPTION.md §5.2). Pointer capture is set per-pointer so a
+ * path. Pointer capture is set per-pointer so a
  * finger sliding off the trackpad still reports moves.
  */
 export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {

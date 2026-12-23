@@ -1,4 +1,4 @@
-"""Verify links in AGENTS.md and agent-facing docs resolve to existing files."""
+"""Verify links in every repo doc resolve to existing files and headings."""
 from __future__ import annotations
 
 import re
@@ -9,12 +9,12 @@ import pytest
 REPO_ROOT = Path(__file__).parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
 
-DOCS_TO_CHECK = [
-    REPO_ROOT / "AGENTS.md",
-    DOCS_DIR / "ONBOARDING.md",
-    DOCS_DIR / "ARCHITECTURE.md",
-    DOCS_DIR / "adr" / "README.md",
-]
+DOCS_TO_CHECK = sorted(
+    [
+        *REPO_ROOT.glob("*.md"),
+        *DOCS_DIR.rglob("*.md"),
+    ]
+)
 
 MARKDOWN_LINK = re.compile(r"\]\(([^)]+)\)")
 
@@ -54,18 +54,21 @@ def _slugify(heading: str) -> str:
     turn runs of whitespace into single hyphens. E.g.
     ``Verification state (repo extension)`` -> ``verification-state-repo-extension``.
     """
-    slug = heading.strip().lower()
+    slug = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).strip().lower()
     slug = re.sub(r"[^\w\s-]", "", slug)
     slug = re.sub(r"\s+", "-", slug)
     return slug
 
 
-@pytest.mark.parametrize("doc_path", DOCS_TO_CHECK)
+DOC_IDS = [str(d.relative_to(REPO_ROOT)) for d in DOCS_TO_CHECK]
+
+
+@pytest.mark.parametrize("doc_path", DOCS_TO_CHECK, ids=DOC_IDS)
 def test_doc_exists(doc_path: Path) -> None:
     assert doc_path.exists(), f"{doc_path.relative_to(REPO_ROOT)} must exist"
 
 
-@pytest.mark.parametrize("doc_path", DOCS_TO_CHECK)
+@pytest.mark.parametrize("doc_path", DOCS_TO_CHECK, ids=DOC_IDS)
 def test_links_resolve(doc_path: Path) -> None:
     if not doc_path.exists():
         pytest.skip(f"{doc_path.relative_to(REPO_ROOT)} does not exist")

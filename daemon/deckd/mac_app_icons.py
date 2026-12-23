@@ -1,36 +1,9 @@
-"""macOS resolver for the ``desktop`` icon source (issue #187 on a Mac).
+"""macOS twin of :class:`deckd.desktop_icons.DesktopIconIndex`; ids are ``CFBundleIdentifier``.
 
-The macOS twin of :class:`deckd.desktop_icons.DesktopIconIndex`, with the
-same interface the server consumes (``apps()`` and ``icon_path(id)``), so
-``icon: {source: desktop, name: org.mozilla.firefox}`` and the editor's
-**Apps** tab work on a Mac. The id is the app's ``CFBundleIdentifier``.
-
-1. **Scan** (cheap, every ``ttl`` seconds): ``*.app`` bundles directly in
-   ``/Applications``, ``/System/Applications`` and ``~/Applications``, plus
-   one level of subfolders (``Utilities``, ``Home Manager Apps``, Chrome's
-   ``Chrome Apps.localized``…). Only ``Contents/Info.plist`` is read:
-   id = ``CFBundleIdentifier``; name = ``CFBundleDisplayName`` or
-   ``CFBundleName`` or the bundle stem. Bundles with no id (or an id that
-   isn't a plain reverse-DNS string) are skipped. ``LSUIElement`` /
-   ``LSBackgroundOnly`` apps are *kept*: menu-bar utilities are real apps
-   a deck may launch, and the picker's search copes with a longer list.
-   The earliest root wins when two bundles share an id.
-2. **Render** (lazy, at icon-request time — never during the scan; the
-   server already calls this off the event loop): the bundle's
-   ``CFBundleIconFile`` ``.icns`` is converted with ``sips`` to a 256 px
-   PNG. Apps with an asset catalog (``Assets.car``) render through AppKit's
-   ``NSWorkspace.iconForFile_`` instead — the catalog is what Finder shows,
-   and the ``.icns`` beside it can be a blank stub (macOS 26's Books) — with
-   ``sips`` as the fallback; apps whose ``sips`` run fails fall back to
-   AppKit too. Results are cached in
-   ``~/Library/Caches/deckd/app-icons/<id>.png``; the PNG's mtime is set to
-   the source's, and it is re-rendered whenever they differ (an updated app
-   can carry an *older* build-time mtime than our cache, so "newer" is not
-   enough).
-
-Like the Linux index, the icon route only serves ids found by the scan, so
-a client string never becomes a filesystem path. Both converters are
-injectable so tests never call ``sips`` or AppKit.
+Menu-bar (``LSUIElement``) apps are kept: they're real apps a deck may launch.
+A cached PNG is re-rendered whenever its mtime differs from the source's, not
+just when older, because an updated app can carry an older build-time mtime.
+The icon route serves only scanned ids, so a client string never becomes a path.
 """
 from __future__ import annotations
 
@@ -63,8 +36,7 @@ Converter = Callable[[Path, Path], bool]
 
 @dataclass(frozen=True)
 class MacApp:
-    """One installed ``.app`` bundle. ``icns`` is where its plist says the
-    ``.icns`` should be; it may not exist (``Assets.car``-only apps)."""
+    """``icns`` may not exist (``Assets.car``-only apps)."""
 
     id: str
     name: str
@@ -73,8 +45,6 @@ class MacApp:
 
 
 def default_app_roots(home: Path | None = None) -> list[Path]:
-    """Where installed apps live, in precedence order. ``Utilities`` and
-    other one-level folders inside these are picked up by the scan."""
     home = Path.home() if home is None else home
     return [Path("/Applications"), Path("/System/Applications"), home / "Applications"]
 
@@ -85,7 +55,6 @@ def default_cache_dir(home: Path | None = None) -> Path:
 
 
 def sips_icns_to_png(src: Path, dest: Path) -> bool:
-    """Convert an ``.icns`` to a ``ICON_SIZE`` px PNG with the built-in ``sips``."""
     try:
         proc = subprocess.run(
             [_SIPS, "-s", "format", "png", "-Z", str(ICON_SIZE), str(src), "--out", str(dest)],
@@ -99,15 +68,13 @@ def sips_icns_to_png(src: Path, dest: Path) -> bool:
     return proc.returncode == 0
 
 
-# AppKit drawing state (the current NSGraphicsContext) is per-thread, but
-# NSWorkspace/NSImage thread-safety is only loosely documented — render one
-# icon at a time. Each render is ~0.1 s, and only for apps without an .icns.
+# NSWorkspace/NSImage thread-safety is only loosely documented, so render one
+# icon at a time (~0.1 s each).
 _APPKIT_LOCK = threading.Lock()
 
 
 def appkit_bundle_to_png(bundle: Path, dest: Path) -> bool:
-    """Render the icon Finder/Dock show for ``bundle`` (including one from
-    ``Assets.car``) to a ``ICON_SIZE`` px PNG via AppKit."""
+    """Renders what Finder shows, including an ``Assets.car`` icon sips can't read."""
     try:
         # pyobjc ships no stubs; ``Any`` keeps pyright quiet on Linux too.
         AppKit: Any = importlib.import_module("AppKit")
@@ -143,7 +110,6 @@ def appkit_bundle_to_png(bundle: Path, dest: Path) -> bool:
 
 
 def _bundles(root: Path) -> list[Path]:
-    """``*.app`` directly in ``root`` and in its immediate subfolders."""
     found: list[Path] = []
     try:
         entries = sorted(root.iterdir())
@@ -187,12 +153,6 @@ def _read_app(bundle: Path) -> MacApp | None:
 
 
 class MacAppIconIndex:
-    """Lazily-built, periodically refreshed bundle-id -> icon index.
-
-    Same shape as :class:`deckd.desktop_icons.DesktopIconIndex`: ``apps()``
-    for the picker, ``icon_path(id)`` for the icon route (blocking; call
-    it off the event loop).
-    """
 
     def __init__(
         self,
@@ -217,11 +177,9 @@ class MacAppIconIndex:
         self._render_locks_guard = threading.Lock()
 
     def apps(self) -> list[MacApp]:
-        """Installed apps, sorted by name."""
         return sorted(self._index().values(), key=lambda a: (a.name.casefold(), a.id))
 
     def icon_path(self, app_id: str) -> Path | None:
-        """The cached PNG for ``app_id``, rendering it first if needed."""
         app = self._index().get(app_id)
         if app is None:
             return None
@@ -254,10 +212,9 @@ class MacAppIconIndex:
         icns = app.icns if app.icns is not None and app.icns.is_file() else None
         car = app.bundle / "Contents" / "Resources" / "Assets.car"
         has_car = car.is_file()
-        # An asset catalog is the icon macOS itself shows. Its sibling .icns
-        # may be a stub: macOS 26's Books ships a ~2 KB placeholder
-        # AppIcon.icns that sips renders blank. So AppKit goes first when
-        # there's a catalog, and sips first otherwise (faster, no AppKit lock).
+        # An asset catalog is what macOS shows, and its sibling .icns may be a
+        # stub (macOS 26's Books renders blank via sips), so AppKit goes first
+        # then. Otherwise sips first: faster, and no AppKit lock.
         source = car if has_car else (icns or app.bundle / "Contents" / "Info.plist")
         try:
             stamp = source.stat().st_mtime_ns

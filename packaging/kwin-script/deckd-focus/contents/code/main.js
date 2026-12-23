@@ -16,8 +16,8 @@
 //   * raise inverts to ENQUEUE-AND-POLL — the daemon can't call into
 //     KWin, so it queues a window id and this script drains the queue on
 //     a QTimer tick (DrainPendingRaises) and sets workspace.activeWindow.
-// See docs/spike-kde-wayland-focus.md §"Recommended path" and
-// docs/PLATFORM-PARITY.md (KDE backend note) for the full rationale.
+// Rationale: docs/PLATFORM-PARITY.md (KDE backend note); the original
+// investigation is archived (docs/ARCHIVE.md, archive/docs-spike-kde-wayland-focus).
 //
 // KWin API surface used (all verified against invent.kde.org/plasma/kwin
 // master — see the #133 research notes; stable since KWin 6.0):

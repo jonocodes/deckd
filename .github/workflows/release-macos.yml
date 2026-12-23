@@ -1,7 +1,7 @@
 name: Release macOS app
 
-# The build is the same `just build-macos-dmg` a contributor runs locally, so
-# CI and the documented path can't drift.
+# The build is the same `just build-macos-dmg` a contributor runs locally
+# (docs/RELEASING.md), so CI and the documented path can't drift.
 #
 # arm64 only: macos-15 runners are Apple Silicon.
 #
