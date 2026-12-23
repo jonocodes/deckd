@@ -693,7 +693,7 @@ Beyond the source-checkout + LaunchAgent path above, deckd ships as a self-conta
 #### Install
 
 1. Download `deckd-<version>.dmg` from the [GitHub releases](https://github.com/jonocodes/deckd/releases) and drag **deckd** into **Applications**.
-2. Open it once to get past Gatekeeper. Release DMGs are signed with the project's self-signed certificate (see [Code signing](#code-signing-self-signed-certificate)) but **not notarized** (no paid Apple Developer Program), so macOS refuses the first launch of a browser download with *"deckd" Not Opened* / *Apple could not verify…*. This happens once per install, not on every launch:
+2. Open it once to get past Gatekeeper. Release DMGs are signed with the project's self-signed certificate (see [Code signing](RELEASING.md#code-signing)) but **not notarized** (no paid Apple Developer Program), so macOS refuses the first launch of a browser download with *"deckd" Not Opened* / *Apple could not verify…*. This happens once per install, not on every launch:
    - **macOS 15 (Sequoia) and later:** click **Done** on that dialog, open System Settings → **Privacy & Security**, scroll down to **Security**, click **Open Anyway** next to the deckd message, confirm, and enter your password. The button only appears after a blocked launch, and only for about an hour. Right-click → **Open** no longer works on these versions.
    - **macOS 14 and earlier:** right-click deckd in Applications → **Open** → **Open**.
    - **Either version, from Terminal:** remove the quarantine flag, then open it normally:
@@ -757,71 +757,11 @@ open -a /Applications/deckd.app
 
 #### Building it yourself
 
-Build **on a Mac** (a `.app` needs Apple tooling):
-
-```sh
-just build-macos-app     # -> dist/deckd.app
-just build-macos-dmg     # -> dist/deckd-<version>.dmg
-```
-
-Without the signing certificate a local build is ad-hoc, so running it means granting permissions to `dist/deckd.app`, and again after every rebuild. Set `DECKD_CODESIGN_IDENTITY` to sign it with the project certificate instead (see [Code signing](#code-signing-self-signed-certificate)).
-
-Verified on hardware (macOS 26.6.2, Apple Silicon, 2026-11-18): installed from the release DMG and driven from a phone over LAN, focus-following deck switching, the trackpad, the scroll strip, and keyboard-shortcut buttons all worked once Accessibility and Automation were granted to `deckd.app`, and none of them (except deck switching) did before.
-
-#### Releasing a DMG
-
-Pushing a `v*` tag runs [`.github/workflows/release-macos.yml`](../.github/workflows/release-macos.yml) on a `macos-15` runner: it builds the client, freezes the app, wraps it in a DMG (the same `just build-macos-dmg` recipe above), and attaches the DMG to the GitHub release for that tag. A manual **Run workflow** can attach to an existing tag, or — with **publish** unticked — just build the DMG and upload it as a workflow artifact, for trying a build without making a release.
-
-Before anything is published, a `test-app` job installs the DMG on a second, fresh runner and clicks through the real menu-bar item ([`packaging/macos/test/test-app.sh`](../packaging/macos/test/test-app.sh)). It checks the menu's items, that **Allow LAN access** starts on, closes and reopens the LAN port, toggles its ✓, and that "off" survives a relaunch, **Restart server**, **Open decks folder** (a Finder window), **Open deckd surface** (Safari loads it), **Quit**, and that an in-place upgrade keeps the password and decks. It uploads screenshots (`deckd-macos-test-app` artifact) of the open menu, the decks folder, the surface in Safari, and the first-run *"deckd wants access to control System Events"* prompt. Pull requests that touch the app run build + test (never publish).
-
-This works on GitHub's free hosted runners because they have a real logged-in desktop, and the image grants Accessibility and Screen Recording to `bash`/`osascript`. The script's `--pregrant` writes deckd's own TCC grants before launch (CI only: it needs Full Disk Access) — otherwise its System Events consent prompt sits on screen and blocks every System Events call. What CI can't cover: grants surviving an upgrade (they're pre-written), and Gatekeeper quarantine on a browser download (`spctl` output is logged, informational).
-
-#### Code signing (self-signed certificate)
-
-Release builds are signed with a self-signed code-signing certificate that never changes, so users' permission grants survive upgrades (see [Upgrading](#upgrading) above). It's free, unlike a Developer ID, but it does **not** clear Gatekeeper's "unidentified developer" warning; that still needs Developer ID + notarization ($99/yr), a later step.
-
-The certificate is generated **once** for the project. A new certificate is a new identity to macOS, so every user would have to re-grant; `make-cert.sh` refuses to overwrite an existing one for that reason.
-
-```sh
-packaging/macos/signing/make-cert.sh ~/deckd-signing     # needs only openssl; prints the SHA-1 identity
-base64 < ~/deckd-signing/deckd-codesign.p12 | gh secret set DECKD_CODESIGN_P12_BASE64
-gh secret set DECKD_CODESIGN_P12_PASSWORD < ~/deckd-signing/deckd-codesign.p12.password
-```
-
-Keep `deckd-codesign.p12` and its password somewhere durable, such as a password manager: the GitHub secrets can't be read back, and these files are the only way to sign a release by hand. To do that on a Mac, import the certificate into your login keychain once and name its identity when building:
-
-```sh
-security import ~/deckd-signing/deckd-codesign.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
-DECKD_CODESIGN_IDENTITY=<sha1 from make-cert> just build-macos-dmg
-```
-
-How the pieces fit ([`packaging/macos/signing/`](../packaging/macos/signing/)):
-
-- `release-macos.yml` runs `import-cert.sh`, which decodes the secret into a throwaway keychain and exports `DECKD_CODESIGN_IDENTITY`. Without the secrets (forks, fork PRs) it warns and the build stays ad-hoc.
-- `just build-macos-app` freezes the app ad-hoc with PyInstaller, then `sign-app.sh` re-signs the bundle with the identity. It doesn't use PyInstaller's own `codesign_identity`, which would force hardened runtime (its library validation rejects a self-signed, Team-ID-less bundle) and a network timestamp.
-- `check-dr.sh` asserts the result: the designated requirement must be `identifier "com.deckd.daemon" and certificate leaf = H"…"`, not `cdhash`. `sign-app.sh` runs it after signing, and `test-app.sh --expect-signed` runs it again on the installed DMG in CI.
-- `tests/test_macos_signing.py` covers the scripts. Its end-to-end case signs a real bundle in a temporary keychain; it runs on macOS CI, or locally with `DECKD_TEST_CODESIGN=1`.
-
-What CI can't show is a grant actually surviving an upgrade, because the runner's grants are pre-written. That needs a human: grant Accessibility to build N, install build N+1 over it, and confirm the trackpad still works without re-adding the app.
-
-To run the same test on your own Mac (it replaces `/Applications/deckd.app`; your terminal needs Accessibility + Screen Recording):
-
-```sh
-just test-macos-app                       # newest dist/deckd-*.dmg
-just test-macos-app path/to/deckd.dmg     # or a downloaded one
-```
-
-The tag (minus a leading `v`) is the version for that release: it names the DMG (`deckd-<version>.dmg`), its volume, and the app's `CFBundleShortVersionString`, so `v20261114.0` yields `deckd-20261114.0.dmg`. See [Versioning and cutting a release](#versioning-and-cutting-a-release). A local build without `DECKD_VERSION` is named by `just version` (from git).
-
-The DMG is **arm64 only** (Apple Silicon): `macos-15` runners are Apple Silicon. An Intel / `universal2` build is a follow-up ([#165](https://github.com/jonocodes/deckd/issues/165), "Open questions").
+Building the app, the DMG, and signing it are maintainer topics: see [RELEASING.md](RELEASING.md#macos-app-dmg).
 
 ### Linux AppImage (experimental, [#168](https://github.com/jonocodes/deckd/issues/168))
 
-Beyond the source-checkout + systemd user unit path above, deckd can be built as a self-contained AppImage: a private Python runtime, the built client, and the decks in one file. The target machine needs no Python, Node, or checkout. Release builds run on any distro with **glibc 2.28 or newer** — Debian 10+, Ubuntu 20.04+, RHEL/Alma/Rocky 8+, current Fedora and Arch (x86_64 and aarch64; not musl distros such as Alpine). Build it **on Linux** (appimagetool wraps a PyInstaller tree in a squashfs):
-
-```sh
-just build-linux-appimage   # -> dist/deckd-<version>-<arch>.AppImage
-```
+Beyond the source-checkout + systemd user unit path above, deckd can be built as a self-contained AppImage: a private Python runtime, the built client, and the decks in one file. The target machine needs no Python, Node, or checkout. Release builds run on any distro with **glibc 2.28 or newer** — Debian 10+, Ubuntu 20.04+, RHEL/Alma/Rocky 8+, current Fedora and Arch (x86_64 and aarch64; not musl distros such as Alpine). Download it from the [releases](https://github.com/jonocodes/deckd/releases); to build it yourself see [RELEASING.md](RELEASING.md#linux-appimage-and-tarball).
 
 The AppImage is **unsigned** and deliberately **not sandboxed**: a sandbox cannot write the udev rule, see `/dev/uinput`, reach the session bus, or install the compositor plugin (see [ADR-0012](adr/0012-linux-distribution-appimage.md), which rules out Flatpak/Snap). Download it, make it executable, and run it:
 
@@ -861,12 +801,7 @@ From a source checkout the same helper is `just install-system-integration` (it 
 
 ### Linux tarball
 
-The same frozen payload as the AppImage, as a plain directory: no FUSE, nothing mounted, and a fixed install path. Pick it over the AppImage for a headless or always-on deck host, on a distro without `libfuse2`, or if you'd rather deckd run as a systemd user service than an XDG autostart entry. Build it on Linux:
-
-```sh
-just build-linux-tarball   # -> dist/deckd-<version>-<arch>.tar.gz
-just build-linux           # both the AppImage and the tarball, one freeze
-```
+The same frozen payload as the AppImage, as a plain directory: no FUSE, nothing mounted, and a fixed install path. Pick it over the AppImage for a headless or always-on deck host, on a distro without `libfuse2`, or if you'd rather deckd run as a systemd user service than an XDG autostart entry.
 
 Install it with the helper that sits at the top of the extracted directory — no arguments needed, it installs the tree it is in:
 
@@ -883,36 +818,9 @@ It does everything the AppImage install does (udev rule, focus watcher, icon, ap
 
 Switching between the AppImage and the tarball is safe: the helper removes the other channel's autostart so two daemons never race for the port. Uninstall with `sudo ~/.local/opt/deckd/install-system-integration.sh --uninstall`. To try it without installing, run `./deckd-<version>-x86_64/bin/deckd` (localhost-only, foreground).
 
-The helper's logic is tested without root: `DECKD_HELPER_TEST_ROOT=DIR` sandboxes its system paths and the user's home under `DIR` (sudo and pkexec scrub it from the environment, so a real install never sees it) — see `tests/test_install_helper.py`.
+### Which version am I running?
 
-#### Releasing the Linux artifacts
-
-A local `just build-linux` freezes against **your** system's glibc, so its artifacts only run on distros at least as new as your machine — fine for trying things, wrong for a release. The release build freezes inside a `manylinux_2_28` container (AlmaLinux 8, glibc 2.28) instead, with Python from python-build-standalone (manylinux's own Pythons are static, and PyInstaller needs a shared libpython):
-
-```sh
-just build-linux-portable   # needs podman or docker; same script CI runs (scripts/build_linux_manylinux.sh)
-just test-linux-floor       # boots the newest tarball on debian:10, ubuntu:22.04, debian:12, fedora:latest
-```
-
-`test-linux-floor` is the proof: a tarball frozen on the GitHub runner's Ubuntu 24.04 (glibc 2.39) fails there with `GLIBC_2.38 not found (required by libpython3.12.so.1.0)` on all but Fedora; the manylinux build passes all four.
-
-Pushing a `v*` tag runs [`.github/workflows/release-linux.yml`](../.github/workflows/release-linux.yml): it runs `just build-linux-portable` and `just test-linux-floor` for **x86_64** on `ubuntu-24.04` and **aarch64** on `ubuntu-24.04-arm`, smoke-tests each AppImage (`--help`, integration extraction, the GUI open/attach path) and each tarball (boot, integration extraction, the helper installing the shipped tree in its sandbox), and — only once both architectures pass — attaches both AppImages, both tarballs, and `deckd-install-system-integration.sh` to the GitHub release for that tag. A manual **Run workflow** can attach to an existing tag, or — with **publish** unticked — just build and upload workflow artifacts. Pull requests that touch Linux packaging run the build, floor test, and smoke tests too (never publish), so a packaging break shows on the PR rather than at release time. aarch64 source-builds `python-evdev` (there is no `evdev-binary` wheel for it).
-
-The tag minus its leading `v` names the artifacts, so `v20261114.0` yields `deckd-20261114.0-x86_64.AppImage`, `deckd-20261114.0-x86_64.tar.gz`, and their `aarch64` twins; the frozen app's own `deckd --version` reports the same (the release job checks). A local build without `DECKD_VERSION` is named by `just version` (from git).
-
-### Versioning and cutting a release
-
-Releases use CalVer, **`vYYYYMMDD.N`** ([ADR-0013](adr/0013-calver-versioning.md)): the UTC date as one number, then a counter from `0` for releases made that day — `v20261114.0`, a same-day fix `v20261114.1`, then `v20261115.0`. A release candidate takes a suffix (`v20261201.0-rc1`) and publishes as a GitHub prerelease without using up its number.
-
-The git tag is the only place a version lives. `setuptools-scm` derives the package version from it at install time — exactly `20261114.0` on the tag, `20261114.0.post1.dev3+g<sha>` after it — so there are no version files to bump. Ask any running daemon which release it is: `deckd --version`, `deckctl status`, `curl -s localhost:8765/health | jq .version`, or the client's **settings** diagnostics.
-
-To cut a release from an up-to-date, clean `main`:
-
-```sh
-just release   # shows the next tag + commit, asks, then tags and pushes
-```
-
-The pushed tag runs both release workflows; each publishes only after its builds and tests pass, and both attach to the same GitHub release. `just version` prints the current version (live from git when `setuptools-scm` is installed, which the `dev` extra provides).
+Releases are CalVer tags (`v20261114.0`; see [RELEASING.md](RELEASING.md#versioning)). Ask any running daemon which one it is: `deckd --version`, `deckctl status`, `curl -s localhost:8765/health | jq .version`, or the client's **settings** diagnostics.
 
 **NixOS** users can skip all of the above — the flake's home-manager module owns the same user service, and the NixOS module owns the udev rule and `input` group. See [Nix flake, NixOS, and home-manager](#nix-flake-nixos-and-home-manager).
 
