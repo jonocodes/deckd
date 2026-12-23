@@ -19,6 +19,9 @@ from deckd.platform_macos import (
     MacFocusBackend,
     _build_keystroke_script,
     _is_standard_cg_window,
+    _is_user_app_window,
+    _OwnerApp,
+    _user_windows_from_cg_payloads,
     _window_info_from_cg_payload,
 )
 
@@ -185,12 +188,20 @@ def test_cg_window_payload_maps_to_window_info() -> None:
         workspace=None,
         minimized=False,
         app_name="Firefox",
+        pid=4242,
     )
 
 
 def test_mac_focus_backend_advertises_window_surfaces() -> None:
     assert MacFocusBackend().capabilities() == frozenset(
-        {"watch_active_app", "watch_windows", "raise_window"}
+        {
+            "watch_active_app",
+            "watch_windows",
+            "raise_window",
+            "session_lock",
+            "session_blank",
+            "raise_app",
+        }
     )
 
 
@@ -233,6 +244,112 @@ def test_is_standard_cg_window_accepts_normal_window() -> None:
 )
 def test_is_standard_cg_window_rejects_noise(payload, reason) -> None:
     assert not _is_standard_cg_window(payload)
+
+
+# ---------------------------------------------------------------------------
+# System-agent filter (owner activation policy + denylist fallback)
+# ---------------------------------------------------------------------------
+
+# Shapes taken from a live probe (macOS 26.6.2): the TCC prompt and
+# TickTick (Dock icon hidden) are both *accessory* apps; only the bundle
+# location tells them apart.
+_REGULAR = _OwnerApp(0, "org.mozilla.firefox", "/Applications/Firefox.app")
+_FINDER = _OwnerApp(0, "com.apple.finder", "/System/Library/CoreServices/Finder.app")
+_ACCESSORY_THIRD_PARTY = _OwnerApp(1, "com.TickTick.task.mac", "/Applications/TickTick.app")
+_TCC_PROMPT = _OwnerApp(
+    1,
+    "com.apple.accessibility.universalAccessAuthWarn",
+    "/System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/"
+    "Resources/universalAccessAuthWarn.app",
+)
+_CRYPTEX_AGENT = _OwnerApp(
+    1, "com.example.helper", "/System/Volumes/Preboot/Cryptexes/OS/System/Library/x.xpc"
+)
+_APPLE_NO_PATH = _OwnerApp(1, "com.apple.WebKit.WebContent", None)
+_PROHIBITED = _OwnerApp(2, None, "/usr/sbin/universalaccessd")
+
+
+def _lookup(table):
+    return lambda pid: table.get(pid)
+
+
+@pytest.mark.parametrize(
+    "app,listed",
+    [
+        (_REGULAR, True),
+        (_FINDER, True),  # regular wins even for Apple's own apps
+        (_ACCESSORY_THIRD_PARTY, True),
+        (_TCC_PROMPT, False),
+        (_CRYPTEX_AGENT, False),
+        (_APPLE_NO_PATH, False),
+        (_PROHIBITED, False),
+    ],
+)
+def test_user_app_window_by_activation_policy(app, listed) -> None:
+    payload = _cg_window(1, 100, owner="whatever")
+    assert _is_user_app_window(payload, _lookup({100: app})) is listed
+
+
+@pytest.mark.parametrize(
+    "owner",
+    [
+        "universalAccessAuthWarn",
+        "UserNotificationCenter",
+        "loginwindow",
+        "CoreServicesUIAgent",
+        "SecurityAgent",
+        "Control Center",
+        "Window Server",
+        "Dock",
+        "Notification Center",
+        "coreautha",
+    ],
+)
+def test_denylist_applies_when_lookup_fails(owner) -> None:
+    assert not _is_user_app_window(_cg_window(1, 100, owner=owner), _lookup({}))
+
+
+def test_unknown_owner_listed_when_lookup_fails() -> None:
+    """No AppKit answer and not a known system agent: keep the window, so
+    a lookup outage never empties the switcher."""
+    assert _is_user_app_window(_cg_window(1, 100, owner="Firefox"), _lookup({}))
+
+
+def test_policy_filter_still_requires_a_standard_window() -> None:
+    payload = _cg_window(1, 100, layer=25, owner="Firefox")
+    assert not _is_user_app_window(payload, _lookup({100: _REGULAR}))
+
+
+def test_user_windows_from_payloads_keeps_order_and_drops_agents() -> None:
+    """The live regression: the TCC prompt sat on top of the window list."""
+    payloads = [
+        _cg_window(13957, 5639, owner="universalAccessAuthWarn", title=""),
+        _cg_window(9755, 29413, owner="Firefox"),
+        _cg_window(13944, 92278, owner="TickTick"),
+        _cg_window(77, 20330, layer=8, owner="UserNotificationCenter"),
+        _cg_window(579, 92278, owner="TickTick"),
+    ]
+    calls: list[int] = []
+    table = {5639: _TCC_PROMPT, 29413: _REGULAR, 92278: _ACCESSORY_THIRD_PARTY}
+
+    def lookup(pid):
+        calls.append(pid)
+        return table.get(pid)
+
+    rows = _user_windows_from_cg_payloads(payloads, lookup)
+    assert [(r.window_id, r.app_name, r.pid) for r in rows] == [
+        ("9755", "Firefox", 29413),
+        ("13944", "TickTick", 92278),
+        ("579", "TickTick", 92278),
+    ]
+    # One lookup per owner per snapshot, not per window.
+    assert sorted(calls) == [5639, 29413, 92278]
+
+
+@pytest.mark.parametrize("pid", [None, 0, True, "42"])
+def test_window_info_pid_only_when_a_real_pid(pid) -> None:
+    payload = {"kCGWindowNumber": 1, "kCGWindowOwnerPID": pid, "kCGWindowOwnerName": "X"}
+    assert _window_info_from_cg_payload(payload).pid is None
 
 
 # ---------------------------------------------------------------------------
@@ -586,3 +703,204 @@ def test_ax_window_id_is_none_when_the_private_symbol_is_missing(monkeypatch) ->
 
     monkeypatch.setattr(mac, "_ax_get_window_fn", lambda: None)
     assert mac._ax_window_id(object()) is None
+
+
+# raise_app (the ``raise:`` action) — fake AppKit, no real activation
+# ---------------------------------------------------------------------------
+
+_POLICY_REG, _POLICY_ACC = 0, 1
+
+
+class _FakeURL:
+    def __init__(self, path: str) -> None:
+        self._path = path
+
+    def lastPathComponent(self) -> str:
+        return self._path.rsplit("/", 1)[-1]
+
+
+class _FakeRunningApp:
+    def __init__(
+        self,
+        name,
+        bundle_id,
+        executable,
+        *,
+        policy=_POLICY_REG,
+        hidden=False,
+        terminated=False,
+        activates=True,
+    ) -> None:
+        self._name = name
+        self._bundle_id = bundle_id
+        self._executable = executable
+        self._policy = policy
+        self._hidden = hidden
+        self._terminated = terminated
+        self._activates = activates
+        self.activated_with: list[int] = []
+        self.unhidden = False
+
+    def localizedName(self):
+        return self._name
+
+    def bundleIdentifier(self):
+        return self._bundle_id
+
+    def executableURL(self):
+        return _FakeURL(self._executable) if self._executable else None
+
+    def activationPolicy(self):
+        return self._policy
+
+    def isTerminated(self):
+        return self._terminated
+
+    def isHidden(self):
+        return self._hidden
+
+    def unhide(self):
+        self.unhidden = True
+        return True
+
+    def activateWithOptions_(self, options):
+        self.activated_with.append(options)
+        return self._activates
+
+
+class _FakeRunLoop:
+    def __init__(self, appkit) -> None:
+        self._appkit = appkit
+
+    def runMode_beforeDate_(self, mode, date):
+        self._appkit.pumps.append((mode, date))
+        return True
+
+
+def _fake_appkit(apps, *, main_thread=True):
+    from types import SimpleNamespace
+
+    appkit = SimpleNamespace(
+        NSApplicationActivationPolicyRegular=_POLICY_REG,
+        NSApplicationActivateIgnoringOtherApps=2,
+        NSDefaultRunLoopMode="kCFRunLoopDefaultMode",
+        pumps=[],
+    )
+    appkit.NSWorkspace = SimpleNamespace(
+        sharedWorkspace=lambda: SimpleNamespace(runningApplications=lambda: list(apps))
+    )
+    appkit.NSThread = SimpleNamespace(isMainThread=lambda: main_thread)
+    appkit.NSRunLoop = SimpleNamespace(mainRunLoop=lambda: _FakeRunLoop(appkit))
+    appkit.NSDate = SimpleNamespace(distantPast=lambda: "distantPast")
+    return appkit
+
+
+def _thunderbird(**kw):
+    return _FakeRunningApp(
+        "Thunderbird",
+        "org.mozilla.thunderbird",
+        "/Applications/Thunderbird.app/Contents/MacOS/thunderbird",
+        **kw,
+    )
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        "Thunderbird",  # localized name
+        "thunderbird",  # casefolded name / executable / bundle-id short name
+        "org.mozilla.thunderbird",  # full bundle id
+        "ORG.MOZILLA.THUNDERBIRD",
+    ],
+)
+async def test_raise_app_activates_the_matching_regular_app(monkeypatch, identity) -> None:
+    import deckd.platform_macos as mac
+
+    other = _FakeRunningApp("Finder", "com.apple.finder", "/System/Finder")
+    target = _thunderbird()
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([other, target]))
+
+    assert await MacFocusBackend().raise_app(identity) is True
+    assert target.activated_with == [2]
+    assert other.activated_with == []
+
+
+async def test_raise_app_matches_the_executable_name(monkeypatch) -> None:
+    """Deck tokens on macOS are System Events process names, which can
+    differ from the localized name (e.g. ``code`` vs "Visual Studio Code")."""
+    import deckd.platform_macos as mac
+
+    target = _FakeRunningApp(
+        "Visual Studio Code", "com.microsoft.VSCode", "/Applications/VS.app/Contents/MacOS/Electron"
+    )
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([target]))
+
+    assert await MacFocusBackend().raise_app("electron") is True
+    assert target.activated_with == [2]
+
+
+async def test_raise_app_returns_false_when_nothing_matches(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    other = _FakeRunningApp("Finder", "com.apple.finder", "/System/Finder")
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([other]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is False
+    assert other.activated_with == []
+
+
+async def test_raise_app_skips_helpers_and_terminated_apps(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    helper = _thunderbird(policy=_POLICY_ACC)
+    dead = _thunderbird(terminated=True)
+    live = _thunderbird()
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([helper, dead, live]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is True
+    assert (helper.activated_with, dead.activated_with, live.activated_with) == ([], [], [2])
+
+
+async def test_raise_app_only_helpers_counts_as_not_found(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    helper = _thunderbird(policy=_POLICY_ACC)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([helper]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is False
+
+
+async def test_raise_app_unhides_a_hidden_app(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    target = _thunderbird(hidden=True)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([target]))
+
+    assert await MacFocusBackend().raise_app("thunderbird") is True
+    assert target.unhidden is True
+
+
+async def test_raise_app_declined_activation_raises(monkeypatch) -> None:
+    import deckd.platform_macos as mac
+
+    target = _thunderbird(activates=False)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: _fake_appkit([target]))
+
+    with pytest.raises(mac.RaiseAppDeclined, match="thunderbird"):
+        await MacFocusBackend().raise_app("thunderbird")
+
+
+@pytest.mark.parametrize("main_thread, pumps", [(True, 1), (False, 0)])
+async def test_raise_app_pumps_the_main_run_loop_only_on_the_main_thread(
+    monkeypatch, main_thread, pumps
+) -> None:
+    """``runningApplications`` only refreshes while the main run loop
+    runs; the CLI daemon (asyncio on the main thread) must pump it once,
+    non-blocking. The menu-bar app's worker thread must not touch it."""
+    import deckd.platform_macos as mac
+
+    appkit = _fake_appkit([_thunderbird()], main_thread=main_thread)
+    monkeypatch.setattr(mac, "_load_appkit", lambda: appkit)
+
+    await MacFocusBackend().raise_app("thunderbird")
+    assert appkit.pumps == [("kCFRunLoopDefaultMode", "distantPast")] * pumps

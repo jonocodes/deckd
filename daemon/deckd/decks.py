@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -502,16 +503,29 @@ class Deck(BaseModel):
         """
         if not self.match or self.match == ["default"]:
             return False
-        tokens = {token.casefold() for token in self.match}
-        identities = [value.casefold() for value in (app.app_id, app.wm_class) if value]
-        for identity in identities:
-            if identity in tokens:
-                return True
-            # Reverse-DNS short name: ``org.kde.konsole`` -> ``konsole``.
-            short = identity.rsplit(".", 1)[-1]
-            if short in tokens:
-                return True
-        return False
+        return identity_matches(self.match, (app.app_id, app.wm_class))
+
+
+def identity_matches(tokens: Iterable[str], identities: Iterable[str | None]) -> bool:
+    """True if any of ``identities`` is covered by any of ``tokens``.
+
+    The identity rule behind :meth:`Deck.matches_identity`, shared with
+    backends that resolve a bare identity themselves (macOS ``raise_app``):
+    casefolded on both sides (#140), and a token also covers the last
+    dotted segment of an identity, so ``konsole`` matches
+    ``org.kde.konsole``. Empty/``None`` identities are skipped.
+    """
+    folded = {token.casefold() for token in tokens}
+    for value in identities:
+        if not value:
+            continue
+        identity = value.casefold()
+        if identity in folded:
+            return True
+        # Reverse-DNS short name: ``org.kde.konsole`` -> ``konsole``.
+        if identity.rsplit(".", 1)[-1] in folded:
+            return True
+    return False
 
 
 class DeckLoadError(SystemExit):
@@ -855,7 +869,10 @@ def load_decks(
             continue
         deck = load_deck(path)
         if deck.id and deck.id in overlay_ids:
-            log.info("deck %r overridden by overlay %s", deck.id, path)
+            log.info(
+                "deck %r in %s overridden by overlay %s",
+                deck.id, path, source_paths[deck.id],
+            )
             continue
         _record(deck, path)
 
