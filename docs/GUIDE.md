@@ -556,7 +556,7 @@ Typos and unknown interfaces are rejected at startup rather than silently fallin
 
 ### HTTPS is a separate question
 
-Over Tailscale the link is already encrypted; HTTPS on top adds a browser **secure context**, which is what unlocks PWA install, Screen Wake Lock, and the clipboard. It isn't what keeps your input private. Today the daemon doesn't terminate TLS itself — put `tailscale serve` (or another TLS proxy) in front of it, or use the dev recipe in [PWA install over HTTPS](#pwa-install-over-https-tailscale). Native `--tls-cert` / `--tls-key` flags, a `--tls self-signed` mode for connecting by LAN IP, a production Tailscale HTTPS recipe, and a startup warning for plaintext LAN binds are tracked in [#181](https://github.com/jonocodes/deckd/issues/181); warning-free HTTPS on a plain LAN with your own domain name is [#184](https://github.com/jonocodes/deckd/issues/184).
+Over Tailscale the link is already encrypted; HTTPS on top adds a browser **secure context**, which is what unlocks PWA install, Screen Wake Lock, and the clipboard. It isn't what keeps your input private. Today the daemon doesn't terminate TLS itself — put `tailscale serve` (or another TLS proxy) in front of it, as in [PWA install over HTTPS](#pwa-install-over-https-tailscale). Native `--tls-cert` / `--tls-key` flags, a `--tls self-signed` mode for connecting by LAN IP, a production Tailscale HTTPS recipe, and a startup warning for plaintext LAN binds are tracked in [#181](https://github.com/jonocodes/deckd/issues/181); warning-free HTTPS on a plain LAN with your own domain name is [#184](https://github.com/jonocodes/deckd/issues/184).
 
 A bare LAN IP (`https://192.168.x.y`) can never get a publicly trusted certificate — certificate authorities don't issue them for private addresses — so connecting by IP means self-signed. Measured on desktop Chrome: after clicking through the warning, the page *is* a secure context (wake lock and clipboard work, unlike plain HTTP) but is **not installable** as a PWA. A self-signed certificate stops sniffing; it only stops an active attacker if you compare its fingerprint on first connect.
 
@@ -603,8 +603,8 @@ A button's `action` is one primitive:
 - `shell: "..."` — run a command, fire-and-forget (the way to launch a program, e.g. `shell: firefox`). Its output and exit code are ignored.
 - `terminal: true` — open your terminal (`$TERMINAL`, else the first common one found). It takes no command; use `shell:` to launch a specific program.
 - `url: "https://…"` — open in the default browser (`http`, `https` and `file` only).
-- `text: "hello"` — type a string into the focused window. `text_mode: paste` pastes it via the clipboard instead (restoring the old clipboard a second later unless `restore_clipboard: false`); strings that can't be typed key by key, such as emoji, fall back to paste.
-- `raise: "firefox"` — bring a running app to the front, matched case-insensitively against its window class or app id (on macOS its name, bundle id or executable). On macOS the whole app comes forward rather than one window. GNOME, KDE and macOS; X11 ignores it.
+- `text: "hello"` — type a string into the focused window. `text_mode: paste` pastes it via the clipboard instead (restoring the old clipboard a second later unless `restore_clipboard: false`); strings that can't be typed key by key, such as emoji, fall back to paste unless `text_mode: simulate` is set, in which case those characters are dropped.
+- `raise: "firefox"` — bring a running app to the front, matched case-insensitively against its window class or app id (on macOS its name, bundle id or executable). On macOS the whole app comes forward rather than one window. GNOME, KDE and macOS; X11 ignores it. On GNOME it needs a recent focus extension: after installing or updating the extension, log out and back in, or `raise:` does nothing.
 - `dbus: "service:path org.Interface.Method args…"` — call a D-Bus method (Linux, needs the `[dbus]` extra). System-bus services (`login1`, `systemd1`, …) are detected from the interface name, and the `service:path` prefix can be left off when it follows from the interface name.
 - `applescript: …` — run an AppleScript (macOS; the counterpart to `dbus:`). It isn't run through a shell, so quotes need no escaping; use `applescript: |` for a multi-line script. A script gets 10 s before it's stopped. The first time a script talks to an app, macOS asks whether deckd may control it; a refusal shows as a toast naming the app to allow. On Linux it logs and does nothing, so one deck can carry both.
 
@@ -767,7 +767,7 @@ On Linux a button can mirror one of the focused app's own toggle buttons ([ADR-0
 
 ### Live widgets (`meter` and `stats`)
 
-A deck can include widgets that display values pushed by the daemon in real time. Today the only kind is `meter` (a numeric readout with a horizontal bar). It looks like a button in the grid, doesn't react to taps, and renders the value the daemon keeps pushing on the bound sensor source.
+A deck can include widgets that display values pushed by the daemon in real time. A `meter` is a numeric readout with a horizontal bar; a `stats` widget (below) lists several readings. A meter looks like a button in the grid, doesn't react to taps, and renders the value the daemon keeps pushing on the bound sensor source.
 
 ```yaml
 - id: cpu_percent
@@ -921,7 +921,7 @@ The helper strip is a 4×2 keypad — the four arrows on the top row, and `esc` 
 **Keyboard passthrough** is opt-in: the IME is closed when you enter manual control. Tap the keyboard-icon button on the strip to raise the phone's soft keyboard; tap it again to dismiss. While the IME is open, what you type goes to the focused desktop app by the same path deck `key` actions use, and you can still move the cursor on the trackpad.
 
 - **The IME does the typing.** Letters, symbols, autocorrect, swipe-typing — whatever the IME commits is what the desktop gets. Enter and Backspace are sent as keys.
-- **Minimal strip.** Mobile keyboards have no Esc / Tab / arrow keys, so the strip at the top of the surface sends those as named combos. There are deliberately no sticky Ctrl/Alt modifiers — combos belong in decks.
+- **Minimal strip.** Mobile keyboards have no Esc / Tab / arrow keys, so the strip at the top of the surface sends those as named combos. Longer combos belong in decks.
 - **ASCII only, US layout.** Injected text is translated to evdev keycodes char-by-char; capitals and shifted symbols get an implicit Shift per the **US keyboard layout**. The desktop's own layout reinterprets keycodes, so exact fidelity requires the desktop to use US layout. Anything outside printable ASCII (accented characters, CJK, emoji) is logged and dropped.
 - **Focus guard.** Injected keystrokes land on whatever window has desktop focus. If that's the deckd client itself (you opened the client on the same machine as the daemon), the daemon drops the typing rather than feed the client's own input back into itself.
 - **Physical keyboards.** A Bluetooth keyboard paired to the phone works with no extra setup.
@@ -1048,9 +1048,7 @@ http://<host>:5173/?wakeLock=0
 http://<host>:5173/?showKeyHints=1
 ```
 
-Flick momentum runs in the daemon ([ADR-0002](adr/0002-momentum-daemon-side.md)), so it's tuned with daemon flags, `--scroll-momentum-friction` (default `0.90`) and `--scroll-momentum-cutoff`:
-
-Lower friction decays faster; `--scroll-momentum-friction 0` effectively disables momentum after one frame.
+Flick momentum runs in the daemon ([ADR-0002](adr/0002-momentum-daemon-side.md)), so it's tuned with daemon flags, `--scroll-momentum-friction` (default `0.90`) and `--scroll-momentum-cutoff` (default `20`). Lower friction decays faster; `--scroll-momentum-friction 0` effectively disables momentum after one frame.
 
 ### Accessibility
 
@@ -1069,7 +1067,7 @@ The client is usable end-to-end without a mouse.
 | JogStrip    | `↑/↓/←/→` (small step), `PageUp/PageDown` (large step), `Home`/`End` (jump), held = auto-repeat |
 | Trackpad    | `↑/↓/←/→` (move), `Numpad 1/3/7/9` (diagonals), `PageUp/PageDown` (big step), `Space`/`Enter` (left click) |
 
-**Global shortcuts** — `1` toggles trackpad mode, `2` opens now playing, `3` opens settings, `Escape` returns to the focused-app deck. Shortcuts are suppressed while a text input is focused, so typing into the password gate or the trackpad IME isn't hijacked.
+**Global shortcuts** — `1` toggles manual control, `2` opens now playing, `3` opens settings, `4` opens the deck editor, `5` opens running programs, `Escape` returns to the focused-app deck. Shortcuts are suppressed while a text input is focused, so typing into the password gate or the trackpad IME isn't hijacked.
 
 **Focus restoration** — opening a chrome view (settings, trackpad, now playing) pushes focus into the first interactive element of that view; closing it (via `Escape` or the same button) hands focus back to the chrome button that opened it. The password gate also restores focus to the surface after a successful submit, so a keyboard user can Tab into the deck without clicking anywhere.
 
@@ -1099,40 +1097,17 @@ The override is **global** (every connected client) and **not sticky**: the next
 
 "Add to Home Screen" on Android Chrome / Edge only prompts over a **secure context** (`localhost` or HTTPS). Plain `http://<lan-ip>:8765` from a phone doesn't qualify, so the install banner never shows. iOS Safari is looser and accepts HTTP LAN, so it's Chrome/Edge that need help.
 
-If both devices are on a [Tailscale](https://tailscale.com/) tailnet, deckd has a `just dev-client-tailscale` recipe that:
-
-1. Uses `tailscale cert` to provision (or reuse) a Let's-Encrypt cert for your tailnet hostname.
-2. Runs Vite's dev server on `:5173` with HTTPS backed by that cert.
-3. Configures Vite to proxy the daemon's routes (`/ws`, `/health`, …) to the local dev daemon on `:8865`, so the whole app is same-origin — no extra `VITE_DECKD_WS` config, HMR still works, PWA install still eligible.
+If the desktop and the phone are on the same [Tailscale](https://tailscale.com/) tailnet, let Tailscale terminate HTTPS in front of the installed daemon:
 
 ```sh
-# One-time: enable HTTPS certs for your tailnet
+# One-time: enable HTTPS certificates for your tailnet
 # https://login.tailscale.com/admin/dns  →  "Enable HTTPS"
-
-# Terminal 1 — daemon on localhost (the recipe expects it at 127.0.0.1:8865):
-just dev-daemon
-
-# Terminal 2 — Vite HTTPS backed by tailscale cert:
-just dev-client-tailscale
+tailscale serve --bg 8765
 ```
 
-On first run the recipe writes `<host>.crt` / `<host>.key` under `client/.tls/` (gitignored). Then it prints the URL. Open `https://<hostname>.<tailnet>.ts.net:5173/` on the phone — Chrome's install banner should appear, tap "Add to Home Screen", and deckd installs fullscreen.
+Tailscale then proxies `https://<host>.<tailnet>.ts.net/` to `127.0.0.1:8765`, so deckd can keep its default localhost-only bind. Open that URL on the phone, enter the password, and use **Add to Home Screen**; deckd installs fullscreen. `tailscale serve status` shows the mapping and `tailscale serve reset` removes all of Tailscale's serve config. From a checkout, serve the built client on the dev port instead: `just build-client`, `just run-daemon`, `tailscale serve --bg 8865`.
 
-Cert files last ~3 months (Let's Encrypt); delete `client/.tls/*` and rerun the recipe to renew.
-
-**What Tailscale is (and isn't) doing.** This flow uses Tailscale for three lightweight things, and nothing else:
-
-1. **DNS.** `<host>.<tailnet>.ts.net` resolves to the desktop's tailnet IP.
-2. **Routing.** The phone (on the tailnet) can reach that IP.
-3. **The cert.** `tailscale cert` mints a Let's Encrypt cert for the hostname and drops the `.crt` / `.key` files where Vite reads them.
-
-Tailscale is **not** running an application proxy — `tailscale serve status` will show nothing when this is set up, and that's correct. Vite binds `0.0.0.0:5173` directly with HTTPS, terminates TLS with the cert itself, and proxies `/ws` internally to the daemon at `127.0.0.1:8865`. The phone's connection lands on Vite; the daemon only ever sees localhost traffic.
-
-That's why the URL you see in devtools is `wss://<host>.<tailnet>.ts.net:5173/ws` (Vite's port), not `:8865` (daemon's port).
-
-**Troubleshooting — page loads but `wss://…:5173/ws` won't connect and no password prompt appears.** This is almost always the daemon being down, not a cert problem: the page loads over HTTPS (so the cert is fine, and `wss://` reuses it), but Vite's `/ws` proxy has no upstream to forward to, so the socket is dropped mid-handshake. Because the password exchange never completes, the password screen never renders — the client just loops on reconnect. Check `curl -s http://127.0.0.1:8865/health`; if it fails, (re)start the daemon. Note the password lives in per-origin `localStorage`, so entering it once at `localhost:5173` does **not** carry over to the `<host>.ts.net:5173` origin — enter it again there. If the daemon itself won't start, it fails fast with `cannot bind 127.0.0.1:8865 — another process is already listening there` (usually a stale `deckd`); clear it with `pkill -f bin/deckd` and relaunch.
-
-**Contrast:** `tailscale serve` **(persistent URL, no dev server).** If you want an installable PWA at `https://<host>.<tailnet>.ts.net/` (no port, works without any process running on the desktop besides the daemon), that's a different setup — `just build-client` + `just run-daemon` + `tailscale serve --bg 8865`. Tailscale proxies `:443 → 127.0.0.1:8865`, the daemon serves the built `client/dist/`. You lose HMR but gain a URL that survives closing your dev terminals. Not covered by any `just` recipe yet.
+The password is stored per origin, so enter it again on the `ts.net` URL even if you've already used deckd at another address. There's no `just` recipe for this setup yet ([#181](https://github.com/jonocodes/deckd/issues/181)). For an installable client with hot reload while developing, see [PWA over HTTPS from the dev server](ONBOARDING.md#pwa-over-https-from-the-dev-server).
 
 ## Troubleshooting
 

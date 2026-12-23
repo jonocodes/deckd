@@ -74,7 +74,7 @@ just dev            # daemon (restarts on Python edits) + Vite client over Tails
 just dev-lan        # the same with a plain-HTTP LAN client
 ```
 
-`just dev-daemon` runs the daemon alone under `deckd-dev`, a supervisor that restarts it whenever `daemon/**/*.py` changes; deck YAML hot-reloads either way. `just dev-client-lan` runs Vite alone: open `http://<hostname>:5173` on a phone, and Vite proxies the daemon's routes to the dev daemon on `:8865`, leaving an installed deckd on `:8765` alone. `just run-daemon` is a one-shot daemon serving the built client. The PWA-over-HTTPS recipe and why it uses Tailscale are in the [guide](GUIDE.md#pwa-install-over-https-tailscale).
+`just dev-daemon` runs the daemon alone under `deckd-dev`, a supervisor that restarts it whenever `daemon/**/*.py` changes; deck YAML hot-reloads either way. `just dev-client-lan` runs Vite alone: open `http://<hostname>:5173` on a phone, and Vite proxies the daemon's routes to the dev daemon on `:8865`, leaving an installed deckd on `:8765` alone. `just run-daemon` is a one-shot daemon serving the built client. For an installable client over HTTPS, see [PWA over HTTPS from the dev server](#pwa-over-https-from-the-dev-server).
 
 **Why a venv, not a Nix shell?** The daemon is normal Python — `pip install -e .` is the contract, and the edit/run loop shouldn't need a sandbox. The flake is the clean-machine install story ([GUIDE.md](GUIDE.md#nix-flake-nixos-and-home-manager)): it builds the same source and wires up the udev rule, `input` group, and user service declaratively.
 
@@ -100,6 +100,43 @@ Every push to `main` builds the homepage, the client and Ladle and publishes the
 - **Ladle stories** — [jonocodes.github.io/deckd/ladle/](https://jonocodes.github.io/deckd/ladle/).
 
 The workflow is `.github/workflows/deploy-pages.yml`; the client and Ladle are built with sub-path bases so they resolve under `/deckd/`. `PAGES_HOST=0.0.0.0 just pages` serves the local copy to another device.
+
+### PWA over HTTPS from the dev server
+
+For an installable client that still hot-reloads, `just dev-client-tailscale` serves Vite over HTTPS on your tailnet. It:
+
+1. Uses `tailscale cert` to provision (or reuse) a Let's-Encrypt cert for your tailnet hostname.
+2. Runs Vite's dev server on `:5173` with HTTPS backed by that cert.
+3. Configures Vite to proxy the daemon's routes (`/ws`, `/health`, …) to the local dev daemon on `:8865`, so the whole app is same-origin — no extra `VITE_DECKD_WS` config, HMR still works, PWA install still eligible.
+
+```sh
+# One-time: enable HTTPS certs for your tailnet
+# https://login.tailscale.com/admin/dns  →  "Enable HTTPS"
+
+# Terminal 1 — daemon on localhost (the recipe expects it at 127.0.0.1:8865):
+just dev-daemon
+
+# Terminal 2 — Vite HTTPS backed by tailscale cert:
+just dev-client-tailscale
+```
+
+On first run the recipe writes `<host>.crt` / `<host>.key` under `client/.tls/` (gitignored). Then it prints the URL. Open `https://<hostname>.<tailnet>.ts.net:5173/` on the phone — Chrome's install banner should appear, tap "Add to Home Screen", and deckd installs fullscreen.
+
+Cert files last ~3 months (Let's Encrypt); delete `client/.tls/*` and rerun the recipe to renew.
+
+**What Tailscale is (and isn't) doing.** This flow uses Tailscale for three lightweight things, and nothing else:
+
+1. **DNS.** `<host>.<tailnet>.ts.net` resolves to the desktop's tailnet IP.
+2. **Routing.** The phone (on the tailnet) can reach that IP.
+3. **The cert.** `tailscale cert` mints a Let's Encrypt cert for the hostname and drops the `.crt` / `.key` files where Vite reads them.
+
+Tailscale is **not** running an application proxy — `tailscale serve status` will show nothing when this is set up, and that's correct. Vite binds `0.0.0.0:5173` directly with HTTPS, terminates TLS with the cert itself, and proxies `/ws` internally to the daemon at `127.0.0.1:8865`. The phone's connection lands on Vite; the daemon only ever sees localhost traffic.
+
+That's why the URL you see in devtools is `wss://<host>.<tailnet>.ts.net:5173/ws` (Vite's port), not `:8865` (daemon's port).
+
+**Troubleshooting — page loads but `wss://…:5173/ws` won't connect and no password prompt appears.** This is almost always the daemon being down, not a cert problem: the page loads over HTTPS (so the cert is fine, and `wss://` reuses it), but Vite's `/ws` proxy has no upstream to forward to, so the socket is dropped mid-handshake. Because the password exchange never completes, the password screen never renders — the client just loops on reconnect. Check `curl -s http://127.0.0.1:8865/health`; if it fails, (re)start the daemon. Note the password lives in per-origin `localStorage`, so entering it once at `localhost:5173` does **not** carry over to the `<host>.ts.net:5173` origin — enter it again there. If the daemon itself won't start, it fails fast with `cannot bind 127.0.0.1:8865 — another process is already listening there` (usually a stale `deckd`); clear it with `pkill -f bin/deckd` and relaunch.
+
+For the installed daemon, without a dev server, see [PWA install over HTTPS](GUIDE.md#pwa-install-over-https-tailscale) in the guide.
 
 ## Worktrees (`git worktree`)
 
