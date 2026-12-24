@@ -286,7 +286,7 @@ Run these in order. Each step must pass before the next.
 
 Steps 1, 3, and 4 are cheap gates. Always run at least steps 1–4 before considering changes complete.
 
-One-command reproduction of CI locally: `just test-all` runs the whole ladder in order, with the same per-step headers CI emits so failures identify the subsystem and how to re-run. The ubuntu `test` job in `.github/workflows/ci.yml` mirrors this ladder step-for-step, including `npm ci` for a lockfile-exact install; the macOS, Nix, and 3.12 jobs are CI-only (run `just nix-check` for the Nix one). `tests/test_ci_ladder_parity.py` fails the build if the two ladders drift.
+One-command reproduction of CI locally: `just test-all` runs the whole ladder in order, with the same per-step headers CI emits so failures identify the subsystem and how to re-run. The ubuntu `test` job in `.github/workflows/ci.yml` mirrors this ladder step-for-step, including `npm ci` for a lockfile-exact install; the Nix and 3.12 jobs, and the PR-only, path-filtered macOS job in `.github/workflows/ci-macos.yml`, are CI-only (run `just nix-check` for the Nix one). `tests/test_ci_ladder_parity.py` fails the build if the two ladders drift.
 
 Nix packaging has its own ladder entry: `just nix-check` (or `nix flake check -L`) builds `packages.deckd` and the watcher bundles, evaluates the NixOS and home-manager modules against dummy configs (`nix/tests/modules.nix`), unit-tests the activation scripts in a sandbox (`nix/tests/scripts.nix`), and boots the packaged daemon on loopback to check `/health`, the bundled client, and the bundled decks (`nix/tests/smoke.nix`).
 

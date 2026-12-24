@@ -1,0 +1,48 @@
+name: CI (macOS)
+
+# Its own workflow so it can carry a path filter. GitHub's macOS arm64
+# runners are capacity-constrained: a job no runner picks up ends "not
+# acquired" and fails the run, so run only on macOS-relevant changes and keep
+# at most one run per ref. PRs only: the PR run already tests the merge, and
+# merges land in bursts that would queue one Mac job each.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/ci-macos.yml"
+      - "daemon/**"
+      - "docs/PLATFORM-PARITY.md"
+      - "packaging/macos/**"
+      - "pyproject.toml"
+      - "tests/conftest.py"
+      - "tests/fixtures/**"
+      - "tests/test_health_issues.py"
+      - "tests/test_macos_signing.py"
+      - "tests/test_platform_macos.py"
+      - "tests/test_platform_parity.py"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # macOS has no uinput/evdev, so the full suite (which imports the Linux
+  # input path) can't run here. These files need no PyObjC/Quartz, input
+  # devices or desktop, and running them on a real Mac is what exercises the
+  # macOS column of docs/PLATFORM-PARITY.md.
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - run: pip install -e ".[dev]"
+
+      - name: "[macOS] platform-parity + macOS backend + health issues + signing"
+        run: pytest -v tests/test_platform_parity.py tests/test_platform_macos.py tests/test_health_issues.py tests/test_macos_signing.py

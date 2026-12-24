@@ -79,25 +79,6 @@ jobs:
         run: npm run lint
         working-directory: client
 
-  # macOS has no uinput/evdev, so the full suite (which imports the Linux
-  # input path) can't run here. These files need no PyObjC/Quartz, input
-  # devices or desktop, and running them on a real Mac is what exercises the
-  # macOS column of docs/PLATFORM-PARITY.md.
-  test-macos:
-    runs-on: macos-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-
-      - run: pip install -e ".[dev]"
-
-      - name: "[macOS] platform-parity + macOS backend + health issues + signing"
-        run: pytest -v tests/test_platform_parity.py tests/test_platform_macos.py tests/test_health_issues.py tests/test_macos_signing.py
-
   # Mirrors `just nix-check`; see nix/tests/.
   nix:
     runs-on: ubuntu-24.04
