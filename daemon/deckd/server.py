@@ -1443,6 +1443,7 @@ class Server:
         # ``art_token`` derived from the enabled art sources instead.
         fields = dict(state.__dict__)
         fields.pop("art_url", None)
+        fields.pop("art_fallback_url", None)
         fields["art_token"] = effective_art_token(state, art_sources)
         # ``Position`` never signals, so send it as of this send; the client
         # extrapolates from its receive time. The monotonic stamp is server-only.
@@ -1930,10 +1931,11 @@ class Server:
         if self.mpris is None:
             raise web.HTTPNotFound()
         row_id = req.match_info["row_id"]
-        art_url = self.mpris.art_url(row_id)
-        if art_url is None:
-            raise web.HTTPNotFound()
-        art = await self._mpris_art_resolver(art_url)
+        art = None
+        for art_url in filter(None, (self.mpris.art_url(row_id), self.mpris.art_fallback_url(row_id))):
+            art = await self._mpris_art_resolver(art_url)
+            if art is not None:
+                break
         if art is None:
             raise web.HTTPNotFound()
         content_type, data = art

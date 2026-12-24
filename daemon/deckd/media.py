@@ -35,7 +35,9 @@ class MediaState:
     art_token: str | None = None
     # Server-only (stripped from the wire). Beside ``art_token`` so one
     # ``replace`` updates both and the proxy keeps no second cache to drift.
+    # The proxy tries ``art_url`` first, then ``art_fallback_url``.
     art_url: str | None = None
+    art_fallback_url: str | None = None
     # MPRIS-only from here on; the VLC widget leaves them ``None``.
     desktop_entry: str | None = None
     can_go_next: bool | None = None

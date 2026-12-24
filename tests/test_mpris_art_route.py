@@ -161,3 +161,34 @@ async def test_mpris_art_route_does_not_serve_client_supplied_url(
         "/mpris/vlc/art?file=file:///etc/passwd"
     )
     assert resp.status == 404
+
+
+@pytest.mark.asyncio
+async def test_mpris_art_route_prefers_art_url_over_the_fallback(
+    mpris_art_client: _MprisArtFixture,
+) -> None:
+    hd = "https://i.ytimg.com/vi/aqz-KE-bpKQ/maxresdefault.jpg"
+    own = "file:///home/u/.config/mozilla/firefox/firefox-mpris/20_0.png"
+    mpris_art_client.backend.set_row_art("firefox", hd)
+    mpris_art_client.backend.art_fallback_urls["firefox"] = own
+    mpris_art_client.resolver[hd] = ("image/jpeg", b"HD")
+    mpris_art_client.resolver[own] = ("image/png", b"SMALL")
+    resp = await mpris_art_client.client.get("/mpris/firefox/art?token=hd")
+    assert resp.status == 200
+    assert await resp.read() == b"HD"
+
+
+@pytest.mark.asyncio
+async def test_mpris_art_route_falls_back_when_art_url_cannot_be_fetched(
+    mpris_art_client: _MprisArtFixture,
+) -> None:
+    """An old video has no HD thumbnail: YouTube answers 404."""
+    hd = "https://i.ytimg.com/vi/jNQXAC9IVRw/maxresdefault.jpg"
+    own = "file:///home/u/.config/mozilla/firefox/firefox-mpris/20_0.png"
+    mpris_art_client.backend.set_row_art("firefox", hd)
+    mpris_art_client.backend.art_fallback_urls["firefox"] = own
+    mpris_art_client.resolver[own] = ("image/png", b"SMALL")
+    resp = await mpris_art_client.client.get("/mpris/firefox/art?token=old")
+    assert resp.status == 200
+    assert resp.headers["Content-Type"] == "image/png"
+    assert await resp.read() == b"SMALL"
