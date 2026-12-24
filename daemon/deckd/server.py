@@ -6,8 +6,6 @@ import errno
 import hmac
 import json
 import logging
-import os
-import platform
 import secrets
 import socket
 import sys
@@ -54,6 +52,9 @@ from .diagnostics import (
     Metrics,
     MprisEvents,
     RecentActions,
+    _desktop_env,
+    _hostname,
+    _os_pretty,
     build_diag_snapshot,
     build_decks_snapshot,
     build_mpris_players_snapshot,
@@ -168,29 +169,6 @@ def _action_primitive(action: "Action | None", macro: "Macro | None" = None) -> 
         mode = action.text_mode or "simulate"
         return "text", f"[{mode}] {action.text[:40]}"
     return "press", None
-
-
-def _hostname() -> str:
-    try:
-        return socket.gethostname()
-    except OSError:
-        return "unknown"
-
-
-def _os_pretty() -> str:
-    try:
-        info = platform.freedesktop_os_release()
-        return info.get("PRETTY_NAME") or info.get("NAME") or platform.system()
-    except (OSError, AttributeError):
-        return f"{platform.system()} {platform.release()}".strip()
-
-
-def _desktop_env() -> str:
-    for var in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"):
-        val = os.environ.get(var)
-        if val:
-            return val
-    return "unknown"
 
 
 def _url_host_for_log(bind: "ResolvedBind") -> str:

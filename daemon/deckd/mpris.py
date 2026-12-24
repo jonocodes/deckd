@@ -791,21 +791,10 @@ class DbusMprisBackend(MprisBackend):
                 continue
             seen.add(suffix)
             new_names.append(suffix)
+        gone = [row_id for row_id in self._owned_names if row_id not in seen]
         self._owned_names = new_names
-        self._states = {k: v for k, v in self._states.items() if k in self._owned_names}
-        self._owners = {k: v for k, v in self._owners.items() if k in self._owned_names}
-        self._identities = {
-            k: v for k, v in self._identities.items() if k in self._owned_names
-        }
-        self._root_props = {
-            k: v for k, v in self._root_props.items() if k in self._owned_names
-        }
-        self._pids = {k: v for k, v in self._pids.items() if k in self._owned_names}
-        self._position_dirty &= set(self._owned_names)
-        self._needs_full_read &= set(self._owned_names)
-        self._position_checked_at = {
-            k: v for k, v in self._position_checked_at.items() if k in self._owned_names
-        }
+        for row_id in gone:
+            self._forget_row(row_id)
 
     async def _populate_owners(self) -> None:
         if not self._bus:
