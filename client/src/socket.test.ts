@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useDeckdSocket } from "./socket";
+import { PING_INTERVAL_MS, PONG_TIMEOUT_MS, useDeckdSocket } from "./socket";
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
@@ -184,5 +184,69 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
       { timeout: 2000 },
     );
     expect(result.current.cancelled).toBe(false);
+  });
+});
+
+describe("useDeckdSocket — liveness ping (issue #317)", () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response(null, { status: 200 }))),
+    );
+    window.history.replaceState(null, "", "/");
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  async function openSocket() {
+    const hook = renderHook(() => useDeckdSocket(...hookArgs()));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
+    vi.useFakeTimers();
+    const ws = FakeWebSocket.instances[0];
+    act(() => ws.open());
+    return { ...hook, ws };
+  }
+
+  const pings = (ws: FakeWebSocket) =>
+    ws.sent.filter((frame) => JSON.parse(frame).type === "ping").length;
+
+  it("stays open while the daemon answers", async () => {
+    const { result, ws } = await openSocket();
+    act(() => vi.advanceTimersByTime(PING_INTERVAL_MS));
+    expect(pings(ws)).toBe(1);
+    act(() => ws.onmessage?.({ data: JSON.stringify({ type: "pong" }) }));
+    act(() => vi.advanceTimersByTime(PONG_TIMEOUT_MS));
+    expect(result.current.status).toBe("open");
+    expect(FakeWebSocket.instances.length).toBe(1);
+  });
+
+  it("a missed pong drops the socket and reconnects", async () => {
+    const { result, ws } = await openSocket();
+    act(() => vi.advanceTimersByTime(PING_INTERVAL_MS + PONG_TIMEOUT_MS));
+    expect(result.current.status).toBe("closed");
+    expect(result.current.retrying).toBe(true);
+    expect(result.current.lastError).toBe("no response from daemon");
+    expect(ws.readyState).toBe(3);
+
+    act(() => vi.advanceTimersByTime(500));
+    expect(FakeWebSocket.instances.length).toBe(2);
+  });
+
+  it("pings at once when the page becomes visible", async () => {
+    const { ws } = await openSocket();
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(pings(ws)).toBe(1);
+  });
+
+  it("stops pinging after unmount", async () => {
+    const { unmount, ws } = await openSocket();
+    unmount();
+    act(() => vi.advanceTimersByTime(PING_INTERVAL_MS * 3));
+    expect(pings(ws)).toBe(0);
   });
 });

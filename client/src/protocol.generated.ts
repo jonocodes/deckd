@@ -519,7 +519,15 @@ export type HealthMessage = {
   issues: HealthIssue[];
 };
 
-export type ServerMessage = DeckMessage | StateMessage | BrightnessMessage | WidgetUpdateMessage | WidgetStateMessage | MediaStateMessage | MediaErrorMessage | ActionErrorMessage | ChromeMediaMessage | EventMessage | MacroResultMessage | ConfirmRequestMessage | RunningWindowsMessage | HealthMessage | ErrorMessage;
+/**
+ * Daemon -> client: the reply to a :class:`PingMessage`.
+ */
+export type PongMessage = {
+
+  type: "pong";
+};
+
+export type ServerMessage = DeckMessage | StateMessage | BrightnessMessage | WidgetUpdateMessage | WidgetStateMessage | MediaStateMessage | MediaErrorMessage | ActionErrorMessage | ChromeMediaMessage | EventMessage | MacroResultMessage | ConfirmRequestMessage | RunningWindowsMessage | HealthMessage | PongMessage | ErrorMessage;
 
 export type HelloMessage = {
 
@@ -709,6 +717,16 @@ export type DisableEventsMessage = {
 };
 
 /**
+ * Client -> daemon: a liveness probe, answered at once with a
+ *     :class:`PongMessage`. A browser can't see WebSocket-level pings, so this is
+ *     how it notices a connection that died without closing.
+ */
+export type PingMessage = {
+
+  type: "ping";
+};
+
+/**
  * Body for ``POST /mpris/{row}/command``.
  *
  *     A closed set so a malformed request can't reach arbitrary D-Bus
@@ -725,4 +743,4 @@ export type MprisCommandRequest = {
   value?: number | null;
 };
 
-export type ClientMessage = HelloMessage | PressMessage | JogMessage | JogEndMessage | PadMessage | PadTapMessage | PadDragMessage | TypeMessage | KeyMessage | MediaCommandMessage | SelectViewMessage | ClearViewMessage | RaiseWindowMessage | EnableEventsMessage | DisableEventsMessage | ConfirmResponseMessage;
+export type ClientMessage = HelloMessage | PressMessage | JogMessage | JogEndMessage | PadMessage | PadTapMessage | PadDragMessage | TypeMessage | KeyMessage | MediaCommandMessage | SelectViewMessage | ClearViewMessage | RaiseWindowMessage | EnableEventsMessage | DisableEventsMessage | ConfirmResponseMessage | PingMessage;

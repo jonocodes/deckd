@@ -387,8 +387,16 @@ class HealthMessage(BaseModel):
     issues: list[HealthIssue]
 
 
+class PongMessage(BaseModel):
+    """Daemon -> client: the reply to a :class:`PingMessage`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["pong"]
+
+
 ServerMessage = Annotated[
-    Union[DeckMessage, StateMessage, BrightnessMessage, WidgetUpdateMessage, WidgetStateMessage, MediaStateMessage, MediaErrorMessage, ActionErrorMessage, ChromeMediaMessage, EventMessage, MacroResultMessage, ConfirmRequestMessage, RunningWindowsMessage, HealthMessage, ErrorMessage],
+    Union[DeckMessage, StateMessage, BrightnessMessage, WidgetUpdateMessage, WidgetStateMessage, MediaStateMessage, MediaErrorMessage, ActionErrorMessage, ChromeMediaMessage, EventMessage, MacroResultMessage, ConfirmRequestMessage, RunningWindowsMessage, HealthMessage, PongMessage, ErrorMessage],
     Field(discriminator="type"),
 ]
 
@@ -568,6 +576,16 @@ class DisableEventsMessage(BaseModel):
     type: Literal["disable_events"]
 
 
+class PingMessage(BaseModel):
+    """Client -> daemon: a liveness probe, answered at once with a
+    :class:`PongMessage`. A browser can't see WebSocket-level pings, so this is
+    how it notices a connection that died without closing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["ping"]
+
+
 class MprisCommandRequest(BaseModel):
     """Body for ``POST /mpris/{row}/command``.
 
@@ -593,6 +611,6 @@ class MprisCommandRequest(BaseModel):
 
 
 ClientMessage = Annotated[
-    Union[HelloMessage, PressMessage, JogMessage, JogEndMessage, PadMessage, PadTapMessage, PadDragMessage, TypeMessage, KeyMessage, MediaCommandMessage, SelectViewMessage, ClearViewMessage, RaiseWindowMessage, EnableEventsMessage, DisableEventsMessage, ConfirmResponseMessage],
+    Union[HelloMessage, PressMessage, JogMessage, JogEndMessage, PadMessage, PadTapMessage, PadDragMessage, TypeMessage, KeyMessage, MediaCommandMessage, SelectViewMessage, ClearViewMessage, RaiseWindowMessage, EnableEventsMessage, DisableEventsMessage, ConfirmResponseMessage, PingMessage],
     Field(discriminator="type"),
 ]

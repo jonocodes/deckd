@@ -9,6 +9,9 @@ const PASSWORD_KEY = "deckd.password";
 // Must match server.py WS_CLOSE_UNAUTHORIZED.
 const UNAUTHORIZED_CLOSE_CODE = 4401;
 
+export const PING_INTERVAL_MS = 10_000;
+export const PONG_TIMEOUT_MS = 5_000;
+
 function loadStoredPassword(): string {
   try {
     return window.localStorage.getItem(PASSWORD_KEY) ?? "";
@@ -83,6 +86,48 @@ export function useDeckdSocket(
     }
     let stopped = false;
     let timer: number | undefined;
+    let pingTimer: number | undefined;
+    let pongDeadline: number | undefined;
+    let pingWhenVisible: (() => void) | undefined;
+
+    const stopLiveness = () => {
+      window.clearInterval(pingTimer);
+      window.clearTimeout(pongDeadline);
+      pongDeadline = undefined;
+      if (pingWhenVisible) document.removeEventListener("visibilitychange", pingWhenVisible);
+      pingWhenVisible = undefined;
+    };
+
+    const scheduleReconnect = (error: string) => {
+      setStatus("closed");
+      setLastError(error);
+      setRetrying(true);
+      const wait = Math.min(backoffRef.current, 8000);
+      backoffRef.current = wait * 2;
+      timer = window.setTimeout(connect, wait);
+    };
+
+    // The daemon's own WebSocket pings never reach JS, so a half-open
+    // connection would otherwise sit at "open" indefinitely.
+    const watchLiveness = (ws: WebSocket) => {
+      const ping = () => {
+        if (pongDeadline !== undefined || document.visibilityState === "hidden") return;
+        ws.send(JSON.stringify({ type: "ping" } satisfies ClientMessage));
+        pongDeadline = window.setTimeout(() => {
+          stopLiveness();
+          // ``close()`` on a dead link can wait a long time for the closing
+          // handshake, so reconnect without waiting for ``onclose``.
+          ws.onclose = null;
+          ws.onmessage = null;
+          ws.onerror = null;
+          ws.close();
+          scheduleReconnect("no response from daemon");
+        }, PONG_TIMEOUT_MS);
+      };
+      pingTimer = window.setInterval(ping, PING_INTERVAL_MS);
+      pingWhenVisible = ping;
+      document.addEventListener("visibilitychange", ping);
+    };
 
     const connect = () => {
       if (stopped || cancelledRef.current) return;
@@ -94,11 +139,7 @@ export function useDeckdSocket(
         ws = new WebSocket(ws_url);
       } catch (err) {
         console.error("invalid deckd WebSocket URL", ws_url, err);
-        setStatus("closed");
-        setLastError("could not open a connection");
-        setRetrying(true);
-        timer = window.setTimeout(connect, Math.min(backoffRef.current, 8000));
-        backoffRef.current *= 2;
+        scheduleReconnect("could not open a connection");
         return;
       }
       wsRef.current = ws;
@@ -123,9 +164,12 @@ export function useDeckdSocket(
           ...(pinnedDeck ? { deck: pinnedDeck } : {}),
         };
         ws.send(JSON.stringify(hello));
+        watchLiveness(ws);
       };
 
       ws.onmessage = (ev) => {
+        window.clearTimeout(pongDeadline);
+        pongDeadline = undefined;
         try {
           const msg = JSON.parse(ev.data) as ServerMessage;
           if (msg.type === "deck") onDeck(wireDeckToServer(msg));
@@ -165,6 +209,7 @@ export function useDeckdSocket(
       };
 
       ws.onclose = (ev) => {
+        stopLiveness();
         // Browsers can drop the rejection frame when the daemon closes right
         // after sending it; the close code survives that race.
         if (ev.code === UNAUTHORIZED_CLOSE_CODE) {
@@ -176,12 +221,7 @@ export function useDeckdSocket(
           if (!unauthorizedRef.current) setStatus("closed");
           return;
         }
-        setStatus("closed");
-        setLastError(describeClose(ev.code, ev.reason));
-        setRetrying(true);
-        const wait = Math.min(backoffRef.current, 8000);
-        backoffRef.current = wait * 2;
-        timer = window.setTimeout(connect, wait);
+        scheduleReconnect(describeClose(ev.code, ev.reason));
       };
 
       ws.onerror = () => {
@@ -208,6 +248,7 @@ export function useDeckdSocket(
       });
     return () => {
       stopped = true;
+      stopLiveness();
       if (timer) window.clearTimeout(timer);
       wsRef.current?.close();
     };

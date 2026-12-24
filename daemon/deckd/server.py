@@ -2184,6 +2184,9 @@ class Server:
 
     async def _dispatch(self, session: Session, data: dict) -> None:
         msg_type = data.get("type")
+        if msg_type == "ping":
+            await session.send(p.PongMessage(type="pong"))
+            return
         if msg_type == "hello":
             log.info("client hello (token=%s)", bool(data.get("token")))
             trace = data.get("trace")
