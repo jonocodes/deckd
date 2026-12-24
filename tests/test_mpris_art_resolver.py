@@ -33,6 +33,22 @@ def test_file_url_decodes_percent_encoded_path(tmp_path: Path) -> None:
     assert out == ("image/jpeg", b"JPGDATA")
 
 
+ART_FIXTURES = Path(__file__).parent.parent / "client" / "e2e" / "fixtures" / "art"
+
+
+def test_file_url_without_extension_is_typed_from_its_bytes() -> None:
+    chromium_art = ART_FIXTURES / "youtube-chromium"
+    out = resolve_mpris_art(chromium_art.as_uri(), urlopen=lambda *a, **k: None)
+    assert out == ("image/png", chromium_art.read_bytes())
+
+
+def test_file_url_bytes_win_over_a_wrong_extension(tmp_path: Path) -> None:
+    art = tmp_path / "cover.png"
+    art.write_bytes(b"\xff\xd8\xff\xe0JFIF")
+    out = resolve_mpris_art(art.as_uri(), urlopen=lambda *a, **k: None)
+    assert out is not None and out[0] == "image/jpeg"
+
+
 def test_file_url_rejects_path_outside_file_scheme() -> None:
     assert resolve_mpris_art("smb://server/cover.jpg", urlopen=lambda *a, **k: None) is None
 

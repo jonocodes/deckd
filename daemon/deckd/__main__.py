@@ -278,7 +278,7 @@ def build_server(args: argparse.Namespace) -> Server:
         from .mpris import build_fake_mpris
 
         seed = _json.loads(Path(fake_mpris_path).read_text())
-        fake_mpris_backend = build_fake_mpris(seed)
+        fake_mpris_backend = build_fake_mpris(seed, base_dir=Path(fake_mpris_path).parent)
         logging.getLogger("deckd").warning(
             "DECKD_FAKE_MPRIS set; injecting fake MPRIS backend from %s "
             "(%d row(s)) — test-only, no session bus opened",
