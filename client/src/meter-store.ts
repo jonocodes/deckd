@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ServerWidgetUpdate } from "./protocol";
 
 export type MeterReading = {
@@ -8,8 +8,6 @@ export type MeterReading = {
 };
 
 const METER_KEY_PREFIX = "deckd.meter.";
-// A sensor that never re-pushes (e.g. unavailable) mustn't show its last value as current forever.
-const STALE_AFTER_S = 10;
 
 /** A lazy ``useState`` initializer, so the first render shows the last value instead of flashing "—". */
 function loadInitial(): Record<string, MeterReading> {
@@ -44,12 +42,13 @@ function loadInitial(): Record<string, MeterReading> {
 }
 
 /** Keyed by sensor source, not widget id, so one ``stats`` widget can show
- * several sources and widgets sharing a source share one value. */
+ * several sources and widgets sharing a source share one value.
+ *
+ * A reading is live until the daemon flags it stale or the connection drops
+ * (``markAllStale``). The daemon pushes only on change, so how long a value
+ * has gone unchanged says nothing about its freshness. */
 export function useMeterStore(activeSources: ReadonlySet<string>) {
   const [readings, setReadings] = useState<Record<string, MeterReading>>(loadInitial);
-  // Lets the stale interval read readings without re-creating the timer on every push.
-  const readingsRef = useRef(readings);
-  readingsRef.current = readings;
 
   const onUpdate = useCallback((m: ServerWidgetUpdate) => {
     setReadings((prev) => {
@@ -81,26 +80,22 @@ export function useMeterStore(activeSources: ReadonlySet<string>) {
     });
   }, []);
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const cur = readingsRef.current;
-      let changed = false;
-      const next: Record<string, MeterReading> = { ...cur };
-      for (const [wid, r] of Object.entries(cur)) {
+  const markAllStale = useCallback(() => {
+    setReadings((prev) => {
+      let next: Record<string, MeterReading> | null = null;
+      for (const [source, r] of Object.entries(prev)) {
         if (!r.stale) {
-          next[wid] = { ...r, stale: true };
-          changed = true;
+          next = next ?? { ...prev };
+          next[source] = { ...r, stale: true };
         }
       }
-      if (changed) setReadings(next);
-    }, STALE_AFTER_S * 1000);
-    return () => window.clearInterval(id);
+      return next ?? prev;
+    });
   }, []);
 
   // A render-time memo, not an effect: an effect-based reap would render
   // once with stale entries, then again.
   const visibleReadings = useMemo(() => {
-    if (readings === EMPTY_RECORD) return readings;
     let filtered: Record<string, MeterReading> | null = null;
     for (const source of Object.keys(readings)) {
       if (!activeSources.has(source)) {
@@ -119,11 +114,9 @@ export function useMeterStore(activeSources: ReadonlySet<string>) {
   // Callers that only feed frames must depend on the stable ``onUpdate``,
   // not this object, or the socket effect reconnects on every reading.
   return useMemo(
-    () => ({ reading, readings: visibleReadings, onUpdate }),
-    [reading, visibleReadings, onUpdate],
+    () => ({ reading, readings: visibleReadings, onUpdate, markAllStale }),
+    [reading, visibleReadings, onUpdate, markAllStale],
   );
 }
-
-const EMPTY_RECORD: Record<string, MeterReading> = Object.freeze({});
 
 export const _INTERNAL = { METER_KEY_PREFIX };
