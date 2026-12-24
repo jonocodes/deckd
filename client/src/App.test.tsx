@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClientMessage, MediaStateMessage, ServerChromeMedia, ServerDeck, ServerMediaError, ServerActionError, ServerState } from "./protocol";
+import type { ClientMessage, MediaStateMessage, ServerChromeMedia, ServerDeck, ServerMediaError, ServerActionError, ServerState, ServerWidgetUpdate } from "./protocol";
 
 const send = vi.fn<(message: ClientMessage) => void>();
 let chromeMediaHandler: ((m: ServerChromeMedia) => void) | null = null;
@@ -19,10 +19,11 @@ let sessionStateHandler: ((m: ServerState) => void) | null = null;
 let mediaErrorHandler: ((m: ServerMediaError) => void) | null = null;
 let actionErrorHandler: ((m: ServerActionError) => void) | null = null;
 let mediaStateHandler: ((m: MediaStateMessage) => void) | null = null;
+let widgetUpdateHandler: ((m: ServerWidgetUpdate) => void) | null = null;
 vi.mock("./socket", () => ({
   useDeckdSocket: (
     deckCb: (m: ServerDeck) => void,
-    _widgetUpdate: unknown,
+    widgetUpdateCb: (m: ServerWidgetUpdate) => void,
     mediaStateCb: ((m: MediaStateMessage) => void) | undefined,
     chromeMediaCb: ((m: ServerChromeMedia) => void) | undefined,
     _confirmRequestCb: unknown,
@@ -34,6 +35,7 @@ vi.mock("./socket", () => ({
     _options: unknown,
   ) => {
     onDeck.mockImplementation(deckCb);
+    widgetUpdateHandler = widgetUpdateCb;
     mediaStateHandler = mediaStateCb ?? null;
     chromeMediaHandler = chromeMediaCb ?? null;
     sessionStateHandler = sessionStateCb ?? null;
@@ -259,6 +261,38 @@ describe("App — demo sensor readings", () => {
     // METER_DEMO_SEEDS: cpu_percent 58, mem_percent 41; unseeded cells render "—".
     const values = [...document.querySelectorAll(".stats-row-value")].map((el) => el.textContent);
     expect(values).toEqual(["58%", "41%"]);
+  });
+});
+
+describe("App — meter staleness follows the connection", () => {
+  afterEach(cleanup);
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("greys a live meter when the socket drops", () => {
+    const { container, rerender } = render(<App />);
+    act(() => {
+      onDeck({
+        type: "deck",
+        app: "test-app",
+        jogstrip_enabled: true,
+        widgets: [{ id: "cpu", kind: "meter", source: "cpu_percent" }],
+      } as ServerDeck);
+      widgetUpdateHandler?.({
+        type: "widget_update",
+        id: "cpu",
+        source: "cpu_percent",
+        value: 12,
+        unit: "%",
+        stale: false,
+      });
+    });
+    expect(container.querySelector(".cell-meter")?.classList.contains("cell-meter-stale")).toBe(false);
+    mockStatus = "closed";
+    rerender(<App />);
+    expect(container.querySelector(".cell-meter")?.classList.contains("cell-meter-stale")).toBe(true);
   });
 });
 

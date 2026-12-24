@@ -246,6 +246,10 @@ export function App() {
     cancelReconnect,
     retryNow,
   } = isPlayground ? playgroundSocket : realSocket;
+  const markMetersStale = meter.markAllStale;
+  useEffect(() => {
+    if (status !== "open") markMetersStale();
+  }, [status, markMetersStale]);
   // Blanked-but-unlocked keeps presses enabled so the first tap wakes the machine.
   const screenLocked = sessionState?.locked ?? false;
   const screenBlanked = !screenLocked && (sessionState?.blanked ?? false);
