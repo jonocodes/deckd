@@ -20,12 +20,8 @@ class _FixedSource(SensorSource):
     unit = "x"
     interval_s = 0.01
 
-    def __init__(self, value: float, available: bool = True) -> None:
+    def __init__(self, value: float) -> None:
         self._value = value
-        self._available = available
-
-    def is_available(self) -> bool:
-        return self._available
 
     def read(self) -> SensorReading:
         return SensorReading(source=self.name, value=self._value, unit=self.unit)
@@ -114,16 +110,6 @@ async def test_manager_unknown_source_is_ignored() -> None:
     assert mgr._tasks == {}  # type: ignore[attr-defined]
 
 
-def test_psutil_cpu_percent_source_is_always_available() -> None:
-    src = PsutilCpuPercentSensorSource()
-    assert src.is_available() is True
-
-
-def test_psutil_memory_percent_source_is_always_available() -> None:
-    src = PsutilMemoryPercentSensorSource()
-    assert src.is_available() is True
-
-
 def test_psutil_cpu_percent_source_returns_reading_in_zero_to_hundred() -> None:
     # The first ``cpu_percent(interval=None)`` has no baseline and returns 0.0.
     src = PsutilCpuPercentSensorSource()
@@ -159,7 +145,6 @@ def test_psutil_memory_percent_source_returns_reading_in_zero_to_hundred() -> No
 def test_psutil_swap_and_disk_sources_return_reading_in_zero_to_hundred(cls: type, name: str) -> None:
     # A box with no swap reports 0%.
     src = cls()
-    assert src.is_available() is True
     reading = src.read()
     assert reading is not None
     assert reading.source == name
