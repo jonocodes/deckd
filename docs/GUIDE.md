@@ -1065,7 +1065,7 @@ The client is usable end-to-end without a mouse.
 | Surface     | Keys                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------- |
 | JogStrip    | `↑/↓/←/→` (small step), `PageUp/PageDown` (large step), `Home`/`End` (jump), held = auto-repeat |
-| Trackpad    | `↑/↓/←/→` (move), `Numpad 1/3/7/9` (diagonals), `PageUp/PageDown` (big step), `Space`/`Enter` (left click) |
+| Trackpad    | `↑/↓/←/→` (move), `Numpad 1/3/7/9` (diagonals), `PageUp/PageDown` (big step), held = auto-repeat; `Space`/`Enter` (left click, once per press) |
 
 **Global shortcuts** — `1` toggles manual control, `2` opens now playing, `3` opens settings, `4` opens the deck editor, `5` opens running programs, `Escape` returns to the focused-app deck. Shortcuts are suppressed while a text input is focused, so typing into the password gate or the trackpad IME isn't hijacked.
 

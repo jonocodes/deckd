@@ -45,7 +45,7 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
   const pendingDx = useRef(0);
   const pendingDy = useRef(0);
   const repeatTimer = useRef<number | null>(null);
-  const repeatDir = useRef<{ dx: number; dy: number } | null>(null);
+  const repeatStep = useRef<{ dx: number; dy: number; size: number } | null>(null);
 
   const flushPad = () => {
     const wx = Math.trunc(pendingDx.current);
@@ -67,9 +67,11 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
       window.clearTimeout(repeatTimer.current);
       repeatTimer.current = null;
     }
-    repeatDir.current = null;
+    repeatStep.current = null;
   };
 
+  // A held key moves only on the component's own timer: OS auto-repeat
+  // keydowns arrive at the OS's rate and would add to it.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     let dx = 0;
     let dy = 0;
@@ -118,45 +120,37 @@ export function Trackpad({ onPad, onTap, onDrag, sensitivity }: Props) {
       case "Home":
         e.preventDefault();
         // Relative jumps far enough to pin the cursor to a screen corner.
-        onPad(-10000, -10000);
+        if (!e.repeat) onPad(-10000, -10000);
         return;
       case "End":
         e.preventDefault();
-        onPad(10000, 10000);
+        if (!e.repeat) onPad(10000, 10000);
         return;
       case " ":
       case "Enter":
         e.preventDefault();
-        onTap(1);
+        if (!e.repeat) onTap(1);
         return;
       default:
         return;
     }
     e.preventDefault();
-    const step = (big ? BIG_STEP : KEY_STEP) * sensRef.current;
-    const fdx = Math.round(dx * step);
-    const fdy = Math.round(dy * step);
-    if (fdx !== 0 || fdy !== 0) onPad(fdx, fdy);
-    // OS key repeat fires keydown again with the same direction, which
-    // mustn't restart the timer.
-    const dir = { dx, dy };
-    if (
-      repeatTimer.current === null ||
-      !repeatDir.current ||
-      repeatDir.current.dx !== dir.dx ||
-      repeatDir.current.dy !== dir.dy
-    ) {
-      stopRepeat();
-      repeatDir.current = dir;
-      repeatTimer.current = window.setTimeout(() => {
-        repeatTimer.current = window.setInterval(() => {
-          const d = repeatDir.current;
-          if (!d) return;
-          const s = KEY_STEP * sensRef.current;
-          onPad(Math.round(d.dx * s), Math.round(d.dy * s));
-        }, REPEAT_INTERVAL_MS);
-      }, REPEAT_DELAY_MS);
-    }
+    if (e.repeat) return;
+    const move = (d: { dx: number; dy: number; size: number }) => {
+      const step = d.size * sensRef.current;
+      const fdx = Math.round(d.dx * step);
+      const fdy = Math.round(d.dy * step);
+      if (fdx !== 0 || fdy !== 0) onPad(fdx, fdy);
+    };
+    stopRepeat();
+    const held = { dx, dy, size: big ? BIG_STEP : KEY_STEP };
+    move(held);
+    repeatStep.current = held;
+    repeatTimer.current = window.setTimeout(() => {
+      repeatTimer.current = window.setInterval(() => {
+        if (repeatStep.current) move(repeatStep.current);
+      }, REPEAT_INTERVAL_MS);
+    }, REPEAT_DELAY_MS);
   };
 
   const onKeyUp = () => {
