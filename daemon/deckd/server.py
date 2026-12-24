@@ -1623,15 +1623,14 @@ class Server:
         return hmac.compare_digest(candidate, self.password or "")
 
     def _http_authorized(self, req: web.Request) -> bool:
-        if not self._auth_required:
-            return True
         ok = self._check_password(req.headers.get(PASSWORD_HEADER))
         if not ok:
-            self.metrics.http_auth_failures_total += 1
-            self._publish_auth_event(
-                "http_rejected", reason="bad_password", path=req.path
-            )
+            self._record_http_auth_failure(req)
         return ok
+
+    def _record_http_auth_failure(self, req: web.Request) -> None:
+        self.metrics.http_auth_failures_total += 1
+        self._publish_auth_event("http_rejected", reason="bad_password", path=req.path)
 
     def _publish_auth_event(self, name: str, **data: object) -> None:
         """Emit an ``auth`` diagnostic event for a failed credentials check."""
@@ -1804,8 +1803,13 @@ class Server:
 
     async def _decks_list(self, req: web.Request) -> web.Response:
         # Only authenticated editors get action bodies; anyone else gets a
-        # summary without shell/dbus/key strings.
-        full = self._http_authorized(req)
+        # summary without shell/dbus/key strings. Asking anonymously is
+        # normal (CLI, Editor before a password is stored), but a wrong
+        # password is a guess.
+        candidate = req.headers.get(PASSWORD_HEADER)
+        full = self._check_password(candidate)
+        if not full and candidate is not None:
+            self._record_http_auth_failure(req)
         body = build_decks_snapshot(self.decks, full=full)
         return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
 

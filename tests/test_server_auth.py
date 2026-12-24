@@ -134,6 +134,39 @@ async def test_each_rejected_request_counts_once(method: str, path: str) -> None
         assert server.metrics.http_auth_failures_total == 1  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize(
+    ("headers", "expected_failures"),
+    [
+        ({}, 0),
+        ({"X-Deckd-Password": PASSWORD}, 0),
+        ({"X-Deckd-Password": "wrong"}, 1),
+    ],
+    ids=["anonymous", "correct", "wrong"],
+)
+async def test_decks_list_counts_only_a_wrong_password(
+    headers: dict[str, str], expected_failures: int
+) -> None:
+    """``GET /decks`` serves a summary to anonymous callers, so only a wrong
+    password is a brute-force signal."""
+    async with _serve(password=PASSWORD) as (port, server):
+        auth_events: list[object] = []
+
+        async def _sink(event) -> None:
+            if event.name == "auth":
+                auth_events.append(event)
+
+        server.events.subscribe(_sink)  # type: ignore[attr-defined]
+        async with aiohttp.ClientSession() as http:
+            async with http.get(
+                f"http://127.0.0.1:{port}/decks", headers=headers
+            ) as r:
+                assert r.status == 200
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert server.metrics.http_auth_failures_total == expected_failures  # type: ignore[attr-defined]
+        assert len(auth_events) == expected_failures
+
+
 async def test_http_with_correct_password_ok() -> None:
     async with _serve(password=PASSWORD) as (port, _):
         headers = {"X-Deckd-Password": PASSWORD}
