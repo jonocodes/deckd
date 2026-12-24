@@ -132,11 +132,6 @@ class Widget(BaseModel):
     control: str | None = Field(default=None, min_length=1)
     variants: list[Variant] | None = None
 
-    @field_validator("kind")
-    @classmethod
-    def _validate_meter_needs_source(cls, v: str) -> str:
-        return v
-
     @field_validator("controls")
     @classmethod
     def _validate_media_controls(cls, v: list[MediaControl] | None) -> list[MediaControl] | None:

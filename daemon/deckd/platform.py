@@ -126,9 +126,6 @@ class SensorSource:
 
     interval_s: float = 1.0
 
-    def is_available(self) -> bool:
-        return True
-
     def read(self) -> SensorReading | None:
         """``None`` means "no data": the manager keeps the last value and
         marks it stale. Implementations should swallow their own errors."""
@@ -156,10 +153,6 @@ class SensorManager:
     def has(self, name: str) -> bool:
         return name in self._sources
 
-    def is_available(self, name: str) -> bool:
-        src = self._sources.get(name)
-        return src is not None and src.is_available()
-
     def latest(self, name: str) -> SensorReading | None:
         return self._last.get(name)
 
@@ -183,10 +176,6 @@ class SensorManager:
         if self._subscribers[name] == 0 and name in self._tasks:
             task = self._tasks.pop(name)
             task.cancel()
-
-    def start(self) -> None:
-        """No-op: polling starts lazily in :meth:`subscribe`."""
-        return None
 
     def stop(self) -> None:
         for task in self._tasks.values():
@@ -231,9 +220,6 @@ class PsutilCpuPercentSensorSource(SensorSource):
     unit = "%"
     interval_s = 1.0
 
-    def is_available(self) -> bool:
-        return True
-
     def read(self) -> SensorReading | None:
         try:
             import psutil  # type: ignore[import-untyped]
@@ -249,9 +235,6 @@ class PsutilMemoryPercentSensorSource(SensorSource):
     name = "mem_percent"
     unit = "%"
     interval_s = 1.0
-
-    def is_available(self) -> bool:
-        return True
 
     def read(self) -> SensorReading | None:
         try:
@@ -270,9 +253,6 @@ class PsutilSwapPercentSensorSource(SensorSource):
     unit = "%"
     interval_s = 1.0
 
-    def is_available(self) -> bool:
-        return True
-
     def read(self) -> SensorReading | None:
         try:
             import psutil  # type: ignore[import-untyped]
@@ -287,9 +267,6 @@ class PsutilDiskPercentSensorSource(SensorSource):
     name = "disk_percent"
     unit = "%"
     interval_s = 1.0
-
-    def is_available(self) -> bool:
-        return True
 
     def read(self) -> SensorReading | None:
         try:

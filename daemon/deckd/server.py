@@ -1207,7 +1207,6 @@ class Server:
         manager = self.sensors
         if manager is None:
             return
-        manager.start()
         # A deck that comes back on screen gets its current values from
         # :meth:`send_meter_snapshot`, so this cache never needs pruning.
         last_pushed: dict[tuple[str, str, str], tuple[float, bool, str]] = {}

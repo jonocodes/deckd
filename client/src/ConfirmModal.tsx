@@ -21,10 +21,8 @@ export function ConfirmModal({
   onCancel,
 }: ConfirmModalProps) {
   const confirmRef = useRef<HTMLButtonElement | null>(null);
-  // Refs so the timer effect below can stay keyed on ``confirmId`` alone.
-  const onConfirmRef = useRef(onConfirm);
+  // A ref so the timer effect below can stay keyed on ``confirmId`` alone.
   const onCancelRef = useRef(onCancel);
-  onConfirmRef.current = onConfirm;
   onCancelRef.current = onCancel;
 
   useEffect(() => {
