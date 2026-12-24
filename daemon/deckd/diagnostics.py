@@ -676,20 +676,12 @@ def _safe_bound_addresses(
 
 
 def _pairing_url(server: "Any", port: int) -> str | None:
-    from .bind import ResolvedBind, url_for as _bind_url_for
+    from .bind import url_for as _bind_url_for
 
-    addrs = _safe_bound_addresses(server)
-    if not addrs or not port:
+    if not port:
         return None
-    resolved = [
-        ResolvedBind(
-            host=host,
-            family=socket.AF_INET6 if ":" in host else socket.AF_INET,
-            original=spec,
-        )
-        for (host, _), spec in zip(
-            addrs,
-            list(getattr(server, "_bind_specs", ())),
-        )
-    ]
-    return _bind_url_for(resolved, port) or None
+    try:
+        binds = server._resolved_binds()
+    except Exception:
+        return None
+    return _bind_url_for(binds, port) or None
