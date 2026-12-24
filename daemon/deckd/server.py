@@ -1725,23 +1725,10 @@ class Server:
         # Left open when auth is on: the Settings panel fetches it before the
         # password is entered, and it neither mutates state nor injects input.
         # Cross-origin on the Vite dev path, hence the allow-origin header.
-        from .bind import ResolvedBind, url_for as _bind_url_for
+        from .bind import url_for as _bind_url_for
 
-        binds = self._bound_addresses(_req)
+        binds = self._resolved_binds()
         port = self._bound_port(_req)
-        # Rebuild ResolvedBind records so ``url_for`` can apply its IPv4-over-IPv6 preference.
-        family_lookup = {
-            "127.0.0.1": socket.AF_INET,
-            "0.0.0.0": socket.AF_INET,
-        }
-        resolved_for_url = [
-            ResolvedBind(
-                host=host,
-                family=family_lookup.get(host, socket.AF_INET6 if ":" in host else socket.AF_INET),
-                original=self._bind_specs[i] if i < len(self._bind_specs) else host,
-            )
-            for i, (host, _) in enumerate(binds)
-        ]
         body = {
             "ok": True,
             # Readable before the password: the first thing a bug report needs.
@@ -1754,8 +1741,8 @@ class Server:
             # ``bind`` is what the operator asked for, ``addresses`` what it
             # resolved to, ``url`` the preferred pairing URL (see ``bind.url_for``).
             "bind": list(self._bind_specs),
-            "addresses": [f"{_url_host_for_log(b)}:{port}" for b in resolved_for_url],
-            "url": _bind_url_for(resolved_for_url, port),
+            "addresses": [f"{_url_host_for_log(b)}:{port}" for b in binds],
+            "url": _bind_url_for(binds, port),
         }
         return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"},
         )
@@ -1801,13 +1788,20 @@ class Server:
                 pass
         return self.port
 
-    def _bound_addresses(self, req: web.Request | None = None) -> list[tuple[str, int]]:
-        """The ``(host, port)`` pairs listened on; before ``start()`` (TestServer,
-        early ``/health``) falls back to the first bind spec."""
+    def _resolved_binds(self) -> list["ResolvedBind"]:
+        """The binds listened on; before ``start()`` (TestServer, early
+        ``/health``) falls back to the first bind spec."""
         resolved = getattr(self, "_bind_resolved", None)
         if resolved:
-            return [(b.host, self.port) for b, _ in resolved]
-        return [(self.host, self._bound_port(req))]
+            return [b for b, _ in resolved]
+        from .bind import ResolvedBind
+
+        family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
+        return [ResolvedBind(host=self.host, family=family, original=self.host)]
+
+    def _bound_addresses(self, req: web.Request | None = None) -> list[tuple[str, int]]:
+        port = self._bound_port(req)
+        return [(b.host, port) for b in self._resolved_binds()]
 
     async def _decks_list(self, req: web.Request) -> web.Response:
         # Only authenticated editors get action bodies; anyone else gets a

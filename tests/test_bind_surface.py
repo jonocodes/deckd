@@ -307,3 +307,45 @@ def test_cli_status_prepends_pairing_line(monkeypatch, capsys) -> None:
     assert "127.0.0.1:8765" in out
     # The full JSON body is still printed (so scripts can pipe through jq).
     assert '"url": "http://127.0.0.1:8765/"' in out
+
+
+async def test_pairing_url_uses_every_address_of_an_iface_bind(
+    tmp_path: Path,
+) -> None:
+    """One ``iface:`` spec can expand to several addresses, so the URL must
+    come from the resolved binds, not a positional zip with the specs."""
+    from deckd.bind import ResolvedBind
+
+    (tmp_path / "default.yaml").write_text("match:\n  - default\nwidgets: []\n")
+    server = Server(
+        decks_dir=tmp_path,
+        bind=["iface:lo0", "192.168.1.5"],
+        port=8765,
+        scroll=ScrollController(FakeScrollSink()),
+        key_sink=FakePointerSink(),
+        dbus_bus_factory=FakeDbusBusFactory(),
+    )
+    server._bind_resolved = [
+        (ResolvedBind("127.0.0.1", socket.AF_INET, "iface:lo0", "lo0"), None),
+        (ResolvedBind("::1", socket.AF_INET6, "iface:lo0", "lo0"), None),
+        (ResolvedBind("192.168.1.5", socket.AF_INET, "192.168.1.5"), None),
+    ]
+    test_server = TestServer(server.app, host="127.0.0.1")
+    await test_server.start_server()
+    try:
+        port = test_server.port
+        async with aiohttp.ClientSession() as http:
+            async with http.get(f"http://127.0.0.1:{port}/health") as r:
+                health = await r.json()
+            async with http.get(f"http://127.0.0.1:{port}/diag") as r:
+                diag = await r.json()
+        assert health["url"] == "http://192.168.1.5:8765/"
+        assert diag["url"] == "http://192.168.1.5:8765/"
+        assert health["addresses"] == [
+            "127.0.0.1:8765",
+            "[::1]:8765",
+            "192.168.1.5:8765",
+        ]
+    finally:
+        await test_server.close()
+        await server.scroll.close()
