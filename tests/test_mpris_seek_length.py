@@ -301,6 +301,22 @@ async def test_a_player_that_leaves_forgets_the_carried_length() -> None:
     assert ROW not in backend._track_lengths
 
 
+@requires_dbus
+async def test_refresh_names_forgets_a_vanished_rows_seek_state() -> None:
+    clock = FakeClock()
+    backend, bus = await _backend(PLAYING, clock)
+    await _replay_firefox_seek(backend, bus, clock)
+    await backend.read_state(ROW)
+    assert ROW in backend._track_lengths
+    assert ROW in backend._seeked_at
+
+    backend.list_names = lambda: []
+    await backend.refresh_names()
+    assert backend.row_ids() == []
+    assert ROW not in backend._track_lengths
+    assert ROW not in backend._seeked_at
+
+
 def test_track_length_rule() -> None:
     first = _TrackLength.observe(None, TRACK)
     assert (first.length_us, first.carried) == (3_600_000_000, False)
