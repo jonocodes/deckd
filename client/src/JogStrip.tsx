@@ -54,7 +54,7 @@ export function JogStrip({
   const signRef = useRef(invert ? -1 : 1);
   signRef.current = invert ? -1 : 1;
   const repeatTimer = useRef<number | null>(null);
-  const repeatSign = useRef(0);
+  const repeatDelta = useRef(0);
 
   const flush = () => {
     raf.current = null;
@@ -83,38 +83,38 @@ export function JogStrip({
       window.clearTimeout(repeatTimer.current);
       repeatTimer.current = null;
     }
-    repeatSign.current = 0;
+    repeatDelta.current = 0;
   };
 
+  // A held key moves only on the component's own timer: OS auto-repeat
+  // keydowns arrive at the OS's rate and would add to it.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // There is no "scroll to end" message; one huge delta has the same effect.
     if (e.key === "Home") {
       e.preventDefault();
-      onJog(widget.id, -10000);
+      if (!e.repeat) onJog(widget.id, -10000);
       return;
     }
     if (e.key === "End") {
       e.preventDefault();
-      onJog(widget.id, 10000);
+      if (!e.repeat) onJog(widget.id, 10000);
       return;
     }
     const keySpec = KEY_MAP[e.key];
     if (!keySpec) return;
     e.preventDefault();
+    if (e.repeat) return;
     const { sign: rawSign, big } = keySpec;
-    const effective = rawSign * signRef.current;
-    const delta = (big ? KEY_STEP * 8 : KEY_STEP) * effective;
+    const delta = (big ? KEY_STEP * 8 : KEY_STEP) * rawSign * signRef.current;
     onJog(widget.id, delta);
-    // Hold-to-repeat: 250 ms initial delay (the OS convention), then every 50 ms.
-    if (repeatTimer.current === null || repeatSign.current !== effective) {
-      stopRepeat();
-      repeatSign.current = effective;
-      repeatTimer.current = window.setTimeout(() => {
-        repeatTimer.current = window.setInterval(() => {
-          onJog(widget.id, KEY_STEP * repeatSign.current);
-        }, 50);
-      }, 250);
-    }
+    stopRepeat();
+    repeatDelta.current = delta;
+    // 250 ms initial delay (the OS convention), then every 50 ms.
+    repeatTimer.current = window.setTimeout(() => {
+      repeatTimer.current = window.setInterval(() => {
+        onJog(widget.id, repeatDelta.current);
+      }, 50);
+    }, 250);
   };
 
   const onKeyUp = (e: KeyboardEvent<HTMLDivElement>) => {
