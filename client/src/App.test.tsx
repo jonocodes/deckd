@@ -1036,11 +1036,13 @@ describe("App — session lock takeover", () => {
     expect(trackpadBtn.getAttribute("disabled")).toBe("");
   });
 
-  it("announces lock restoration and restores the grid on unlock", () => {
+  it("announces the lock and the unlock in the live region, and restores the grid", () => {
     render(<App />);
+    const liveRegion = () => document.querySelector('span.sr-only[role="status"]');
     act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
-    expect(screen.getAllByText("Screen locked").length).toBeGreaterThan(0);
+    expect(liveRegion()?.textContent).toBe("Screen locked");
     act(() => sessionStateHandler?.({ type: "state", locked: false, blanked: false }));
+    expect(liveRegion()?.textContent).toBe("Home");
     expect(screen.queryByText("Screen locked")).toBeNull();
     expect(screen.getByRole("button", { name: /open/i })).toBeTruthy();
   });
@@ -1053,19 +1055,11 @@ describe("App — session lock takeover", () => {
     expect(screen.getByRole("button", { name: /open/i })).toBeTruthy();
   });
 
-  it("appends the lock state into the aria-live stream", () => {
+  it("shows the running-programs locked empty state, naming the host, when the lock lands on that view", () => {
     render(<App />);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "running programs" }));
     act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
-    // The sr-only live region shares its text with the visible lock card.
-    expect(screen.getAllByText("Screen locked").length).toBeGreaterThan(0);
-  });
-
-  it('renders the running-windows lock empty state naming the host', () => {
-    render(<App />);
-    act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
-    // The takeover replaces the windows view, so only the disabled button is
-    // checkable here; the list's locked empty state is in RunningWindowsList.test.tsx.
-    expect(screen.getByRole("button", { name: /running programs/i }).getAttribute("disabled")).toBe("");
+    expect(screen.getByText("Screen locked — unlock localhost to switch windows.")).toBeTruthy();
   });
 });
 

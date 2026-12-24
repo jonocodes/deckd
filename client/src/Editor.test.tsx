@@ -1066,27 +1066,41 @@ describe("Editor — full save-cycle integration", () => {
     expect(body.widgets[0].id).toBe("btn-1");
   });
 
-  it("PUT body reflects widget reorder via drag", async () => {
-    const { clickSave } = renderAndSave({
-      deck: {
-        type: "deck",
-        app: "firefox",
-        jogstrip_enabled: true,
-        widgets: [
-          { id: "first", kind: "button" as const, label: "First" },
-          { id: "second", kind: "button" as const, label: "Second" },
-        ],
-      },
-      edit: async () => {
-        // TODO: dnd-kit is mocked, so no drag fires; this only checks the
-        // order survives a save unchanged. Needs a real reorder trigger.
-      },
+  it("PUT body reflects widget reorder via keyboard drag", async () => {
+    // jsdom has no layout, and dnd-kit's keyboard sensor picks the drop
+    // target from element rects, so lay the cells out in a row.
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const cell = this.closest("[data-widget-id]");
+      const i = cell?.parentElement ? Array.from(cell.parentElement.children).indexOf(cell) : 0;
+      return { x: i * 100, y: 0, left: i * 100, top: 0, right: i * 100 + 80, bottom: 80, width: 80, height: 80, toJSON: () => ({}) } as DOMRect;
     });
+    try {
+      const { clickSave } = renderAndSave({
+        deck: {
+          type: "deck",
+          app: "firefox",
+          jogstrip_enabled: true,
+          widgets: [
+            { id: "first", kind: "button" as const, label: "First" },
+            { id: "second", kind: "button" as const, label: "Second" },
+          ],
+        },
+        edit: async () => {
+          const handle = screen.getByLabelText("drag to reorder First");
+          handle.focus();
+          fireEvent.keyDown(handle, { code: "Space" });
+          await waitFor(() => { expect(handle.getAttribute("aria-pressed")).toBe("true"); });
+          fireEvent.keyDown(handle, { code: "ArrowRight" });
+          fireEvent.keyDown(handle, { code: "Space" });
+        },
+      });
 
-    const [, req] = await clickSave();
-    const body = JSON.parse(req.body as string);
-    expect(body.widgets[0].id).toBe("first");
-    expect(body.widgets[1].id).toBe("second");
+      const [, req] = await clickSave();
+      const body = JSON.parse(req.body as string);
+      expect(body.widgets.map((w: Widget) => w.id)).toEqual(["second", "first"]);
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 
   it("PUT request includes X-Deckd-Password header when password is stored", async () => {
