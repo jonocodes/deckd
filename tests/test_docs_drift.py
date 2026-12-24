@@ -61,7 +61,7 @@ def _normalize_path(path: str) -> str:
 
 def _recipes() -> set[str]:
     justfile = (REPO_ROOT / "Justfile").read_text()
-    return set(re.findall(r"^@?([a-z][a-z0-9-]*)(?:\s[^:=]*)?:(?!=)", justfile, re.MULTILINE))
+    return set(re.findall(r"^@?([a-z][a-z0-9-]*)(?:\s[^:]*)?:(?!=)", justfile, re.MULTILINE))
 
 
 @pytest.mark.parametrize("doc", LIVE_DOCS, ids=_doc_ids(LIVE_DOCS))

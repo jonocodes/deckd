@@ -81,6 +81,28 @@ by hand**.
 | Disney+ (Firefox) | ❓ | ❓ | ❌ MPRIS seeks do nothing: deckd's ±10 s buttons showed and had no effect (hand test 2026-12-16). Since #244 they hide if the page reports no length; either way, use the deck's keyboard shortcuts to skip | ❓ |
 | Netflix / Prime Video | ❓ | ❓ (Firefox's own picture-in-picture code uses the site's player API instead of the `<video>` element, which hints at trouble) | ❓ | ❓ |
 
+### Artwork
+
+A page lists one or more artwork images in its Media Session metadata. The browser picks one, saves it as a PNG file and puts that file's `file://` URL in `mpris:artUrl`. It never passes on the page's own https URL. The browsers pick differently:
+
+- **Firefox** saves the image at full size, with no resizing or cropping, to `firefox-mpris/<pid>_<n>.png` in its profile folder. Up to version 158 it uses the first image the page lists that loads. From 159 it tries the largest declared size first, skipping any declared side over 1024 px ([`MediaMetadata.cpp`](https://searchfox.org/mozilla-central/source/dom/media/mediasession/MediaMetadata.cpp), [`MPRISServiceHandler.cpp`](https://searchfox.org/mozilla-central/source/widget/gtk/MPRISServiceHandler.cpp)).
+- **Chromium** scores each listed image against a 150 px target and downloads only the winner. It shrinks the image to fit inside 150×150, keeping its shape, and writes it to `/tmp/.org.chromium.Chromium.XXXXXX` with no file extension. The daemon therefore works out the image type from the file's bytes ([`media_image_manager.cc`](https://source.chromium.org/chromium/chromium/src/+/main:services/media_session/public/cpp/media_image_manager.cc), [`system_media_controls_linux.cc`](https://source.chromium.org/chromium/chromium/src/+/main:components/system_media_controls/linux/system_media_controls_linux.cc)).
+
+Captured with `just capture-mpris` on 2026-12-23, using Firefox ESR 153 and Chromium 156 on Debian:
+
+| Source | What the page lists | Firefox art | Chromium art |
+|---|---|---|---|
+| YouTube video | one 16:9 crop of the thumbnail, declared 320×180, actually 336×188 | 336×188 | 150×83 |
+| YouTube Music, album track | the same square cover at 60, 120, 226 and 544 px | 60×60 (first in the list) | 120×120 |
+| YouTube Music, music video | one 16:9 thumbnail, actually 400×225 | not captured | not captured |
+| Ads on either site | one 16:9 thumbnail | 16:9 | 150×84 |
+
+- **No black bars.** YouTube lists a cropped 16:9 thumbnail, not the 4:3 `hqdefault.jpg`, whose bars are part of the image. So the art's pixel size is its true shape.
+- **The art is small.** It is at most 150 px from Chromium, and 60 px from Firefox before 159 on YouTube Music. It looks soft when drawn large.
+- **Only Firefox sends the page URL** (`xesam:url`, which has the YouTube video ID in it). Chromium sends no URL.
+
+Two real captures are kept as test fixtures in `client/e2e/fixtures/art/`.
+
 ## What this changes in our plan
 
 1. **Fix ±10 s now** (branch `feat/mpris-seek-10s-controls`): compute the target

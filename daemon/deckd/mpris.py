@@ -6,6 +6,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, TypeGuard
 
 from pydantic import BaseModel, ConfigDict
@@ -607,17 +608,22 @@ class FakeMprisBackend(MprisBackend):
             listener(kind, row_id, data)
 
 
-# Minus the fields the daemon owns: ``stale``, ``art_url`` (resolved
-# server-side) and ``position_sampled_at`` (a monotonic-clock stamp).
+# Minus the fields the daemon owns: ``stale`` and ``position_sampled_at``
+# (a monotonic-clock stamp).
 _SEED_FIELDS = frozenset(
     f.name for f in dataclasses.fields(MediaState)
-) - {"stale", "art_url", "position_sampled_at"}
+) - {"stale", "position_sampled_at"}
 
 
-def build_fake_mpris(seed: dict[str, dict[str, Any]]) -> FakeMprisBackend:
+def build_fake_mpris(
+    seed: dict[str, dict[str, Any]], base_dir: Path | None = None
+) -> FakeMprisBackend:
     """From ``{row_id: {field: value}}`` (the ``DECKD_FAKE_MPRIS`` JSON).
-    Unknown fields raise so a typo fails loudly."""
+    Unknown fields raise so a typo fails loudly. An ``art_url`` with no scheme
+    is a path relative to ``base_dir``, so a checked-in seed can point at
+    checked-in art."""
     states: dict[str, MediaState] = {}
+    art_urls: dict[str, str] = {}
     for row_id, fields in seed.items():
         unknown = set(fields) - _SEED_FIELDS
         if unknown:
@@ -625,10 +631,17 @@ def build_fake_mpris(seed: dict[str, dict[str, Any]]) -> FakeMprisBackend:
                 f"fake-mpris seed row {row_id!r} has unknown field(s) "
                 f"{sorted(unknown)}; allowed: {sorted(_SEED_FIELDS)}"
             )
-        states[row_id] = MediaState(available=fields.get("available", True), **{
-            k: v for k, v in fields.items() if k != "available"
-        })
-    return FakeMprisBackend(states)
+        fields = {"available": True, **fields}
+        art_url = fields.get("art_url")
+        if isinstance(art_url, str) and not is_supported_art_url(art_url):
+            art_url = fields["art_url"] = ((base_dir or Path.cwd()) / art_url).resolve().as_uri()
+        if art_url is not None:
+            art_urls[row_id] = art_url
+            fields.setdefault("art_token", _art_token(art_url))
+        states[row_id] = MediaState(**fields)
+    backend = FakeMprisBackend(states)
+    backend.art_urls.update(art_urls)
+    return backend
 
 
 class DbusMprisBackend(MprisBackend):

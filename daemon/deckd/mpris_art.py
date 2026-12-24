@@ -28,9 +28,26 @@ def _content_type_from_url(url: str) -> str:
     return guess or "application/octet-stream"
 
 
+_IMAGE_SIGNATURES: tuple[tuple[bytes, int, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", 0, "image/png"),
+    (b"\xff\xd8\xff", 0, "image/jpeg"),
+    (b"GIF8", 0, "image/gif"),
+    (b"WEBP", 8, "image/webp"),
+    (b"ftypavif", 4, "image/avif"),
+)
+
+
+def _sniff_image_type(data: bytes) -> str | None:
+    for signature, offset, content_type in _IMAGE_SIGNATURES:
+        if data[offset : offset + len(signature)] == signature:
+            return content_type
+    return None
+
+
 def _read_file(url: str) -> tuple[str, bytes] | None:
     """Players percent-encode the path (``Dance%20The``) but the file on disk is
-    decoded. Art caches churn, so a vanished file is the common miss."""
+    decoded. Art caches churn, so a vanished file is the common miss. Chromium
+    names its art file with no extension, so the bytes decide the type."""
     from urllib.parse import unquote
 
     path = unquote(url[len("file://") :])
@@ -38,10 +55,11 @@ def _read_file(url: str) -> tuple[str, bytes] | None:
         return None
     try:
         with pathlib.Path(path).open("rb") as fp:
-            return _content_type_from_url(path), fp.read()
+            data = fp.read()
     except OSError as exc:
         log.debug("MPRIS art file read failed for %s: %s", path, exc)
         return None
+    return _sniff_image_type(data) or _content_type_from_url(path), data
 
 
 def _read_http(
