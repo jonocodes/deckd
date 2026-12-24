@@ -21,7 +21,7 @@ def test_parse_defaults_when_none() -> None:
     assert parse_bind_specs([]) == DEFAULT_BIND
 
 
-def test_parse_defaults_when_blank_string() -> None:
+def test_parse_rejects_blank_string() -> None:
     # Defaults apply only to an empty list; a blank spec is invalid.
     with pytest.raises(ValueError):
         parse_bind_specs(["   "])

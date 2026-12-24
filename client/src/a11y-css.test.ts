@@ -5,6 +5,18 @@ import { resolve } from "node:path";
 
 const css = readFileSync(resolve(__dirname, "style.css"), "utf8");
 
+function mediaBlock(query: string): string {
+  const start = css.indexOf(`@media ${query} {`);
+  if (start === -1) return "";
+  const open = css.indexOf("{", start);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) return css.slice(open + 1, i);
+  }
+  return "";
+}
+
 describe("Accessibility CSS — issue #60", () => {
   it("defines a focus-visible ring on plain buttons", () => {
     expect(css).toMatch(/button:focus-visible\s*\{[^}]*box-shadow/s);
@@ -16,8 +28,7 @@ describe("Accessibility CSS — issue #60", () => {
   });
 
   it("thicker focus ring under prefers-contrast: more", () => {
-    expect(css).toMatch(/@media \(prefers-contrast:\s*more\)/);
-    expect(css).toMatch(/0\s+0\s+0\s+5px/);
+    expect(mediaBlock("(prefers-contrast: more)")).toMatch(/button:focus-visible\s*\{[^}]*0\s+0\s+0\s+5px/);
   });
 });
 

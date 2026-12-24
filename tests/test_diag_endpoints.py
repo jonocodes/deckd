@@ -342,9 +342,9 @@ async def test_mpris_command_rejects_unknown_command(tmp_path) -> None:
         await ts.close()
 
 
-async def test_mpris_command_rejects_unknown_row(tmp_path) -> None:
-    """Despite the name, an unlisted row is accepted: the backend logs and
-    no-ops, and the endpoint returns 200."""
+async def test_mpris_command_accepts_unlisted_row(tmp_path) -> None:
+    """The backend logs and no-ops on a row it doesn't list, so the endpoint
+    still returns 200."""
     from aiohttp.test_utils import TestServer
     from deckd.mpris import FakeMprisBackend
     from deckd.server import Server

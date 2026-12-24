@@ -108,7 +108,7 @@ def test_plan_rate_write(
 def _backend(bus: FakeDbusBus) -> DbusMprisBackend:
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = {"vlc"}
+    backend._owned_names = ["vlc"]
     return backend
 
 
