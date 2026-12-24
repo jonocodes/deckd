@@ -72,6 +72,35 @@ def test_metrics_dbcall_histogram_buckets() -> None:
     assert 'deckd_dbcall_seconds_bucket{le="+Inf"} 5' in out
 
 
+def _dbcall_series(out: str) -> dict[str, float]:
+    return {
+        name: float(value)
+        for name, value in (
+            line.rsplit(" ", 1)
+            for line in out.splitlines()
+            if line.startswith("deckd_dbcall_seconds")
+        )
+    }
+
+
+def test_metrics_dbcall_histogram_never_decreases() -> None:
+    m = Metrics()
+    previous: dict[str, float] = {}
+    for batch in ([0.001] * 512, [0.9] * 10, [2.0] * 300, [0.03] * 600):
+        for s in batch:
+            m.record_dbcall(s)
+        current = _dbcall_series(m.render())
+        for name, value in previous.items():
+            assert current[name] >= value, name
+        previous = current
+    assert previous["deckd_dbcall_seconds_count"] == 1422
+    assert previous['deckd_dbcall_seconds_bucket{le="0.005"}'] == 512
+    assert previous['deckd_dbcall_seconds_bucket{le="+Inf"}'] == 1422
+    assert previous["deckd_dbcall_seconds_sum"] == pytest.approx(
+        512 * 0.001 + 10 * 0.9 + 300 * 2.0 + 600 * 0.03
+    )
+
+
 def test_metrics_label_value_escaping() -> None:
     m = Metrics()
     m.record_action('weird"action\\name', "ok")

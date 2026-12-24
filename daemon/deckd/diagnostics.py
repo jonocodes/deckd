@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("deckd.diagnostics")
 
+DBCALL_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0)
+
 
 @dataclasses.dataclass(frozen=True)
 class ActionRecord:
@@ -105,10 +107,11 @@ class Metrics:
     sensor_stale_total: int = 0
     uinput_available: int = 0  # 1 when UinputSink wired, 0 on fallback
 
-    # D-Bus action call latencies
-    dbcall_seconds: collections.deque = dataclasses.field(
-        default_factory=lambda: collections.deque(maxlen=512)
+    dbcall_bucket_counts: list[int] = dataclasses.field(
+        default_factory=lambda: [0] * len(DBCALL_BUCKETS)
     )
+    dbcall_count: int = 0
+    dbcall_sum: float = 0.0
 
     def record_action(self, primitive: str, outcome: str) -> None:
         self.action_total[primitive] = self.action_total.get(primitive, 0) + 1
@@ -123,7 +126,12 @@ class Metrics:
             )
 
     def record_dbcall(self, seconds: float) -> None:
-        self.dbcall_seconds.append(seconds)
+        for i, le in enumerate(DBCALL_BUCKETS):
+            if seconds <= le:
+                self.dbcall_bucket_counts[i] += 1
+                break
+        self.dbcall_count += 1
+        self.dbcall_sum += seconds
 
     def render(self) -> str:
         """Prometheus text format 0.0.4."""
@@ -222,24 +230,14 @@ class Metrics:
 
         out.append("# HELP deckd_dbcall_seconds D-Bus action call latency")
         out.append("# TYPE deckd_dbcall_seconds histogram")
-        buckets = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0)
-        counts = [0] * len(buckets)
-        for s in self.dbcall_seconds:
-            for i, le in enumerate(buckets):
-                if s <= le:
-                    counts[i] += 1
-                    break
         # Prometheus histogram buckets are cumulative.
-        cumulative: list[int] = []
         running = 0
-        for c in counts:
+        for le, c in zip(DBCALL_BUCKETS, self.dbcall_bucket_counts):
             running += c
-            cumulative.append(running)
-        for le, c in zip(buckets, cumulative):
-            out.append(f'deckd_dbcall_seconds_bucket{{le="{le}"}} {c}')
-        out.append(f'deckd_dbcall_seconds_bucket{{le="+Inf"}} {len(self.dbcall_seconds)}')
-        out.append(f"deckd_dbcall_seconds_count {len(self.dbcall_seconds)}")
-        out.append(f"deckd_dbcall_seconds_sum {sum(self.dbcall_seconds):.6f}")
+            out.append(f'deckd_dbcall_seconds_bucket{{le="{le}"}} {running}')
+        out.append(f'deckd_dbcall_seconds_bucket{{le="+Inf"}} {self.dbcall_count}')
+        out.append(f"deckd_dbcall_seconds_count {self.dbcall_count}")
+        out.append(f"deckd_dbcall_seconds_sum {self.dbcall_sum:.6f}")
         return "\n".join(out) + "\n"
 
     @staticmethod
