@@ -49,3 +49,6 @@ client/e2e/.daemon.log
 client/test-results/
 client/playwright-report/
 daemon/deckd/_version.py
+
+# Art copied out by `just capture-mpris`
+/.mpris-capture/

@@ -283,6 +283,18 @@ test-focus-wire:
 smoke-mpris:
     "${VIRTUAL_ENV:-.venv}/bin/python" scripts/smoke_mpris_live.py
 
+# A real Linux browser in a container, so no Linux desktop is needed. Art
+# files land in .mpris-capture/.
+[doc("Play a URL in Firefox or Chromium and print the MPRIS metadata it exports (needs podman or docker)")]
+capture-mpris url browser="firefox" seconds="60":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    engine=$(command -v podman || command -v docker) || { echo "needs podman or docker" >&2; exit 1; }
+    "$engine" build -q -t deckd-mpris-capture scripts/mpris-capture >/dev/null
+    mkdir -p .mpris-capture
+    "$engine" run --rm --shm-size=1g -v "$PWD/.mpris-capture:/out" \
+        deckd-mpris-capture "{{browser}}" "{{url}}" "{{seconds}}"
+
 # Catches extension/compositor drift that daemon-side mocks can't. Skips when
 # org.deckd.Focus isn't on the bus.
 [doc("Live-bus GNOME focus smoke test (needs the focus extension; not in CI)")]

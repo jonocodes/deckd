@@ -57,6 +57,23 @@ test.describe("now playing (seeded fake MPRIS)", () => {
     await expect(region).toHaveCount(0);
   });
 
+  test("the expanded player shows the seeded art, served by the daemon's art proxy", async ({ page }) => {
+    await page.goto("/index.html", { waitUntil: "networkidle" });
+    const artResponse = page.waitForResponse((r) => new URL(r.url()).pathname === "/mpris/vlc/art");
+    await page.getByRole("button", { name: "now playing" }).click();
+    const response = await artResponse;
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toBe("image/png");
+
+    const art = page
+      .getByRole("region", { name: "VLC media player player" })
+      .locator(".nowplaying-xart img");
+    // The real Firefox capture in fixtures/art/, not a stand-in.
+    await expect
+      .poll(() => art.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]))
+      .toEqual([336, 188]);
+  });
+
   test("with several players, a tapped row opens its player; ‹ Players and browser back return to the list", async ({ page }) => {
     // The e2e seed is a single VLC row, which now opens full-screen, so the
     // list comes from the backend-free ``?demo=mpris`` rows instead.
