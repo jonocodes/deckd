@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JogStrip } from "./JogStrip";
 
 const WIDGET = { id: "test.jog", label: "jog" };
@@ -75,5 +75,34 @@ describe("JogStrip — keyboard alternative", () => {
     fireEvent.keyDown(getStrip(), { key: "Enter" });
     fireEvent.keyDown(getStrip(), { key: "Escape" });
     expect(onJog).not.toHaveBeenCalled();
+  });
+
+  describe("held keys", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    function hold(key: string, osRepeats: number): number[] {
+      const onJog = vi.fn();
+      render(<JogStrip widget={WIDGET} scale={1} invert={false} onJog={onJog} onJogEnd={() => {}} />);
+      const strip = getStrip();
+      fireEvent.keyDown(strip, { key });
+      for (let i = 0; i < osRepeats; i++) {
+        vi.advanceTimersByTime(500 / osRepeats);
+        fireEvent.keyDown(strip, { key, repeat: true });
+      }
+      if (osRepeats === 0) vi.advanceTimersByTime(500);
+      fireEvent.keyUp(strip, { key });
+      cleanup();
+      return onJog.mock.calls.map((c) => c[1] as number);
+    }
+
+    it("moves at the same rate whatever the OS key-repeat rate", () => {
+      expect(hold("ArrowDown", 16)).toEqual(hold("ArrowDown", 0));
+      expect(hold("PageDown", 16)).toEqual(hold("PageDown", 0));
+    });
+
+    it("jumps to an end once per press", () => {
+      expect(hold("End", 16)).toHaveLength(1);
+    });
   });
 });
