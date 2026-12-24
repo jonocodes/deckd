@@ -979,7 +979,9 @@ A view-only player shows a banner and disables every control. When a command can
 
 #### Album art
 
-The phone can't read the host's local art cache or carry a player's credentials, so the daemon serves each player's cover itself. It handles the three shapes players publish (a local file, an `http(s)` URL it fetches server-side, or an inline `data:` image). Art is served **without** the password — it's low-value, an `<img>` tag can't send the password header, and the daemon only ever serves the URL the player's current metadata names — and is cache-busted per track, so each cover is fetched once.
+The phone can't read the host's local art cache or carry a player's credentials, so the daemon serves each player's cover itself. It handles the three shapes players publish (a local file, an `http(s)` URL it fetches server-side, or an inline `data:` image). Art is served **without** the password — it's low-value, an `<img>` tag can't send the password header, and the daemon only ever serves art derived from the player's current metadata — and is cache-busted per track, so each cover is fetched once.
+
+Browsers hand over small art: at most 150 px from Chrome, and about 336×188 from Firefox for a YouTube video. When Firefox is on a YouTube watch page, it also reports the page URL, and the daemon then fetches YouTube's 1280×720 thumbnail for that video from `i.ytimg.com`. That is the server YouTube already loaded the page's images from. If the video has no HD thumbnail, the daemon serves Firefox's own copy. YouTube Music is left as is, because its own art is the square album cover.
 
 #### Configuration knob
 

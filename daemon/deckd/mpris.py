@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .decks import NowPlayingEmptyState
 from .media import MediaState, _art_token, position_at
-from .mpris_art import is_supported_art_url
+from .mpris_art import is_supported_art_url, youtube_hd_art_url
 from .player_raise import PlayerWindowHints
 
 if TYPE_CHECKING:
@@ -406,6 +406,17 @@ def _parse_mpris_art_url(metadata: Any) -> str | None:
     return value
 
 
+def _parse_art_urls(metadata: Any) -> tuple[str | None, str | None]:
+    """``(art_url, art_fallback_url)``. Only Firefox sends the page URL
+    (``xesam:url``); on a YouTube watch page the HD thumbnail goes first and the
+    browser's own small copy stays behind it, since older videos have no HD one."""
+    own = _parse_mpris_art_url(metadata)
+    hd = youtube_hd_art_url(metadata.get("xesam:url")) if isinstance(metadata, dict) else None
+    if hd is None:
+        return own, None
+    return hd, own
+
+
 class NowPlaying(BaseModel):
     """The ``nowplaying`` widget kind.
 
@@ -455,6 +466,10 @@ class MprisBackend(Protocol):
 
     def art_url(self, row_id: str) -> str | None:
         """A proxy-servable ``mpris:artUrl``, or ``None``."""
+        ...
+
+    def art_fallback_url(self, row_id: str) -> str | None:
+        """Served when ``art_url`` can't be fetched."""
         ...
 
     def set_chrome_media_listener(
@@ -518,6 +533,7 @@ class FakeMprisBackend(MprisBackend):
         self.states = dict(states or {})
         self.commands: list[tuple[str, str] | tuple[str, str, float]] = []
         self.art_urls: dict[str, str] = {}
+        self.art_fallback_urls: dict[str, str] = {}
         self._diagnostic_listener: Callable[[str, str | None, dict[str, Any]], None] | None = None
         # Never fired (no live bus), but the server registers one on any
         # backend; ``chrome_media_snapshot`` lights the dot for a seed.
@@ -586,6 +602,9 @@ class FakeMprisBackend(MprisBackend):
     def art_url(self, row_id: str) -> str | None:
         return self.art_urls.get(row_id)
 
+    def art_fallback_url(self, row_id: str) -> str | None:
+        return self.art_fallback_urls.get(row_id)
+
     def chrome_media_snapshot(self) -> ChromeMediaState:
         return compute_chrome_media(self.row_ids(), self.states)
 
@@ -611,7 +630,7 @@ class FakeMprisBackend(MprisBackend):
 # server-side) and ``position_sampled_at`` (a monotonic-clock stamp).
 _SEED_FIELDS = frozenset(
     f.name for f in dataclasses.fields(MediaState)
-) - {"stale", "art_url", "position_sampled_at"}
+) - {"stale", "art_url", "art_fallback_url", "position_sampled_at"}
 
 
 def build_fake_mpris(seed: dict[str, dict[str, Any]]) -> FakeMprisBackend:
@@ -1265,12 +1284,12 @@ class DbusMprisBackend(MprisBackend):
     def art_url(self, row_id: str) -> str | None:
         """Read from the cached state, so the proxy never sees a token without
         its URL or vice versa."""
-        if row_id not in self._owned_names:
-            return None
-        state = self._states.get(row_id)
-        if state is None:
-            return None
-        return state.art_url
+        state = self._states.get(row_id) if row_id in self._owned_names else None
+        return state.art_url if state is not None else None
+
+    def art_fallback_url(self, row_id: str) -> str | None:
+        state = self._states.get(row_id) if row_id in self._owned_names else None
+        return state.art_fallback_url if state is not None else None
 
     def chrome_media_snapshot(self) -> ChromeMediaState:
         return compute_chrome_media(self._owned_names, self._states)
@@ -1602,7 +1621,7 @@ def _properties_to_state(
     else:
         artist = None
     desktop_entry = properties.get("DesktopEntry")
-    art_url = _parse_mpris_art_url(metadata)
+    art_url, art_fallback_url = _parse_art_urls(metadata)
     position = _position_seconds(properties.get("Position"))
     return MediaState(
         available=True,
@@ -1628,6 +1647,7 @@ def _properties_to_state(
         can_pause=_flag(properties, "CanPause"),
         art_token=_art_token(art_url),
         art_url=art_url,
+        art_fallback_url=art_fallback_url,
     ), art_url
 
 
@@ -1684,9 +1704,10 @@ def _apply_properties_changed(
             updates["artist"] = ", ".join(a for a in artist_raw if isinstance(a, str))
         elif isinstance(artist_raw, str):
             updates["artist"] = artist_raw
-        art_url = _parse_mpris_art_url(metadata)
+        art_url, art_fallback_url = _parse_art_urls(metadata)
         updates["art_token"] = _art_token(art_url)
         updates["art_url"] = art_url
+        updates["art_fallback_url"] = art_fallback_url
     for prop, field in _CAPABILITY_FLAGS:
         if isinstance(changed.get(prop), bool):
             updates[field] = changed[prop]

@@ -12,7 +12,9 @@ import logging
 import mimetypes
 import os
 import pathlib
+import re
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 log = logging.getLogger("deckd.mpris_art")
@@ -69,6 +71,32 @@ def _read_data(url: str) -> tuple[str, bytes] | None:
     except (binascii.Error, ValueError) as exc:
         log.debug("MPRIS art data URL decode failed: %s", exc)
         return None
+
+
+_YOUTUBE_WATCH_HOSTS = frozenset({"www.youtube.com", "youtube.com", "m.youtube.com"})
+_YOUTUBE_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+def youtube_hd_art_url(page_url: Any) -> str | None:
+    """YouTube's 1280x720 thumbnail for a watch page, or ``None``.
+
+    Browsers hand over at most a 336x188 copy. YouTube Music is left out on
+    purpose: its own art is the square cover, while this thumbnail is that
+    cover with flat side panels."""
+    if not isinstance(page_url, str):
+        return None
+    parts = urlsplit(page_url)
+    if parts.scheme not in ("http", "https"):
+        return None
+    if parts.hostname in _YOUTUBE_WATCH_HOSTS and parts.path == "/watch":
+        video_id = parse_qs(parts.query).get("v", [""])[0]
+    elif parts.hostname == "youtu.be":
+        video_id = parts.path.removeprefix("/")
+    else:
+        return None
+    if not _YOUTUBE_VIDEO_ID.fullmatch(video_id):
+        return None
+    return f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg"
 
 
 def is_supported_art_url(url: Any) -> bool:
