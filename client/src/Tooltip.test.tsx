@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useEffect, useRef, useState } from "react";
+import { createRef, useEffect, useRef, useState } from "react";
 import { Tooltip } from "./Tooltip";
 
 afterEach(() => {
@@ -181,5 +181,40 @@ describe("Tooltip — ref forwarding", () => {
     }
     render(<Harness />);
     expect(screen.getByTestId("ref-current").textContent).toBe("set");
+  });
+});
+
+describe("Tooltip — a ref on the wrapped child", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the child's ref alongside the tooltip's own, without a warning", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const outer = createRef<HTMLElement>();
+    const childRef = createRef<HTMLButtonElement>();
+    render(
+      <Tooltip ref={outer} label="settings">
+        <button ref={childRef} aria-label="settings">x</button>
+      </Tooltip>,
+    );
+    const button = screen.getByRole("button", { name: "settings" });
+    expect(outer.current).toBe(button);
+    expect(childRef.current).toBe(button);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("still positions the tooltip when only the child has a ref", async () => {
+    const childRef = vi.fn();
+    render(
+      <Tooltip label="settings">
+        <button ref={childRef} aria-label="settings">x</button>
+      </Tooltip>,
+    );
+    const button = screen.getByRole("button", { name: "settings" });
+    expect(childRef).toHaveBeenCalledWith(button);
+    fireEvent.focus(button);
+    expect((await screen.findByRole("tooltip")).getAttribute("style")).toContain("left");
   });
 });
