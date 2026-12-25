@@ -2717,6 +2717,11 @@ class Server:
             return
         pending.timeout_task.cancel()
         if response.decision == "confirm":
+            # The screen may have locked while the prompt was up.
+            if self._lock_gate_active():
+                self._emit_confirm_event(pending, "lock_dropped")
+                await self._refuse_locked(session, pending.widget_id, pending.primitive)
+                return
             # Emit the verdict first so watchers see it before the ``action`` event.
             self._emit_confirm_event(pending, "confirmed")
             await self._run_confirmed_action(

@@ -644,6 +644,7 @@ Mark a button (or a macro widget) as dangerous by adding `confirm: true`. On pre
 - Only on a widget with an `action` or a `macro`, and it gates the main press only (media transport is never gated).
 - **Silence means no.** The daemon decides, not the client: an unanswered prompt expires after about 30 s, the action is dropped, and the prompt disappears with it, so a visible prompt is always a live one.
 - In the prompt, `Enter` confirms and `Esc` cancels. Cancelled and expired prompts show up in `/actions/recent`.
+- The screen-lock gate (`--allow-while-locked` in [REFERENCE.md](REFERENCE.md#flags-worth-knowing-about)) applies when the action would run, not only at the press: if the screen locks while the prompt is up, confirming is refused.
 
 It's a guard against accidental taps, not against someone who has the password (see [Security model](#security-model)).
 
