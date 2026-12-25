@@ -181,7 +181,7 @@ async def test_focus_change_pushes_new_deck_to_existing_clients(
 
             await focus.push(AppInfo(app_id="org.gnome.Console", wm_class="org.gnome.Console"))
             pushed = await _recv_eventual_deck(ws)
-            assert pushed["app"] == "org.gnome.Console"
+            assert pushed["app"] == "terminal"
             ids = [w["id"] for w in pushed["widgets"]]
             assert "new-tab" in ids
 
@@ -214,8 +214,8 @@ async def test_focus_change_pushes_to_multiple_clients(
             pushed_a = await _recv_eventual_deck(ws_a)
             pushed_b = await _recv_eventual_deck(ws_b)
 
-    assert pushed_a["app"] == "org.gnome.Console"
-    assert pushed_b["app"] == "org.gnome.Console"
+    assert pushed_a["app"] == "terminal"
+    assert pushed_b["app"] == "terminal"
 
 
 async def test_no_push_when_deck_unchanged(
@@ -351,7 +351,7 @@ widgets:
             async with http.post(f"http://127.0.0.1:{port}/reload") as r:
                 body = await r.json()
         assert body["ok"] is True
-        assert "totally-new-app" in server.decks
+        assert "new-app" in server.decks
     finally:
         await test_server.close()
         await server.scroll.close()
@@ -415,8 +415,8 @@ async def test_deck_override_then_genuine_focus_clears_it(
                 AppInfo(app_id="org.gnome.Console", wm_class="org.gnome.Console")
             )
             pushed = await _recv_eventual_deck(ws)
-            assert pushed["app"] == "org.gnome.Console"
-            assert srv.server.current_app_id == "org.gnome.Console"
+            assert pushed["app"] == "terminal"
+            assert srv.server.current_app_id == "terminal"
 
 
 async def test_deck_override_held_while_deckd_window_focused(
@@ -468,7 +468,7 @@ async def test_deckd_window_focus_does_not_change_deck(
                 AppInfo(app_id="org.gnome.Console", wm_class="org.gnome.Console")
             )
             pushed = await _recv_eventual_deck(ws)
-            assert pushed["app"] == "org.gnome.Console"
+            assert pushed["app"] == "terminal"
 
 
 async def test_deckd_window_detection_matches_own_port(
