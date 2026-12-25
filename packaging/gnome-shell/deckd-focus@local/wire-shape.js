@@ -78,3 +78,79 @@ export function mostRecentlyUsedFirst(rows, focusedId) {
   });
   return ranked.map((row) => row.entry);
 }
+
+// Meta.Window signals that change the window's ListWindows() entry.
+export const WINDOW_ENTRY_SIGNALS = [
+  "notify::title",
+  "notify::minimized",
+  "notify::wm-class",
+  "notify::gtk-application-id",
+  "workspace-changed",
+];
+
+// Tells the daemon when to re-read ListWindows(), coalescing a burst of
+// window signals into one WindowListChanged. ``schedule(fn)`` runs fn
+// once later and returns a handle for ``cancel(handle)``.
+// ``onEntryChanged(window)`` fires on every entry signal, so the extension
+// can re-announce the focused window when its title changes.
+export class WindowListNotifier {
+  constructor({schedule, cancel, emit, onEntryChanged = () => {}}) {
+    this._schedule = schedule;
+    this._cancel = cancel;
+    this._emit = emit;
+    this._onEntryChanged = onEntryChanged;
+    this._handlers = new Map();
+    // A closing window keeps its actor through the close animation, so
+    // ListWindows() would still list it when the daemon re-reads.
+    this._gone = new WeakSet();
+    this._pending = null;
+  }
+
+  isGone(metaWindow) {
+    return this._gone.has(metaWindow);
+  }
+
+  track(metaWindow) {
+    if (!metaWindow || this._handlers.has(metaWindow)) return;
+    const ids = WINDOW_ENTRY_SIGNALS.map((name) =>
+      metaWindow.connect(name, () => {
+        this._onEntryChanged(metaWindow);
+        this.changed();
+      }));
+    ids.push(metaWindow.connect("unmanaging", () => {
+      this._gone.add(metaWindow);
+      this.untrack(metaWindow);
+      this.changed();
+    }));
+    this._handlers.set(metaWindow, ids);
+  }
+
+  untrack(metaWindow) {
+    const ids = this._handlers.get(metaWindow);
+    if (!ids) return;
+    this._handlers.delete(metaWindow);
+    for (const id of ids) {
+      try {
+        metaWindow.disconnect(id);
+      } catch (_e) {
+        // window already disposed
+      }
+    }
+  }
+
+  changed() {
+    if (this._pending !== null) return;
+    this._pending = this._schedule(() => {
+      this._pending = null;
+      this._emit();
+    });
+  }
+
+  destroy() {
+    for (const metaWindow of [...this._handlers.keys()]) this.untrack(metaWindow);
+    if (this._pending !== null) {
+      this._cancel(this._pending);
+      this._pending = null;
+    }
+  }
+}

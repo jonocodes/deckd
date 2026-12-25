@@ -139,16 +139,19 @@ worst outcome, because the UI then fails silently.
 
 - **GNOME** — the `deckd-focus@local` Shell extension owns `org.deckd.Focus`
   and answers `GetActiveWindow` / `ListWindows` / `RaiseWindow` / `RaiseApp`
-  directly (pull model — the daemon gdbus-calls the extension).
+  over one long-lived daemon connection. It signals `ActiveWindowChanged` /
+  `WindowListChanged` on every change, and the daemon re-reads on each
+  signal, so it polls only as a slow safety net. An extension without
+  `WindowListChanged` (before version 8) is polled at the old 100 ms cadence.
 - **KDE Plasma** — reaches GNOME parity on all four compositor-axis surfaces,
   but by the opposite plumbing: the **daemon** owns `org.deckd.Focus` and the
   KWin script feeds it, because KWin scripts can only call D-Bus *outbound* —
   they cannot own a bus name or receive method calls (see the archived KDE
   focus spike in [ARCHIVE.md](ARCHIVE.md)).
   - *Focus and enumeration* become a **push**: the script pushes the active
-    window and the full window list into the daemon's cache, which then answers
-    the same queries the GNOME extension does, so the daemon reads both
-    desktops the same way.
+    window and the full window list into the daemon's cache, and each push
+    wakes the daemon's watchers in-process. The cache also answers the same
+    queries the GNOME extension does, for anyone inspecting the bus.
   - *Raise* becomes **enqueue-and-poll**: since the daemon can't call into
     KWin, it resolves the window in its own cached list and queues the raise,
     and the script picks the queue up on a timer. A raise for a window that has
