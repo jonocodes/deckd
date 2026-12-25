@@ -78,7 +78,7 @@ async def test_length_is_accepted_typed_x_or_t(signature: str) -> None:
     )
     backend = DbusMprisBackend(clock=FakeClock())
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -203,8 +203,7 @@ async def _backend_with_row(
     bus.set_owner(BUS, ":1.42")
     backend = DbusMprisBackend(clock=clock)
     backend._bus = bus
-    backend._owned_names = ["vlc"]
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.add_message_handler(backend._on_message)
     assert await backend.read_state("vlc") is not None
     return backend, bus
@@ -357,8 +356,7 @@ async def test_stop_forgets_resync_bookkeeping() -> None:
     backend, bus = await _backend_with_row(PLAYING, clock)
     bus.emit_seeked(BUS, [])
     await backend.stop()
-    assert backend._position_dirty == set()
-    assert backend._position_checked_at == {}
+    assert backend._players == {}
 
 
 @requires_dbus
@@ -414,8 +412,7 @@ async def _interleaving_backend(
     bus.set_owner(BUS, ":1.42")
     backend = DbusMprisBackend(clock=clock)
     backend._bus = bus
-    backend._owned_names = ["vlc"]
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.add_message_handler(backend._on_message)
     assert await backend.read_state("vlc") is not None
     return backend, bus
@@ -439,7 +436,7 @@ async def test_a_track_change_during_the_position_read_survives() -> None:
     assert state.title == "New"
     assert state.duration == 90.0
     assert state.position == 2.0
-    assert backend._states["vlc"] == state
+    assert backend._players["vlc"].state == state
 
 
 @requires_dbus
@@ -454,8 +451,7 @@ async def test_a_player_that_leaves_during_the_position_read_stays_gone() -> Non
     state = await backend.read_state("vlc")
 
     assert state is None
-    assert "vlc" not in backend._states
-    assert "vlc" not in backend._position_checked_at
+    assert "vlc" not in backend._players
 
 
 @requires_dbus
@@ -466,8 +462,8 @@ async def test_a_player_handed_off_during_the_position_read_keeps_a_clean_cache(
 
     clock.advance(POSITION_RESYNC_SECONDS)
     assert await backend.read_state("vlc") is None
-    assert "vlc" not in backend._states
-    assert backend._owners["vlc"] == ":1.77"
+    assert backend._players["vlc"].state is None
+    assert backend._players["vlc"].owner == ":1.77"
 
 
 @requires_dbus

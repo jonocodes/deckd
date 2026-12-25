@@ -137,7 +137,8 @@ def test_apply_properties_changed_ignores_unusable_volume() -> None:
 def _backend(bus: Any, *rows: str) -> DbusMprisBackend:
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = list(rows)
+    for row_id in rows:
+        backend._add_player(row_id)
     return backend
 
 
@@ -182,7 +183,7 @@ async def test_volume_changed_in_the_app_reaches_the_cache() -> None:
     bus = FakeDbusBus()
     bus.set_player_properties(VLC, {"PlaybackStatus": "Playing", "Volume": 0.7})
     backend = _backend(bus, "vlc")
-    backend._owners = {"vlc": bus._owners[VLC]}
+    backend._players["vlc"].owner = bus._owners[VLC]
     bus.add_message_handler(backend._on_message)
     await backend.read_state("vlc")
     calls_before = len(bus.calls)
@@ -202,7 +203,7 @@ async def test_browser_volume_signal_is_ignored() -> None:
     bus = FakeDbusBus()
     bus.set_player_properties(FIREFOX, {"PlaybackStatus": "Playing", "Volume": 1.0})
     backend = _backend(bus, FIREFOX_ROW)
-    backend._owners = {FIREFOX_ROW: bus._owners[FIREFOX]}
+    backend._players[FIREFOX_ROW].owner = bus._owners[FIREFOX]
     bus.add_message_handler(backend._on_message)
     await backend.read_state(FIREFOX_ROW)
 
@@ -358,14 +359,13 @@ async def test_read_back_after_the_row_left_writes_nothing() -> None:
 
     async def call(message: Any) -> Any:
         if message.member == "Get":
-            backend._owned_names.remove("vlc")
-            backend._forget_row("vlc")
+            backend._players.pop("vlc")
         return await real_call(message)
 
     bus.call = call  # type: ignore[method-assign]
 
     await backend.send_command("vlc", "volume", 20)
-    assert "vlc" not in backend._states
+    assert "vlc" not in backend._players
 
 
 @requires_dbus

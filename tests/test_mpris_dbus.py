@@ -20,6 +20,7 @@ from deckd.mpris import (
     ROOT_INTERFACE,
     SEEK_STEP_SECONDS,
     _ALREADY_THERE,
+    _RootProps,
     _plan_absolute_seek,
     _plan_relative_seek,
     _unwrap,
@@ -333,7 +334,7 @@ async def test_read_state_calls_properties_getall_on_player_interface() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
 
@@ -367,7 +368,7 @@ async def test_read_state_paused_player_reports_playing_false() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["spotify"]
+    backend._add_player("spotify")
 
     state = await backend.read_state("spotify")
     assert state is not None
@@ -379,7 +380,7 @@ async def test_read_state_unknown_row_returns_none() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     assert await backend.read_state("nonexistent") is None
     assert bus.calls == []
@@ -390,7 +391,7 @@ async def test_send_command_play_pause_calls_playpause() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", "play-pause")
     assert len(bus.calls) == 1
@@ -413,7 +414,7 @@ async def test_send_command_play_pause_calls_play_when_player_cannot_pause(statu
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
     await backend.read_state("vlc")
     bus.calls.clear()
 
@@ -440,7 +441,7 @@ async def test_send_command_play_pause_keeps_playpause_otherwise(
     bus.set_player_properties("org.mpris.MediaPlayer2.vlc", properties)
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
     await backend.read_state("vlc")
     bus.calls.clear()
 
@@ -453,7 +454,7 @@ async def test_send_command_next_calls_next() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", "next")
     assert bus.calls[0]["member"] == "Next"
@@ -464,7 +465,7 @@ async def test_send_command_previous_calls_previous() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", "previous")
     assert bus.calls[0]["member"] == "Previous"
@@ -487,7 +488,7 @@ async def test_relative_seek_falls_back_to_seek_without_a_position(
     bus.set_player_properties("org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing"})
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", command)
     assert bus.calls[0]["member"] == "GetAll"
@@ -528,7 +529,7 @@ async def test_relative_seek_uses_set_position_when_position_is_known(
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", command)
     [call] = _seek_calls(bus)
@@ -551,7 +552,7 @@ async def test_relative_seek_falls_back_when_the_probe_is_rejected() -> None:
     bus.call = call  # type: ignore[method-assign]
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", "seek-forward")
     [call_record] = _seek_calls(bus)
@@ -704,7 +705,7 @@ async def test_send_command_seek_passes_the_value_through_as_set_position() -> N
     bus.set_player_properties("org.mpris.MediaPlayer2.vlc", _scrub_props())
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
     seen: list[tuple[str, str | None, dict[str, Any]]] = []
     backend.set_diagnostic_listener(lambda kind, row, data: seen.append((kind, row, data)))
 
@@ -717,7 +718,7 @@ async def test_send_command_seek_passes_the_value_through_as_set_position() -> N
         [_TRACK, 123_250_000],
     )
     assert seen == [("command", "vlc", {"command": "seek", "value": 123.25})]
-    assert "vlc" in backend._position_dirty
+    assert backend._players["vlc"].position_dirty
 
 
 @pytest.mark.asyncio
@@ -726,7 +727,7 @@ async def test_send_command_seek_without_a_value_is_a_noop() -> None:
     bus.set_player_properties("org.mpris.MediaPlayer2.vlc", _scrub_props())
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", "seek")
     assert bus.calls == []
@@ -738,7 +739,7 @@ async def test_send_command_seek_that_cannot_be_planned_reports_it() -> None:
     bus.set_player_properties("org.mpris.MediaPlayer2.vlc", {"PlaybackStatus": "Playing"})
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     with pytest.raises(MprisCommandError) as excinfo:
         await backend.send_command("vlc", "seek", 30.0)
@@ -754,7 +755,7 @@ async def test_send_command_seek_to_where_the_player_already_is_is_quiet() -> No
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["spotify"]
+    backend._add_player("spotify")
     seen: list[tuple[str, str | None, dict[str, Any]]] = []
     backend.set_diagnostic_listener(lambda kind, row, data: seen.append((kind, row, data)))
 
@@ -776,7 +777,7 @@ async def test_send_command_seek_from_a_stuck_zero_position_refuses() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["spotify"]
+    backend._add_player("spotify")
 
     with pytest.raises(MprisCommandError) as excinfo:
         await backend.send_command("spotify", "seek", 120.0)
@@ -798,7 +799,7 @@ async def test_send_command_seek_probe_failure_is_retryable() -> None:
     bus.call = flaky_call  # type: ignore[method-assign]
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     with pytest.raises(MprisCommandError) as excinfo:
         await backend.send_command("vlc", "seek", 30.0)
@@ -827,7 +828,7 @@ async def test_send_command_seek_rejected_raises_for_feedback() -> None:
     bus.player_methods = lambda _dest, _member: False  # ERROR reply
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     with pytest.raises(MprisCommandError) as excinfo:
         await backend.send_command("vlc", "seek-forward")
@@ -839,7 +840,7 @@ async def test_send_command_unknown_command_is_a_noop() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     await backend.send_command("vlc", "stop")
     assert bus.calls == []
@@ -850,7 +851,7 @@ async def test_send_command_unknown_row_raises_for_feedback() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     with pytest.raises(MprisCommandError) as excinfo:
         await backend.send_command("nonexistent", "next")
@@ -865,7 +866,7 @@ async def test_send_command_bus_error_raises_and_still_reports_diagnostic() -> N
     bus.player_methods = lambda _dest, _member: False  # ERROR reply
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
     seen: list[tuple[str, str | None, dict[str, Any]]] = []
     backend.set_diagnostic_listener(lambda kind, row, data: seen.append((kind, row, data)))
 
@@ -877,7 +878,7 @@ async def test_send_command_bus_error_raises_and_still_reports_diagnostic() -> N
 @pytest.mark.asyncio
 async def test_identity_returns_cached_mpris_identity() -> None:
     backend = DbusMprisBackend()
-    backend._identities["vlc"] = "VLC media player"
+    backend._add_player("vlc").root = _RootProps(identity="VLC media player")
     assert backend.identity("vlc") == "VLC media player"
     assert backend.identity("gone") is None
 
@@ -941,12 +942,12 @@ async def test_name_owner_changed_rename_is_remove_then_add() -> None:
 
     backend.list_names = _static_list_names(["org.mpris.MediaPlayer2.vlc"])  # type: ignore[attr-defined]
     await backend.refresh_names()
-    backend._owners["vlc"] = ":1.1"
+    backend._players["vlc"].owner = ":1.1"
     assert backend.row_ids() == ["vlc"]
 
     bus.emit_name_owner_changed("org.mpris.MediaPlayer2.vlc", ":1.1", ":1.2")
     assert backend.row_ids() == ["vlc"]
-    assert backend._owners["vlc"] == ":1.2"
+    assert backend._players["vlc"].owner == ":1.2"
 
 
 @pytest.mark.asyncio
@@ -974,9 +975,8 @@ async def test_properties_changed_updates_cached_state() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
     # ``start()`` would fill this via GetNameOwner.
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
     bus.add_message_handler(backend._on_message)
 
@@ -1021,7 +1021,7 @@ async def test_read_state_extracts_documented_field_subset() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -1042,7 +1042,7 @@ async def test_read_state_reads_can_seek(can_seek: bool) -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -1057,7 +1057,7 @@ async def test_read_state_can_seek_none_when_unreported() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -1069,8 +1069,7 @@ async def test_properties_changed_updates_can_seek() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
     bus.add_message_handler(backend._on_message)
     bus.set_player_properties(
@@ -1107,7 +1106,7 @@ async def test_read_state_reads_control_flags(prop: str, field: str, value: bool
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -1124,7 +1123,7 @@ async def test_read_state_control_flags_none_when_unreported_or_malformed(
         bus.set_player_properties("org.mpris.MediaPlayer2.vlc", properties)
         backend = DbusMprisBackend()
         backend._bus = bus
-        backend._owned_names = ["vlc"]
+        backend._add_player("vlc")
 
         state = await backend.read_state("vlc")
         assert state is not None
@@ -1137,8 +1136,7 @@ async def test_properties_changed_updates_control_flags(prop: str, field: str) -
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
     bus.add_message_handler(backend._on_message)
     bus.set_player_properties(
@@ -1171,7 +1169,7 @@ async def test_read_state_populates_app_name_from_root_identity() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -1196,7 +1194,7 @@ async def test_read_state_app_name_none_when_no_identity() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["mpv"]
+    backend._add_player("mpv")
 
     state = await backend.read_state("mpv")
     assert state is not None
@@ -1212,8 +1210,7 @@ async def test_properties_changed_unwraps_variant_values() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
     bus.add_message_handler(backend._on_message)
 
@@ -1234,7 +1231,7 @@ async def test_properties_changed_unwraps_variant_values() -> None:
     )
 
     # ``read_state`` would replace this never-read entry with a full GetAll.
-    state = backend._states.get("vlc")
+    state = backend._players["vlc"].state
     assert state is not None
     assert state.playing is True
     assert state.title == "Two In The Bush"
@@ -1257,7 +1254,7 @@ async def test_read_state_sets_art_token_from_mpris_arturl_file() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -1309,7 +1306,8 @@ async def test_read_state_handles_http_and_data_arturl_shapes() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["spotify", "firefox", "mpv", "legacy"]
+    for row_id in ("spotify", "firefox", "mpv", "legacy"):
+        backend._add_player(row_id)
 
     spotify = await backend.read_state("spotify")
     assert spotify is not None
@@ -1337,8 +1335,7 @@ async def test_properties_changed_updates_art_token_on_track_change() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
     bus.add_message_handler(backend._on_message)
 
@@ -1380,8 +1377,7 @@ async def test_properties_changed_clears_art_when_arturl_disappears() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
-    backend._owners = {"vlc": ":1.42"}
+    backend._add_player("vlc", owner=":1.42")
     bus.set_owner("org.mpris.MediaPlayer2.vlc", ":1.42")
     bus.add_message_handler(backend._on_message)
 
@@ -1421,7 +1417,7 @@ async def test_name_owner_changed_drops_cached_art_url() -> None:
 
     backend.list_names = _static_list_names(["org.mpris.MediaPlayer2.vlc"])  # type: ignore[attr-defined]
     await backend.refresh_names()
-    backend._owners["vlc"] = ":1.1"
+    backend._players["vlc"].owner = ":1.1"
     bus.set_player_properties(
         "org.mpris.MediaPlayer2.vlc",
         {
@@ -1543,7 +1539,7 @@ async def test_read_state_takes_desktop_entry_from_the_root_interface() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None
@@ -1561,7 +1557,7 @@ async def test_window_hints_carry_root_properties_and_the_owner_pid() -> None:
     bus.set_pid("org.mpris.MediaPlayer2.vlc.instance77", 77)
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc.instance77"]
+    backend._add_player("vlc.instance77")
 
     hints = await backend.window_hints("vlc.instance77")
     assert hints is not None
@@ -1586,7 +1582,7 @@ async def test_window_hints_without_a_pid_or_for_an_unknown_row() -> None:
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["rhythmbox"]
+    backend._add_player("rhythmbox")
 
     hints = await backend.window_hints("rhythmbox")
     assert hints is not None
@@ -1600,7 +1596,7 @@ async def test_send_command_raise_calls_root_interface_raise() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["rhythmbox"]
+    backend._add_player("rhythmbox")
 
     await backend.send_command("rhythmbox", "raise")
 
@@ -1610,7 +1606,7 @@ async def test_send_command_raise_calls_root_interface_raise() -> None:
     assert call["interface"] == ROOT_INTERFACE
     assert call["member"] == "Raise"
     assert call["body"] == []
-    assert "rhythmbox" not in backend._position_dirty
+    assert not backend._players["rhythmbox"].position_dirty
 
 
 @pytest.mark.asyncio
@@ -1619,11 +1615,11 @@ async def test_send_command_skip_queues_a_position_reread() -> None:
     bus = FakeDbusBus()
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["rhythmbox"]
+    backend._add_player("rhythmbox")
 
     await backend.send_command("rhythmbox", "next")
 
-    assert "rhythmbox" in backend._position_dirty
+    assert backend._players["rhythmbox"].position_dirty
 
 
 @pytest.mark.asyncio
@@ -1632,7 +1628,7 @@ async def test_send_command_raise_rejected_raises_command_error() -> None:
     bus.player_methods = lambda _dest, _member: False
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["rhythmbox"]
+    backend._add_player("rhythmbox")
 
     with pytest.raises(MprisCommandError):
         await backend.send_command("rhythmbox", "raise")

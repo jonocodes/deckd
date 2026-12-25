@@ -663,6 +663,63 @@ def build_fake_mpris(
     return backend
 
 
+@dataclass(frozen=True)
+class _RootProps:
+    identity: str | None = None
+    desktop_entry: str | None = None
+    can_raise: bool | None = None
+
+
+_NO_ROOT_PROPS = _RootProps()
+
+
+def _root_props_from(properties: dict[str, Any]) -> _RootProps:
+    identity = properties.get("Identity")
+    desktop_entry = properties.get("DesktopEntry")
+    can_raise = properties.get("CanRaise")
+    return _RootProps(
+        identity=identity if isinstance(identity, str) and identity else None,
+        desktop_entry=desktop_entry if isinstance(desktop_entry, str) and desktop_entry else None,
+        can_raise=can_raise if isinstance(can_raise, bool) else None,
+    )
+
+
+@dataclass
+class _Player:
+    """Everything cached about one row, dropped whole when its player leaves.
+
+    Code that awaits the bus holds on to the instance, so a reply landing
+    after the player left updates a dropped record instead of leaving a
+    stale entry for the next player to take that name.
+    """
+
+    row_id: str
+    # Signals carry the unique name (``:1.42``) as sender, not the
+    # well-known one.
+    owner: str | None = None
+    state: MediaState | None = None
+    # ``state`` was started by a ``PropertiesChanged`` before any
+    # ``GetAll``: it holds only what the signal carried.
+    needs_full_read: bool = False
+    # ``Position`` must be re-read on the next ``read_state``.
+    position_dirty: bool = False
+    # A failed read also stamps this, so it waits out the poll interval
+    # rather than retrying every pump tick.
+    position_checked_at: float | None = None
+    track_length: _TrackLength | None = None
+    seeked_at: float | None = None
+    # Fetched once (stable for a bus name); a failed read caches the empty
+    # value so a broken player isn't re-probed every second.
+    root: _RootProps | None = None
+    pid: int | None = None
+    pid_read: bool = False
+
+    @property
+    def carrying_length(self) -> bool:
+        """While carried, a ``Position`` of 0 means unknown."""
+        return self.track_length is not None and self.track_length.carried
+
+
 class DbusMprisBackend(MprisBackend):
     """Session-bus MPRIS backend. ``bus_factory`` lets tests swap in a fake
     bus."""
@@ -676,28 +733,9 @@ class DbusMprisBackend(MprisBackend):
         self._bus_factory = bus_factory
         self._bus: MessageBus | None = None
         self._clock = clock
-        # Rows whose ``Position`` must be re-read on the next ``read_state``.
-        self._position_dirty: set[str] = set()
-        # A failed read also stamps this, so it waits out the poll interval
-        # rather than retrying every pump tick.
-        self._position_checked_at: dict[str, float] = {}
-        # Rows whose cache entry was started by a ``PropertiesChanged`` before
-        # any ``GetAll``: it holds only what the signal carried.
-        self._needs_full_read: set[str] = set()
-        self._track_lengths: dict[str, _TrackLength] = {}
-        self._seeked_at: dict[str, float] = {}
         # Bus-appearance order (``ListNames``, then arrivals appended), like
         # GNOME Shell's media widget.
-        self._owned_names: list[str] = []
-        # Row -> unique name (``:1.42``): signals carry the unique name as
-        # sender, not the well-known one.
-        self._owners: dict[str, str] = {}
-        self._states: dict[str, MediaState] = {}
-        # Fetched once per row (stable for a bus name); a failed read caches
-        # ``None`` so a broken player isn't re-probed every second.
-        self._identities: dict[str, str | None] = {}
-        self._root_props: dict[str, _RootProps] = {}
-        self._pids: dict[str, int | None] = {}
+        self._players: dict[str, _Player] = {}
         # Tests leave this returning a plain list; ``start`` rebinds it to a
         # coroutine calling ``ListNames``. ``refresh_names`` accepts both.
         self.list_names: Callable[[], Any] = lambda: []
@@ -724,10 +762,14 @@ class DbusMprisBackend(MprisBackend):
         listener = self._chrome_media_listener
         if listener is None:
             return
-        listener(compute_chrome_media(self._owned_names, self._states))
+        listener(self.chrome_media_snapshot())
 
     def row_ids(self) -> list[str]:
-        return list(self._owned_names)
+        return list(self._players)
+
+    def _add_player(self, row_id: str, owner: str | None = None) -> _Player:
+        player = self._players[row_id] = _Player(row_id, owner=owner)
+        return player
 
     async def start(self) -> None:
         """Connect, enumerate and subscribe. A second call before :meth:`stop`
@@ -765,29 +807,7 @@ class DbusMprisBackend(MprisBackend):
         if self._bus is not None:
             self._bus.disconnect()
             self._bus = None
-        self._owned_names = []
-        self._owners = {}
-        self._states = {}
-        self._identities = {}
-        self._root_props = {}
-        self._pids = {}
-        self._position_dirty = set()
-        self._position_checked_at = {}
-        self._needs_full_read = set()
-        self._track_lengths = {}
-        self._seeked_at = {}
-
-    def _forget_row(self, row_id: str) -> None:
-        self._owners.pop(row_id, None)
-        self._states.pop(row_id, None)
-        self._identities.pop(row_id, None)
-        self._root_props.pop(row_id, None)
-        self._pids.pop(row_id, None)
-        self._position_dirty.discard(row_id)
-        self._position_checked_at.pop(row_id, None)
-        self._needs_full_read.discard(row_id)
-        self._track_lengths.pop(row_id, None)
-        self._seeked_at.pop(row_id, None)
+        self._players = {}
 
     def _override_list_names_from_bus(self) -> None:
         async def _impl() -> list[str]:
@@ -815,26 +835,20 @@ class DbusMprisBackend(MprisBackend):
         result = self.list_names()
         if _is_awaitable(result):
             result = await result  # type: ignore[misc]
-        new_names: list[str] = []
-        seen: set[str] = set()
+        players: dict[str, _Player] = {}
         for n in result:
             suffix = _mpris_suffix(n)
-            if suffix is None or suffix in seen:
+            if suffix is None or suffix in players:
                 continue
-            seen.add(suffix)
-            new_names.append(suffix)
-        gone = [row_id for row_id in self._owned_names if row_id not in seen]
-        self._owned_names = new_names
-        for row_id in gone:
-            self._forget_row(row_id)
+            players[suffix] = self._players.get(suffix) or _Player(suffix)
+        self._players = players
 
     async def _populate_owners(self) -> None:
         if not self._bus:
             return
         from dbus_fast.message import Message
 
-        suffixes = list(self._owned_names)
-        for suffix in suffixes:
+        for suffix, player in list(self._players.items()):
             try:
                 reply = await self._bus.call(
                     Message(
@@ -853,7 +867,7 @@ class DbusMprisBackend(MprisBackend):
                 continue
             owner = _first_body_value(reply)
             if isinstance(owner, str) and owner:
-                self._owners[suffix] = owner
+                player.owner = owner
 
     async def _add_match(self, rule: str) -> None:
         if not self._bus:
@@ -908,17 +922,17 @@ class DbusMprisBackend(MprisBackend):
         elif message.member == SEEKED and message.interface == PLAYER_INTERFACE:
             self._handle_seeked(message)
 
-    def _row_for_sender(self, sender: object) -> str | None:
+    def _player_for_sender(self, sender: object) -> _Player | None:
         if not isinstance(sender, str):
             return None
-        for row_id, owner in self._owners.items():
-            if owner == sender:
-                return row_id
+        for player in self._players.values():
+            if player.owner == sender:
+                return player
         return None
 
-    def _observe_track(self, row_id: str, metadata: object) -> _TrackLength:
-        previous = self._track_lengths.get(row_id)
-        seeked_at = self._seeked_at.get(row_id)
+    def _observe_track(self, player: _Player, metadata: object) -> _TrackLength:
+        previous = player.track_length
+        seeked_at = player.seeked_at
         after_seek = (
             seeked_at is not None
             and self._clock() - seeked_at <= CARRY_AFTER_SEEK_SECONDS
@@ -931,21 +945,20 @@ class DbusMprisBackend(MprisBackend):
         if memory.carried and not (previous is not None and previous.carried):
             log.debug(
                 "MPRIS %s dropped mpris:length for the same track; carrying %ss",
-                row_id,
+                player.row_id,
                 memory.duration,
             )
-        self._track_lengths[row_id] = memory
+        player.track_length = memory
         return memory
 
     def _carrying_length(self, row_id: str) -> bool:
-        """While carried, a ``Position`` of 0 means unknown."""
-        memory = self._track_lengths.get(row_id)
-        return memory is not None and memory.carried
+        player = self._players.get(row_id)
+        return player is not None and player.carrying_length
 
-    def _end_carry_at_track_end(self, row_id: str, state: MediaState) -> MediaState:
+    def _end_carry_at_track_end(self, player: _Player, state: MediaState) -> MediaState:
         """Backstop for a wrong carry: a track can't play past its end, so
         reaching the carried length means the drop was real."""
-        memory = self._track_lengths.get(row_id)
+        memory = player.track_length
         if memory is None or not memory.carried or memory.duration is None:
             return state
         position = position_at(state, self._clock())
@@ -953,17 +966,17 @@ class DbusMprisBackend(MprisBackend):
             return state
         log.debug(
             "MPRIS %s played to the end of a carried %ss; believing the drop",
-            row_id,
+            player.row_id,
             memory.duration,
         )
-        self._track_lengths[row_id] = _TrackLength(memory.identity, None)
+        player.track_length = _TrackLength(memory.identity, None)
         state = dataclasses.replace(state, duration=None)
-        self._states[row_id] = state
-        self._position_dirty.add(row_id)
+        player.state = state
+        player.position_dirty = True
         return state
 
     def _with_carried_length(
-        self, row_id: str, props: dict[str, Any] | None
+        self, player: _Player, props: dict[str, Any] | None
     ) -> dict[str, Any] | None:
         """A seek probe with the carried length put back, and a ``Position`` of
         0 replaced by the extrapolated anchor (dropped with no anchor, so a
@@ -974,12 +987,12 @@ class DbusMprisBackend(MprisBackend):
             return None
         metadata = props.get("Metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
-        memory = self._observe_track(row_id, metadata)
+        memory = self._observe_track(player, metadata)
         if not memory.carried:
             return props
         aimed = {**props, "Metadata": {**metadata, "mpris:length": memory.length_us}}
         if _whole_us(props.get("Position")) == 0:
-            cached = self._states.get(row_id)
+            cached = player.state
             position = position_at(cached, self._clock()) if cached is not None else None
             if position is None:
                 aimed.pop("Position", None)
@@ -996,22 +1009,22 @@ class DbusMprisBackend(MprisBackend):
         post-seek sequence ``Seeked`` is the one signal with the right
         position.
         """
-        row_id = self._row_for_sender(getattr(message, "sender", None))
-        if row_id is None:
+        player = self._player_for_sender(getattr(message, "sender", None))
+        if player is None:
             return
         now = self._clock()
-        self._seeked_at[row_id] = now
+        player.seeked_at = now
         body = message.body or []
         position = _position_seconds(_unwrap(body[0])) if body else None
-        cached = self._states.get(row_id)
+        cached = player.state
         if position is None or cached is None:
-            self._position_dirty.add(row_id)
+            player.position_dirty = True
             return
-        self._states[row_id] = dataclasses.replace(
+        player.state = dataclasses.replace(
             cached, position=position, position_sampled_at=now
         )
-        self._position_dirty.discard(row_id)
-        self._position_checked_at[row_id] = now
+        player.position_dirty = False
+        player.position_checked_at = now
 
     def _handle_name_owner_changed(self, message: Any) -> None:
         # A handoff (both owners set) is handled as remove-then-add so the
@@ -1031,14 +1044,11 @@ class DbusMprisBackend(MprisBackend):
             old_owner or "<none>",
             new_owner or "<none>",
         )
-        was_owned = suffix in self._owned_names
+        was_owned = suffix in self._players
         if old_owner:
-            if was_owned:
-                self._owned_names.remove(suffix)
-            self._forget_row(suffix)
-        if new_owner and suffix not in self._owned_names:
-            self._owned_names.append(suffix)
-            self._owners[suffix] = new_owner
+            self._players.pop(suffix, None)
+        if new_owner and suffix not in self._players:
+            self._add_player(suffix, owner=new_owner)
             data: dict[str, Any] = {"owner": new_owner}
             if old_owner and was_owned:
                 data["handoff"] = True
@@ -1052,28 +1062,29 @@ class DbusMprisBackend(MprisBackend):
         if len(body) < 2 or body[0] != PLAYER_INTERFACE:
             return
         changed = _unwrap(body[1] or {})
-        row_id = self._row_for_sender(getattr(message, "sender", None))
-        if row_id is None or not isinstance(changed, dict):
+        player = self._player_for_sender(getattr(message, "sender", None))
+        if player is None or not isinstance(changed, dict):
             return
+        row_id = player.row_id
         if _POSITION_RESYNC_TRIGGERS & changed.keys():
-            self._position_dirty.add(row_id)
-        previous = self._states.get(row_id)
+            player.position_dirty = True
+        previous = player.state
         if previous is None:
             # A player can signal before the pump's first read.
             previous = MediaState(available=True, stale=False)
-            self._needs_full_read.add(row_id)
+            player.needs_full_read = True
         previous_playing = previous.playing is True
         now = self._clock()
         merged = _apply_properties_changed(
             previous, changed, now=now, hide_volume=_hides_volume(row_id)
         )
         if "Metadata" in changed:
-            memory = self._observe_track(row_id, changed["Metadata"])
+            memory = self._observe_track(player, changed["Metadata"])
             if memory.carried:
                 merged = dataclasses.replace(merged, duration=memory.duration)
         if (
             _position_seconds(changed.get("Position")) == 0
-            and self._carrying_length(row_id)
+            and player.carrying_length
         ):
             # Off-spec signalled ``Position``; 0 while carried is unknown.
             anchor = position_at(previous, now)
@@ -1082,23 +1093,17 @@ class DbusMprisBackend(MprisBackend):
                 position=anchor,
                 position_sampled_at=now if anchor is not None else None,
             )
-        self._states[row_id] = merged
-        next_playing = self._states[row_id].playing is True
-        if previous_playing != next_playing:
+        player.state = merged
+        if previous_playing != (merged.playing is True):
             self._emit_chrome_media()
             self._emit_diagnostic(
-                "playback_changed",
-                row_id,
-                {"playing": self._states[row_id].playing},
+                "playback_changed", row_id, {"playing": merged.playing}
             )
         elif "Metadata" in changed:
             self._emit_diagnostic(
                 "metadata_changed",
                 row_id,
-                {
-                    "title": self._states[row_id].title,
-                    "artist": self._states[row_id].artist,
-                },
+                {"title": merged.title, "artist": merged.artist},
             )
 
     async def read_state(self, row_id: str) -> MediaState | None:
@@ -1108,12 +1113,15 @@ class DbusMprisBackend(MprisBackend):
         queued a resync or, while playing, every ``POSITION_RESYNC_SECONDS``.
         The media pump's 1 Hz call is that poll.
         """
-        if row_id not in self._owned_names or self._bus is None:
+        player = self._players.get(row_id)
+        if player is None or self._bus is None:
             return None
-        app_name = await self._read_identity(row_id)
-        desktop_entry = self._root_props.get(row_id, _NO_ROOT_PROPS).desktop_entry
-        cached = self._states.get(row_id)
-        if cached is not None and row_id not in self._needs_full_read:
+        root = await self._read_root(player)
+        if not self._is_current(player):
+            return None
+        app_name, desktop_entry = root.identity, root.desktop_entry
+        cached = player.state
+        if cached is not None and not player.needs_full_read:
             # Signals only cover the Player interface; the root-interface
             # values come from their own cache.
             stamped = dataclasses.replace(
@@ -1123,10 +1131,10 @@ class DbusMprisBackend(MprisBackend):
             )
             if stamped != cached:
                 cached = stamped
-                self._states[row_id] = cached
-            cached = self._end_carry_at_track_end(row_id, cached)
-            if self._position_due(row_id, cached):
-                cached = await self._resync_position(row_id, cached)
+                player.state = cached
+            cached = self._end_carry_at_track_end(player, cached)
+            if self._position_due(player, cached):
+                cached = await self._resync_position(player, cached)
             return cached
         from dbus_fast.message import Message
 
@@ -1140,7 +1148,7 @@ class DbusMprisBackend(MprisBackend):
                 body=[PLAYER_INTERFACE],
             )
         )
-        if reply is None or reply.body is None:
+        if reply is None or reply.body is None or not self._is_current(player):
             return None
         inner = _unwrap(_first_body_value(reply))
         now = self._clock()
@@ -1155,55 +1163,54 @@ class DbusMprisBackend(MprisBackend):
             desktop_entry=desktop_entry or state.desktop_entry,
         )
         props = inner if isinstance(inner, dict) else {}
-        memory = self._observe_track(row_id, props.get("Metadata"))
+        memory = self._observe_track(player, props.get("Metadata"))
         if memory.carried:
             state = dataclasses.replace(state, duration=memory.duration)
             if state.position == 0:
-                previous = self._states.get(row_id)
+                previous = player.state
                 anchor = position_at(previous, now) if previous is not None else None
                 state = dataclasses.replace(
                     state,
                     position=anchor,
                     position_sampled_at=now if anchor is not None else None,
                 )
-        self._states[row_id] = state
-        self._needs_full_read.discard(row_id)
+        player.state = state
+        player.needs_full_read = False
         # The GetAll carried a fresh ``Position``: that is the resync.
-        self._position_dirty.discard(row_id)
-        self._position_checked_at[row_id] = now
+        player.position_dirty = False
+        player.position_checked_at = now
         return state
 
-    def _position_due(self, row_id: str, state: MediaState) -> bool:
-        if row_id in self._position_dirty:
+    def _is_current(self, player: _Player) -> bool:
+        """Whether ``player`` still owns its row: it may have left, or been
+        handed off, while a call was awaited."""
+        return self._players.get(player.row_id) is player
+
+    def _position_due(self, player: _Player, state: MediaState) -> bool:
+        if player.position_dirty:
             return True
         if state.playing is not True:
             return False
-        checked = self._position_checked_at.get(row_id)
+        checked = player.position_checked_at
         return checked is None or self._clock() - checked >= POSITION_RESYNC_SECONDS
 
     async def _resync_position(
-        self, row_id: str, state: MediaState
+        self, player: _Player, state: MediaState
     ) -> MediaState | None:
         """A failed read leaves the position unknown: a stale sample would
         keep extrapolating from the wrong place.
 
         Signals can land while the read is in flight, so the result is merged
-        into the cache entry as it stands *after* the await; if the row left
-        or changed owner meanwhile, nothing is written.
+        into the cache entry as it stands *after* the await.
         """
-        owner = self._owners.get(row_id)
-        self._position_dirty.discard(row_id)
-        position = await self._read_position(row_id)
-        current = self._states.get(row_id)
-        if (
-            current is None
-            or row_id not in self._owned_names
-            or self._owners.get(row_id) != owner
-        ):
+        player.position_dirty = False
+        position = await self._read_position(player.row_id)
+        current = player.state
+        if current is None or not self._is_current(player):
             return None
         now = self._clock()
-        self._position_checked_at[row_id] = now
-        if (position is None or position == 0) and self._carrying_length(row_id):
+        player.position_checked_at = now
+        if (position is None or position == 0) and player.carrying_length:
             # 0 is unknown while carried, and a failed read is no better:
             # dropping the anchor would lose the playhead until the carry ends.
             return current
@@ -1216,7 +1223,7 @@ class DbusMprisBackend(MprisBackend):
             position=position,
             position_sampled_at=now if position is not None else None,
         )
-        self._states[row_id] = current
+        player.state = current
         return current
 
     async def _read_position(self, row_id: str) -> float | None:
@@ -1249,11 +1256,12 @@ class DbusMprisBackend(MprisBackend):
             return None
         return _unwrap(_first_body_value(reply))
 
-    async def _set_volume(self, row_id: str, value: float | None) -> None:
+    async def _set_volume(self, player: _Player, value: float | None) -> None:
         """Write ``Volume``, then read it back: several players reply OK and
         do nothing. A failed read-back leaves the cache alone; the player's
         own ``PropertiesChanged`` will correct it.
         """
+        row_id = player.row_id
         if _hides_volume(row_id):
             log.debug("MPRIS volume write to browser row %s refused", row_id)
             return
@@ -1275,43 +1283,44 @@ class DbusMprisBackend(MprisBackend):
                 body=[PLAYER_INTERFACE, "Volume", Variant("d", target)],
             ),
         )
-        owner = self._owners.get(row_id)
         volume = _volume_percent(await self._get_player_property(row_id, "Volume"))
-        current = self._states.get(row_id)
-        if (
-            volume is not None
-            and current is not None
-            and row_id in self._owned_names
-            and self._owners.get(row_id) == owner
-            and current.volume != volume
-        ):
+        current = player.state
+        if volume is not None and current is not None and current.volume != volume:
             # Merged into the cache as it stands *after* the await, like
             # the Position re-read: a signal may have landed meanwhile.
-            self._states[row_id] = dataclasses.replace(current, volume=volume)
+            player.state = dataclasses.replace(current, volume=volume)
         self._emit_diagnostic(
             "command",
             row_id,
             {"command": "volume", "requested": round(target * 100), "read_back": volume},
         )
 
+    def _state(self, row_id: str) -> MediaState | None:
+        player = self._players.get(row_id)
+        return player.state if player is not None else None
+
     def art_url(self, row_id: str) -> str | None:
         """Read from the cached state, so the proxy never sees a token without
         its URL or vice versa."""
-        state = self._states.get(row_id) if row_id in self._owned_names else None
+        state = self._state(row_id)
         return state.art_url if state is not None else None
 
     def art_fallback_url(self, row_id: str) -> str | None:
-        state = self._states.get(row_id) if row_id in self._owned_names else None
+        state = self._state(row_id)
         return state.art_fallback_url if state is not None else None
 
     def chrome_media_snapshot(self) -> ChromeMediaState:
-        return compute_chrome_media(self._owned_names, self._states)
+        states = {
+            row_id: player.state
+            for row_id, player in self._players.items()
+            if player.state is not None
+        }
+        return compute_chrome_media(list(self._players), states)
 
-    async def _read_identity(self, row_id: str) -> str | None:
-        """Also caches the other root properties from the same ``GetAll``."""
-        if row_id in self._identities:
-            return self._identities[row_id]
-        identity: str | None = None
+    async def _read_root(self, player: _Player) -> _RootProps:
+        if player.root is not None:
+            return player.root
+        row_id = player.row_id
         root = _NO_ROOT_PROPS
         if self._bus is not None:
             from dbus_fast.message import Message
@@ -1329,21 +1338,18 @@ class DbusMprisBackend(MprisBackend):
                 )
                 inner = _unwrap(_first_body_value(reply))
                 if isinstance(inner, dict):
-                    value = inner.get("Identity")
-                    if isinstance(value, str) and value:
-                        identity = value
                     root = _root_props_from(inner)
             except Exception as exc:
                 log.warning("MPRIS Identity read on %s failed: %s", row_id, exc)
-        self._identities[row_id] = identity
-        self._root_props[row_id] = root
-        return identity
+        player.root = root
+        return root
 
-    async def _read_pid(self, row_id: str) -> int | None:
+    async def _read_pid(self, player: _Player) -> int | None:
         """A failure (or a Flatpak player, whose connection is the
         ``xdg-dbus-proxy``) means no pid; window matching falls back to names."""
-        if row_id in self._pids:
-            return self._pids[row_id]
+        if player.pid_read:
+            return player.pid
+        row_id = player.row_id
         pid: int | None = None
         if self._bus is not None:
             from dbus_fast import MessageType
@@ -1366,24 +1372,26 @@ class DbusMprisBackend(MprisBackend):
                         pid = value
             except Exception as exc:
                 log.debug("GetConnectionUnixProcessID for %s failed: %s", row_id, exc)
-        self._pids[row_id] = pid
+        player.pid, player.pid_read = pid, True
         return pid
 
     async def window_hints(self, row_id: str) -> PlayerWindowHints | None:
-        if row_id not in self._owned_names or self._bus is None:
+        player = self._players.get(row_id)
+        if player is None or self._bus is None:
             return None
-        identity = await self._read_identity(row_id)
-        root = self._root_props.get(row_id, _NO_ROOT_PROPS)
+        root = await self._read_root(player)
         return PlayerWindowHints(
             bus_suffix=row_id,
             desktop_entry=root.desktop_entry,
-            identity=identity,
-            pid=await self._read_pid(row_id),
+            identity=root.identity,
+            pid=await self._read_pid(player),
             can_raise=root.can_raise,
         )
 
     def identity(self, row_id: str) -> str | None:
-        return self._identities.get(row_id)
+        player = self._players.get(row_id)
+        root = player.root if player is not None else None
+        return root.identity if root is not None else None
 
     async def _read_player_properties(self, row_id: str) -> dict[str, Any] | None:
         """A fresh Player ``GetAll``, or ``None`` on any failure. Seeks need the
@@ -1415,15 +1423,15 @@ class DbusMprisBackend(MprisBackend):
         inner = _unwrap(_first_body_value(reply))
         return inner if isinstance(inner, dict) else None
 
-    async def _plan_rate(self, row_id: str, requested: float) -> float | None:
+    async def _plan_rate(self, player: _Player, requested: float) -> float | None:
         """Falls back to the cached range: a failed probe must not turn a tap
         on a working player into an error."""
-        props = await self._read_player_properties(row_id)
+        props = await self._read_player_properties(player.row_id)
         if props is not None:
             minimum = _rate_value(props.get("MinimumRate"))
             maximum = _rate_value(props.get("MaximumRate"))
         else:
-            cached = self._states.get(row_id)
+            cached = player.state
             minimum = cached.minimum_rate if cached is not None else None
             maximum = cached.maximum_rate if cached is not None else None
         return _plan_rate_write(minimum, maximum, requested)
@@ -1433,10 +1441,11 @@ class DbusMprisBackend(MprisBackend):
     ) -> None:
         """Unknown commands, and ``seek`` / ``rate`` without a value, are
         no-ops: a real client can't send them."""
-        if self._bus is None or row_id not in self._owned_names:
+        player = self._players.get(row_id)
+        if self._bus is None or player is None:
             raise MprisCommandError(row_id, "player disappeared")
         if command == "volume":
-            await self._set_volume(row_id, value)
+            await self._set_volume(player, value)
             return
         from dbus_fast.message import Message
 
@@ -1448,7 +1457,7 @@ class DbusMprisBackend(MprisBackend):
             if value is None:
                 return
             props = self._with_carried_length(
-                row_id, await self._read_player_properties(row_id)
+                player, await self._read_player_properties(row_id)
             )
             if props is None:
                 # A failed probe (busy player, timeout) is transient.
@@ -1468,7 +1477,7 @@ class DbusMprisBackend(MprisBackend):
         elif seek_offset is not None:
             method, signature, body = _plan_relative_seek(
                 self._with_carried_length(
-                    row_id, await self._read_player_properties(row_id)
+                    player, await self._read_player_properties(row_id)
                 ),
                 seek_offset,
             )
@@ -1476,7 +1485,7 @@ class DbusMprisBackend(MprisBackend):
         elif command == "rate":
             if value is None:
                 return
-            rate = await self._plan_rate(row_id, value)
+            rate = await self._plan_rate(player, value)
             if rate is None:
                 raise MprisCommandError(row_id, _NO_SPEED_CONTROL, retryable=False)
             from dbus_fast.signature import Variant
@@ -1494,7 +1503,7 @@ class DbusMprisBackend(MprisBackend):
             if method is None:
                 return
             if command == "play-pause":
-                method = _play_pause_method(self._states.get(row_id))
+                method = _play_pause_method(player.state)
 
         await self._call_player(
             row_id,
@@ -1510,7 +1519,7 @@ class DbusMprisBackend(MprisBackend):
         # Not every player sends ``Seeked`` after a command that moves or
         # re-times the playhead.
         if interface != ROOT_INTERFACE:
-            self._position_dirty.add(row_id)
+            player.position_dirty = True
         self._emit_diagnostic("command", row_id, diagnostic)
 
     async def _call_player(self, row_id: str, command: str, message: Any) -> None:
@@ -1567,24 +1576,6 @@ def _play_pause_method(state: MediaState | None) -> str:
     if state is not None and state.can_pause is False and state.playing is not True:
         return "Play"
     return "PlayPause"
-
-
-@dataclass(frozen=True)
-class _RootProps:
-    desktop_entry: str | None = None
-    can_raise: bool | None = None
-
-
-_NO_ROOT_PROPS = _RootProps()
-
-
-def _root_props_from(properties: dict[str, Any]) -> _RootProps:
-    desktop_entry = properties.get("DesktopEntry")
-    can_raise = properties.get("CanRaise")
-    return _RootProps(
-        desktop_entry=desktop_entry if isinstance(desktop_entry, str) and desktop_entry else None,
-        can_raise=can_raise if isinstance(can_raise, bool) else None,
-    )
 
 
 def _playback_to_playing(

@@ -145,7 +145,7 @@ async def test_album_and_track_number_unwrap_off_the_bus(
     )
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
 
     state = await backend.read_state("vlc")
     assert state is not None

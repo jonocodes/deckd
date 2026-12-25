@@ -275,7 +275,7 @@ async def _check_drop_length_after_seek(backend, failures: list[str]) -> None:
             lambda _s: player.length_dropped and backend._carrying_length(DROP_SUFFIX),
         )
         # And once more, as the 5 s poll (or a play/pause re-read) would.
-        backend._position_dirty.add(DROP_SUFFIX)
+        backend._players[DROP_SUFFIX].position_dirty = True
         dropped = await backend.read_state(DROP_SUFFIX)
         pos = where(dropped)
         print(
@@ -692,10 +692,10 @@ async def _run() -> int:
                 # Wait until the signal (not a read) has built the entry,
                 # so the ordering under test is guaranteed.
                 for _ in range(40):
-                    if LATE_SUFFIX in backend._states:
+                    if backend._state(LATE_SUFFIX) is not None:
                         break
                     await asyncio.sleep(0.05)
-                signalled_first = LATE_SUFFIX in backend._states
+                signalled_first = backend._state(LATE_SUFFIX) is not None
                 late_state = await backend.read_state(LATE_SUFFIX)
                 print(
                     f"signal-first player (signal seen before read: {signalled_first}) -> "
