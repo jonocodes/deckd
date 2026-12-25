@@ -632,7 +632,6 @@ class Server:
         self._current_error_widget = None
         self.metrics.deck_reload_ok_total += 1
         self._sync_sensor_subscriptions()
-        self._sync_media_subscriptions()
         log.info(
             "reloaded decks from %s%s",
             self.decks_dir,
@@ -700,7 +699,6 @@ class Server:
         self._current_deck = new_deck
         self._current_is_default = new_deck is self.decks.default()
         self._sync_sensor_subscriptions()
-        self._sync_media_subscriptions()
         await self._push_to_all()
         self._tasks.spawn(
             self.events.emit(
@@ -1372,9 +1370,6 @@ class Server:
             for deck in self.decks.decks
             for w in deck.widgets
         )
-
-    def _sync_media_subscriptions(self) -> None:
-        return None
 
     async def run_media_pump(self) -> None:
         if self.media is None and self.mpris is None:
@@ -2179,13 +2174,7 @@ class Server:
             return web.json_response({"ok": False, "error": "the desktop is locked"}, status=423)
         widget = Widget(id="editor:try", kind="button", action=action)
         primitive, command_text = _action_primitive(action)
-
-        async def _no_deck_push() -> None:
-            return None
-
         ctx = ActionContext(
-            send_deck=_no_deck_push,
-            get_current_deck=lambda: self._current_deck,
             current_app=self._current_app_id,
             key_sink=self.key_sink,
             dbus_bus_factory=self.dbus_bus_factory,
@@ -2690,8 +2679,6 @@ class Server:
             )
             return
         ctx = ActionContext(
-            send_deck=session.push_current,
-            get_current_deck=lambda: session.current_deck,
             current_app=deck_id,
             key_sink=self.key_sink,
             dbus_bus_factory=self.dbus_bus_factory,

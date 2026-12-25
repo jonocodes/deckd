@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from dbus_fast.aio import MessageBus
 
     from .input import KeySink
-    from .decks import Deck
 
 log = logging.getLogger("deckd.actions")
 
@@ -46,8 +45,6 @@ async def run_terminal(target: bool = True) -> None:
 
 @dataclass
 class ActionContext:
-    send_deck: "Callable[[], Awaitable[None]]"
-    get_current_deck: "Callable[[], Deck]"
     current_app: str
     key_sink: "KeySink | None" = None
     dbus_bus_factory: "Callable[[BusTypeT], MessageBus] | None" = None

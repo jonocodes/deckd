@@ -41,7 +41,6 @@ def test_emits_server_message_union() -> None:
     for kind in (
         "DeckMessage",
         "StateMessage",
-        "BrightnessMessage",
         "WidgetUpdateMessage",
         "MediaStateMessage",
         "ChromeMediaMessage",
@@ -103,8 +102,8 @@ def test_ge_le_constraints_surface_as_jsdoc() -> None:
     """So a TS consumer can validate at runtime if it wants."""
     out = _run_codegen()
     # Pin the rule, not the exact wording, so the prose stays editable.
-    assert "value:" in out
-    assert "0" in out and "255" in out
+    volume_doc = out[: out.index("volume?:")].rsplit("/**", 1)[1]
+    assert "ge=0" in volume_doc and "le=100" in volume_doc
 
 
 def test_view_id_constants_become_ts_consts() -> None:

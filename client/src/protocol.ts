@@ -7,7 +7,6 @@ import type {
   FocusedAppInfo,
   DeckMessage,
   StateMessage,
-  BrightnessMessage,
   WidgetUpdateMessage,
   WidgetStateMessage,
   MediaStateMessage,
@@ -44,7 +43,6 @@ export type {
   FocusedAppInfo,
   DeckMessage,
   StateMessage,
-  BrightnessMessage,
   WidgetUpdateMessage,
   WidgetStateMessage,
   WidgetFace,
@@ -153,7 +151,6 @@ export interface ServerDeck {
   host_platform?: "linux" | "macos";
 }
 export type ServerState = StateMessage;
-export type ServerBrightness = BrightnessMessage;
 export type ServerWidgetUpdate = WidgetUpdateMessage;
 export type ServerWidgetState = WidgetStateMessage;
 export type ServerChromeMedia = ChromeMediaMessage;

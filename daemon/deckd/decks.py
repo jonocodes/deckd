@@ -262,7 +262,7 @@ class Widget(BaseModel):
 
 
 class Action(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     key: str | None = None
     shell: str | None = None
@@ -279,8 +279,6 @@ class Action(BaseModel):
     text_mode: Literal["simulate", "paste"] | None = None
     restore_clipboard: bool = True
     restore_clipboard_delay_ms: int = Field(default=1000, ge=0)
-
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     @field_validator("terminal", mode="before")
     @classmethod

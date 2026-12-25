@@ -19,8 +19,6 @@ from deckd.decks import Action, Macro, MacroStep, Widget
 
 def _ctx(factory: FakeDbusBusFactory | None = None) -> ActionContext:
     return ActionContext(
-        send_deck=lambda: asyncio.sleep(0),
-        get_current_deck=lambda: cast("Deck", None),
         current_app="default",
         key_sink=None,
         dbus_bus_factory=cast("Any", factory) if factory else None,

@@ -313,6 +313,8 @@ async def build_diag_snapshot(
     def task_state(t: asyncio.Task[None] | None) -> str:
         if t is None:
             return "not_started"
+        if t.cancelled():
+            return "cancelled"
         if t.done():
             return f"done:{t.exception() or 'no_exception'}"
         return "running"

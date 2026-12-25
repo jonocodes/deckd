@@ -446,32 +446,34 @@ def test_build_diag_snapshot_omits_secrets(monkeypatch: pytest.MonkeyPatch) -> N
     assert "password" not in snap["auth"]
 
 
+class _FakeServer:
+    host = "127.0.0.1"
+    port = 8765
+    decks_dir = "/decks"
+    overlay_dir = None
+    password = None
+    decks = type("S", (), {"decks": []})()
+    _current_app_id = "default"
+    _current_deck = None
+    _current_error = None
+    _sessions: set = set()
+    _subscribed_sources: set = set()
+    sensors = None
+    scroll = None
+    mpris = None
+    _decks_task = None
+    _sensor_task = None
+    _media_task = None
+    _focus_platform = None
+    _last_focus = None
+    key_sink = None
+
+
+
 def _focus_diag(
     *, backend: object | None, task_alive: bool | None, started_ok: bool | None
 ) -> dict:
     """``task_alive`` None means the watcher task was never created."""
-
-    class _FakeServer:
-        host = "127.0.0.1"
-        port = 8765
-        decks_dir = "/decks"
-        overlay_dir = None
-        password = None
-        decks = type("S", (), {"decks": []})()
-        _current_app_id = "default"
-        _current_deck = None
-        _current_error = None
-        _sessions: set = set()
-        _subscribed_sources: set = set()
-        sensors = None
-        scroll = None
-        mpris = None
-        _decks_task = None
-        _sensor_task = None
-        _media_task = None
-        _focus_platform = None
-        _last_focus = None
-        key_sink = None
 
     server = _FakeServer()
     server.focus_backend = backend
@@ -491,6 +493,25 @@ def _focus_diag(
                 task.cancel()
 
     return asyncio.run(run())["focus"]
+
+
+def test_diag_reports_a_cancelled_task_instead_of_raising() -> None:
+    server = _FakeServer()
+    server.focus_backend = None
+    server._focus_started_ok = None
+    server._focus_task = None
+
+    async def run() -> dict:
+        task = asyncio.create_task(asyncio.sleep(3600))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        server._media_task = task
+        return await build_diag_snapshot(server=server, started_at=0.0)
+
+    snapshot = asyncio.run(run())
+    assert snapshot["tasks"]["media_pump"] == "cancelled"
 
 
 class _Backend:

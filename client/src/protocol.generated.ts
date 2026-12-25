@@ -113,15 +113,6 @@ export type StateMessage = {
   blanked?: boolean;
 };
 
-export type BrightnessMessage = {
-
-  type: "brightness";
-  /**
-   * constraint: ge=0, le=255
-   */
-  value: number;
-};
-
 export type MediaStateMessage = {
 
   type: "media_state";
@@ -538,7 +529,7 @@ export type PongMessage = {
   type: "pong";
 };
 
-export type ServerMessage = DeckMessage | StateMessage | BrightnessMessage | WidgetUpdateMessage | WidgetStateMessage | MediaStateMessage | MediaErrorMessage | ActionErrorMessage | ChromeMediaMessage | EventMessage | MacroResultMessage | ConfirmRequestMessage | RunningWindowsMessage | HealthMessage | PongMessage | ErrorMessage;
+export type ServerMessage = DeckMessage | StateMessage | WidgetUpdateMessage | WidgetStateMessage | MediaStateMessage | MediaErrorMessage | ActionErrorMessage | ChromeMediaMessage | EventMessage | MacroResultMessage | ConfirmRequestMessage | RunningWindowsMessage | HealthMessage | PongMessage | ErrorMessage;
 
 export type HelloMessage = {
 

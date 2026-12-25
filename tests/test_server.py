@@ -381,7 +381,7 @@ async def test_demo_pin_action_context_names_the_pinned_deck(
     seen: list = []
 
     async def fake_run_action(widget, ctx):
-        seen.append((ctx.current_app, ctx.get_current_deck().id))
+        seen.append(ctx.current_app)
 
     monkeypatch.setattr(server_mod, "run_action", fake_run_action)
     async with websockets.connect(srv.ws_url) as ws:
@@ -390,7 +390,7 @@ async def test_demo_pin_action_context_names_the_pinned_deck(
         await ws.send(json.dumps({"type": "press", "id": "back"}))
         await asyncio.sleep(SIDE_EFFECT_WAIT)
 
-    assert seen == [("firefox", "firefox")]
+    assert seen == ["firefox"]
 
 
 _SHARED_ID_DECKS = {
