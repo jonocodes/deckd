@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import errno
 import hmac
-import json
 import logging
 import secrets
 import socket
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Sequence
 
 from aiohttp import WSMsgType, web
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from . import __version__
 from . import protocol as p
@@ -114,6 +113,22 @@ def _validation_failed(exc: ValidationError) -> web.Response:
     return web.json_response(
         {"ok": False, "error": "validation failed", "details": details}, status=400
     )
+
+
+_CLIENT_MESSAGES: TypeAdapter[p.ClientMessage] = TypeAdapter(p.ClientMessage)
+
+# Bounds the ``error`` frame a hostile or very wrong message can provoke.
+_BAD_MESSAGE_DETAIL_MAX = 500
+
+
+def _bad_message_detail(exc: ValidationError) -> str:
+    """Where and why a frame failed validation; Pydantic's ``input`` is left out
+    so a rejected ``type`` frame never echoes its text."""
+    parts = [
+        f"{'.'.join(str(part) for part in err['loc']) or 'message'}: {err['msg']}"
+        for err in exc.errors()
+    ]
+    return "; ".join(parts)[:_BAD_MESSAGE_DETAIL_MAX]
 
 
 def _derivation_failed(loc: list[str | int], msg: str) -> web.Response:
@@ -1637,7 +1652,7 @@ class Server:
             )
         )
 
-    async def _authenticate_ws(self, ws: web.WebSocketResponse) -> dict | None:
+    async def _authenticate_ws(self, ws: web.WebSocketResponse) -> p.HelloMessage | None:
         """Require the first frame to be a ``hello`` with the right password;
         return it (it may carry a demo pin), or ``None``."""
         try:
@@ -1647,26 +1662,23 @@ class Server:
         if msg.type != WSMsgType.TEXT:
             return None
         try:
-            data = json.loads(msg.data)
-        except json.JSONDecodeError:
-            return None
-        if data.get("type") != "hello":
+            hello = p.HelloMessage.model_validate_json(msg.data)
+        except ValidationError:
             self.metrics.ws_auth_failures_total += 1
             self._publish_auth_event("ws_rejected", reason="bad_hello_frame")
             return None
-        if not self._check_password(data.get("password")):
+        if not self._check_password(hello.password):
             self.metrics.ws_auth_failures_total += 1
             self._publish_auth_event("ws_rejected", reason="bad_password")
             return None
-        return data
+        return hello
 
-    def _pin_session(self, session: "Session", data: dict) -> bool:
+    def _pin_session(self, session: "Session", name: str | None) -> bool:
         """Apply a hello frame's ``?deck=`` demo pin; True if the pin changed.
 
         Resolved leniently (id, display name, any match token, any case) so
         ``tilix`` finds ``com.gexperts.Tilix``."""
-        name = data.get("deck")
-        if not isinstance(name, str) or not name:
+        if not name:
             return False
         deck_id = self.decks.resolve_id(name)
         if deck_id is None:
@@ -2275,10 +2287,9 @@ class Server:
                 return ws
             # Auth consumed the hello, so apply its demo pin before the initial
             # push. (No-auth clients' hellos arrive via _dispatch instead.)
-            self._pin_session(session, hello)
-            if isinstance(hello, dict):
-                if not trace and isinstance(hello.get("trace"), str):
-                    trace = hello["trace"]
+            self._pin_session(session, hello.deck)
+            if not trace and hello.trace:
+                trace = hello.trace
         if not trace:
             trace = new_correlation_id()
         session.trace_id = trace
@@ -2311,12 +2322,7 @@ class Server:
             async for raw in ws:
                 if raw.type != WSMsgType.TEXT:
                     continue
-                try:
-                    data = json.loads(raw.data)
-                except json.JSONDecodeError:
-                    log.warning("invalid JSON from client; ignoring")
-                    continue
-                await self._dispatch(session, data)
+                await self._handle_frame(session, raw.data)
         finally:
             self._sessions.discard(session)
             self.sync_app_state_watch()
@@ -2327,62 +2333,80 @@ class Server:
             session.pending_confirms.clear()
             log.info("client disconnected (%d remaining)", len(self._sessions))
 
-    async def _dispatch(self, session: Session, data: dict) -> None:
-        msg_type = data.get("type")
-        if msg_type == "ping":
+    async def _handle_frame(self, session: Session, raw: str) -> None:
+        """Parse and dispatch one text frame. Bad input and handler failures
+        are answered with an ``error`` frame: closing the socket would reset
+        the client's whole session over one message."""
+        try:
+            msg = _CLIENT_MESSAGES.validate_json(raw)
+        except ValidationError as exc:
+            detail = _bad_message_detail(exc)
+            log.warning("rejected client message: %s", detail)
+            await self._send_error(session, "bad_message", detail)
+            return
+        try:
+            await self._dispatch(session, msg)
+        except ConnectionError:
+            raise
+        except Exception:
+            log.exception("handling client %s message failed", msg.type)
+            await self._send_error(session, "internal_error")
+
+    async def _send_error(
+        self, session: Session, reason: str, detail: str | None = None
+    ) -> None:
+        with contextlib.suppress(ConnectionResetError, RuntimeError, ConnectionError):
+            await session.send(p.ErrorMessage(type="error", reason=reason, detail=detail))
+
+    async def _dispatch(self, session: Session, msg: p.ClientMessage) -> None:
+        if isinstance(msg, p.PingMessage):
             await session.send(p.PongMessage(type="pong"))
             return
-        if msg_type == "hello":
-            log.info("client hello (token=%s)", bool(data.get("token")))
-            trace = data.get("trace")
-            if isinstance(trace, str) and trace:
-                session.trace_id = trace
-                correlation_id_var.set(trace)
+        if isinstance(msg, p.HelloMessage):
+            log.info("client hello (token=%s)", bool(msg.token))
+            if msg.trace:
+                session.trace_id = msg.trace
+                correlation_id_var.set(msg.trace)
             # No-auth path: the hello arrives here (after the initial push), so
             # applying a demo pin needs a re-push to switch this client over.
-            if self._pin_session(session, data):
+            if self._pin_session(session, msg.deck):
                 await session.push_current()
             return
-        if msg_type == "jog":
+        if isinstance(msg, p.JogMessage):
             if self._lock_gate_active():
                 return  # high-frequency scroll: drop, don't flood error frames
-            msg = p.JogMessage.model_validate(data)
             self.scroll.jog(msg.id, msg.delta)
             return
-        if msg_type == "jog_end":
+        if isinstance(msg, p.JogEndMessage):
             if self._lock_gate_active():
                 return
-            jog_end = p.JogEndMessage.model_validate(data)
-            self.scroll.jog_end(jog_end.id, jog_end.velocity)
+            self.scroll.jog_end(msg.id, msg.velocity)
             return
-        if msg_type == "pad":
+        if isinstance(msg, p.PadMessage):
             if self._lock_gate_active():
                 await self._refuse_locked(session, "pad", "pad")
                 return
-            pad = p.PadMessage.model_validate(data)
             if self.key_sink is not None:
-                self.key_sink.emit_pointer(pad.dx, pad.dy)
+                self.key_sink.emit_pointer(msg.dx, msg.dy)
             return
-        if msg_type == "pad_tap":
+        if isinstance(msg, p.PadTapMessage):
             if self._lock_gate_active():
                 await self._refuse_locked(session, "pad_tap", "pad_tap")
                 return
-            tap = p.PadTapMessage.model_validate(data)
             if self.key_sink is not None:
-                button = "right" if tap.fingers == 2 else "left"
+                button = "right" if msg.fingers == 2 else "left"
                 self.key_sink.emit_click(button, True)
                 self.key_sink.emit_click(button, False)
             return
-        if msg_type == "pad_drag":
+        if isinstance(msg, p.PadDragMessage):
             if self._lock_gate_active():
                 await self._refuse_locked(session, "pad_drag", "pad_drag")
                 return
-            drag = p.PadDragMessage.model_validate(data)
             if self.key_sink is not None:
-                self.key_sink.emit_click("left", drag.state == "start")
+                self.key_sink.emit_click("left", msg.state == "start")
             return
-        if msg_type == "type":
-            tmsg = p.TypeMessage.model_validate(data)
+        if isinstance(msg, p.TypeMessage):
+            tmsg = msg
             if self._injection_blocked(tmsg.text):
                 return
             # uinput is a kernel-level device the lock screen can't tell from a
@@ -2400,8 +2424,8 @@ class Server:
                         session, exc, primitive="type", widget_id=None
                     )
             return
-        if msg_type == "key":
-            kmsg = p.KeyMessage.model_validate(data)
+        if isinstance(msg, p.KeyMessage):
+            kmsg = msg
             if self._injection_blocked(kmsg.combo):
                 return
             if self._lock_gate_active():
@@ -2416,8 +2440,8 @@ class Server:
                         command_text=kmsg.combo,
                     )
             return
-        if msg_type == "media_command":
-            media_command = p.MediaCommandMessage.model_validate(data)
+        if isinstance(msg, p.MediaCommandMessage):
+            media_command = msg
             if media_command.id.startswith("mpris."):
                 if self.mpris is None:
                     return
@@ -2479,50 +2503,42 @@ class Server:
                     message="player rejected the command",
                 )
             return
-        if msg_type == "select_view":
-            select_view = p.SelectViewMessage.model_validate(data)
-            log.info("session selected view %r", select_view.view)
-            session.view = select_view.view
+        if isinstance(msg, p.SelectViewMessage):
+            log.info("session selected view %r", msg.view)
+            session.view = msg.view
             await session.push_current()
             await self.push_media_snapshot(session)
             return
-        if msg_type == "clear_view":
+        if isinstance(msg, p.ClearViewMessage):
             log.info("session cleared view")
             session.view = None
             await session.push_current()
             return
-        if msg_type == "raise_window":
+        if isinstance(msg, p.RaiseWindowMessage):
             if self._lock_gate_active():
                 # Raising needs focus the lock screen won't grant.
-                raise_msg = p.RaiseWindowMessage.model_validate(data)
-                await self._refuse_locked(session, raise_msg.window_id, "raise")
+                await self._refuse_locked(session, msg.window_id, "raise")
                 return
-            raise_msg = p.RaiseWindowMessage.model_validate(data)
-            await self._dispatch_raise_window(raise_msg)
+            await self._dispatch_raise_window(msg)
             return
-        if msg_type == "enable_events":
-            enable = p.EnableEventsMessage.model_validate(data)
-            session.events_enabled = enable.events or []
+        if isinstance(msg, p.EnableEventsMessage):
+            session.events_enabled = msg.events or []
             if session.events_unsub is None:
                 async def _forward(event: DiagnosticEvent) -> None:
                     await session.send_event(event)
 
                 session.events_unsub = self.events.subscribe(_forward)
             return
-        if msg_type == "disable_events":
+        if isinstance(msg, p.DisableEventsMessage):
             if session.events_unsub is not None:
                 session.events_unsub()
                 session.events_unsub = None
             session.events_enabled = None
             return
-        if msg_type == "confirm_response":
-            response = p.ConfirmResponseMessage.model_validate(data)
-            await self._handle_confirm_response(session, response)
+        if isinstance(msg, p.ConfirmResponseMessage):
+            await self._handle_confirm_response(session, msg)
             return
-        if msg_type != "press":
-            log.debug("ignoring %s", msg_type)
-            return
-        await self._dispatch_press(session, data)
+        await self._dispatch_press(session, msg)
 
     async def _dispatch_raise_window(self, msg: "p.RaiseWindowMessage") -> None:
         """Route ``raise_window`` to the backend; every failure becomes a
@@ -2573,8 +2589,7 @@ class Server:
         )
         return True
 
-    async def _dispatch_press(self, session: Session, data: dict) -> None:
-        press = p.PressMessage.model_validate(data)
+    async def _dispatch_press(self, session: Session, press: p.PressMessage) -> None:
         # ``shell:``/``url:`` would bypass the lock screen and ``key:``/``type:``
         # would land on the unlock prompt. The client mirrors this policy; the
         # gate catches one that missed the transition.

@@ -204,7 +204,7 @@ async def test_press_refused_while_locked(srv) -> None:
         await ws.send(json.dumps({"type": "press", "id": "open-url"}))
         reply = await _recv(ws)
         await asyncio.sleep(ORNAMENT_WAIT)
-    assert reply == {"type": "error", "reason": "screen_locked"}
+    assert reply == {"type": "error", "reason": "screen_locked", "detail": None}
     assert not any(kind == "shell" for kind, _ in srv.called)
 
 
@@ -234,7 +234,7 @@ async def test_key_type_gated_while_locked(srv) -> None:
         await ws.send(json.dumps({"type": "pad", "id": "x", "dx": 5, "dy": 0}))
         await ws.send(json.dumps({"type": "jog", "id": "x", "delta": 3}))
         await asyncio.sleep(ORNAMENT_WAIT)
-    assert reply == {"type": "error", "reason": "screen_locked"}
+    assert reply == {"type": "error", "reason": "screen_locked", "detail": None}
     assert srv.key_sink.events == []
     assert srv.scroll_sink.deltas == []
 
@@ -252,7 +252,7 @@ async def test_raise_window_gated_while_locked(srv) -> None:
         await ws.send(json.dumps({"type": "raise_window", "window_id": "42"}))
         reply = await _recv(ws)
         await asyncio.sleep(ORNAMENT_WAIT)
-    assert reply == {"type": "error", "reason": "screen_locked"}
+    assert reply == {"type": "error", "reason": "screen_locked", "detail": None}
 
 
 async def test_press_refusal_recorded_in_recent_actions(srv) -> None:

@@ -148,18 +148,28 @@ class MediaStateMessage(BaseModel):
 
 
 class ErrorMessage(BaseModel):
-    """Daemon -> client push: a fatal connection-level error; the socket
-    closes straight after.
+    """Daemon -> client push: a request this session sent was refused.
 
     ``reason`` is a machine-readable token for the client to render its own
-    copy from. ``"unauthorized"`` (a non-loopback ``hello`` with a missing or
-    wrong password) is the only one sent.
+    copy from:
+
+    - ``"unauthorized"``: the ``hello`` had a missing or wrong password. The
+      socket closes straight after.
+    - ``"screen_locked"``: an input or press was refused by the lock gate.
+    - ``"bad_message"``: a frame wasn't valid JSON or didn't match any
+      client message. ``detail`` names the offending fields, never their
+      values.
+    - ``"internal_error"``: the daemon failed handling a valid message.
+
+    Only ``unauthorized`` closes the socket; clients should ignore reasons
+    they don't know.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["error"]
     reason: str
+    detail: str | None = None
 
 
 class MediaErrorMessage(BaseModel):
@@ -402,7 +412,9 @@ ServerMessage = Annotated[
 
 
 class HelloMessage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # The handshake must survive a newer client advertising something this
+    # daemon doesn't know; refusing it would lock that client out entirely.
+    model_config = ConfigDict(extra="ignore")
 
     type: Literal["hello"]
     client: str = "web"

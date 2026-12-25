@@ -251,7 +251,7 @@ async def test_websocket_raise_is_refused_while_locked(tmp_path: Path) -> None:
             await _recv_until(ws, lambda f: f.get("type") == "deck")
             await ws.send(json.dumps({"type": "media_command", "id": "mpris.vlc", "command": "raise"}))
             reply = await _recv_until(ws, lambda f: f.get("type") == "error")
-        assert reply == {"type": "error", "reason": "screen_locked"}
+        assert reply == {"type": "error", "reason": "screen_locked", "detail": None}
         assert focus.raised == []
         assert mpris.commands == []
         outcomes = {r.outcome for r in server.recent_actions.snapshot()}
