@@ -8,41 +8,18 @@ set dotenv-load := true
 default:
     @just --list
 
-# aarch64 has no evdev-binary wheel, so python-evdev is source-built; that needs a
-# C compiler (flox provides gcc). If it fails, uinput injection no-ops.
-[doc("Linux dev setup: venv with the uinput and dbus extras, plus client deps")]
+# aarch64 source-builds python-evdev, which needs a C compiler (flox provides
+# gcc). If it fails, uinput injection no-ops.
+[doc("Linux dev setup: locked Python deps with the uinput and dbus extras, plus client deps")]
 setup-linux:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # See setup-macos: skip venv creation when flox (or any activation)
-    # already owns one, or the empty ./.venv shadows it everywhere.
-    if [ -z "${VIRTUAL_ENV:-}" ]; then
-        uv venv --python 3.11 --allow-existing
-    fi
-    if [ "$(uname -m)" = x86_64 ]; then
-        uv pip install -e ".[dev,uinput,dbus]"
-    else
-        echo "note: $(uname -m) has no evdev-binary wheel; source-building python-evdev." >&2
-        uv pip install -e ".[dev,dbus]"
-        PYTHON="${VIRTUAL_ENV:-.venv}/bin/python" bash scripts/install_evdev_source.sh \
-            || echo "warn: evdev source build failed; uinput key injection will no-op." >&2
-    fi
+    scripts/sync_python.sh dev uinput dbus
     cd client && npm install
 
-# No [dbus] extra: macOS has no session bus.
-[doc("macOS dev setup: venv with the macos extra, plus client deps")]
+# macOS has no session bus, so the dbus extra is only there for pyright and
+# the private-bus tests.
+[doc("macOS dev setup: locked Python deps with the macos and dbus extras, plus client deps")]
 setup-macos:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Under flox the env already exists ($FLOX_ENV_CACHE/python) and
-    # `uv pip install` targets it. Creating ./.venv anyway leaves an empty
-    # venv that shadows the real one: it lands first on test-all's PATH,
-    # pyright picks it over --pythonpath, and playwright boots
-    # .venv/bin/deckd. So only create one when nothing is active.
-    if [ -z "${VIRTUAL_ENV:-}" ]; then
-        uv venv --python 3.11 --allow-existing
-    fi
-    uv pip install -e ".[dev,macos]"
+    scripts/sync_python.sh dev macos dbus
     cd client && npm install
 
 # flox users don't need this: `flox activate` owns the venv.
@@ -433,16 +410,16 @@ build-macos-app:
         echo "build-macos-app needs macOS; a .app can't be built on $(uname)." >&2
         exit 1
     fi
-    # `uv pip install` targets $VIRTUAL_ENV, else ./.venv, and that env's bin
-    # dir isn't necessarily on PATH (e.g. a shell without direnv), so run
-    # PyInstaller from there rather than trusting PATH.
+    # scripts/sync_python.sh targets $VIRTUAL_ENV, else ./.venv, and that
+    # env's bin dir isn't necessarily on PATH (e.g. a shell without direnv),
+    # so run PyInstaller from there rather than trusting PATH.
     venv_bin="${VIRTUAL_ENV:-$PWD/.venv}/bin"
     if command -v pyinstaller >/dev/null 2>&1; then
         pyinstaller="$(command -v pyinstaller)"
     else
         if [ ! -x "$venv_bin/pyinstaller" ]; then
             echo "installing PyInstaller ([packaging] extra)..."
-            uv pip install -e ".[packaging]"
+            scripts/sync_python.sh --inexact macos packaging
         fi
         pyinstaller="$venv_bin/pyinstaller"
     fi
@@ -498,15 +475,9 @@ _linux-payload:
         echo "the Linux artifacts need Linux; they can't be built on $(uname)." >&2
         exit 1
     fi
-    arch="$(uname -m)"
     if ! command -v pyinstaller >/dev/null 2>&1; then
         echo "installing packaging deps..."
-        uv pip install -e ".[uinput,dbus,packaging]"
-    fi
-    if [ "$arch" != "x86_64" ]; then
-        echo "note: $arch has no evdev-binary wheel; ensuring a source build." >&2
-        PYTHON="$(command -v python)" bash scripts/install_evdev_source.sh \
-            || echo "warn: evdev source build failed; key injection will no-op." >&2
+        scripts/sync_python.sh --inexact uinput dbus packaging
     fi
     if [ ! -f client/dist/index.html ]; then
         echo "client/dist missing; building client..."

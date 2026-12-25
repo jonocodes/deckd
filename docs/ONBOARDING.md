@@ -76,7 +76,7 @@ just dev-lan        # the same with a plain-HTTP LAN client
 
 `just dev-daemon` runs the daemon alone under `deckd-dev`, a supervisor that restarts it whenever `daemon/**/*.py` changes; deck YAML hot-reloads either way. `just dev-client-lan` runs Vite alone: open `http://<hostname>:5173` on a phone, and Vite proxies the daemon's routes to the dev daemon on `:8865`, leaving an installed deckd on `:8765` alone. `just run-daemon` is a one-shot daemon serving the built client. For an installable client over HTTPS, see [PWA over HTTPS from the dev server](#pwa-over-https-from-the-dev-server).
 
-**Why a venv, not a Nix shell?** The daemon is normal Python — `pip install -e .` is the contract, and the edit/run loop shouldn't need a sandbox. The flake is the clean-machine install story ([GUIDE.md](GUIDE.md#nix-flake-nixos-and-home-manager)): it builds the same source and wires up the udev rule, `input` group, and user service declaratively.
+**Why a venv, not a Nix shell?** The daemon is normal Python — an editable install of the deps pinned in `uv.lock` is the contract, and the edit/run loop shouldn't need a sandbox. The flake is the clean-machine install story ([GUIDE.md](GUIDE.md#nix-flake-nixos-and-home-manager)): it builds the same source and wires up the udev rule, `input` group, and user service declaratively.
 
 ### Design tooling (no daemon required)
 
@@ -247,9 +247,9 @@ while this worktree's own `.venv` is the one that gets used. That split is
 deliberate and load-bearing:
 
 - **Toolchain is shared** (python, node) — nothing to rebuild per worktree.
-- **The venv is not.** `uv pip install -e .` bakes an absolute path into the
-  editable install, so a shared venv would silently point `deckd` at whichever
-  worktree installed last.
+- **The venv is not.** An editable install bakes an absolute path into the
+  venv, so a shared venv would silently point `deckd` at whichever worktree
+  installed last.
 
 The manifest's `[profile]` hook is what exports `$PWD/.venv/bin`, but flox
 only sources it for an **interactive** shell — direnv's non-interactive env
@@ -266,9 +266,6 @@ Caveats that remain:
   feature worktree it pins the service to a checkout that will be removed.
 - **Live MPRIS / focus smoke tests** (`just smoke-mpris`, `just smoke-focus`)
   hit the real session bus, so two worktrees can't run them at once.
-- **`uv.lock` is per-repo, not per-worktree.** A `uv pip install` in one
-  worktree edits the lockfile every worktree shares; if you're intentionally
-  diverging dependencies, commit the change deliberately.
 
 ## Verification ladder
 

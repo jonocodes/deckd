@@ -24,11 +24,13 @@ on:
       - "packaging/gnome-shell/**"
       - "packaging/kwin-script/**"
       - "scripts/build_linux_manylinux.sh"
+      - "scripts/sync_python.sh"
       - "scripts/test_linux_floor.sh"
       - "daemon/deckd/linux_app.py"
       - "daemon/deckd/app_bundle.py"
       - "daemon/deckd/open_surface.py"
       - "pyproject.toml"
+      - "uv.lock"
   workflow_dispatch:
     inputs:
       tag:

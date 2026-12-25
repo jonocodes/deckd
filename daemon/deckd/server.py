@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace as dataclass_replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Sequence
 
-from aiohttp import WSMsgType, web
+from aiohttp import WSCloseCode, WSMsgType, web
 from aiohttp.typedefs import Handler
 from pydantic import TypeAdapter, ValidationError
 
@@ -475,6 +475,7 @@ class Server:
         self.host = self._bind_specs[0]
         self.port = port
         self.app = web.Application(middlewares=[self._origin_guard])
+        self.app.on_shutdown.append(self._close_sessions)
         self._mpris_art_resolver: Callable[[str | None], Awaitable[tuple[str, bytes] | None]] = (
             mpris_art_resolver or resolve_mpris_art_async
         )
@@ -2967,6 +2968,14 @@ class Server:
         self.app_state.start()
         while True:
             await asyncio.sleep(3600)
+
+    async def _close_sessions(self, _app: web.Application) -> None:
+        # Shutdown waits on every open handler, and a WebSocket handler only
+        # returns when its client hangs up, so close them from this side.
+        await asyncio.gather(
+            *(s.ws.close(code=WSCloseCode.GOING_AWAY, message=b"daemon shutting down") for s in list(self._sessions)),
+            return_exceptions=True,
+        )
 
     async def stop(self) -> None:
         await self.app_state.stop()

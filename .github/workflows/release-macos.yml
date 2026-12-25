@@ -23,8 +23,8 @@ on:
       - "daemon/deckd/macos_app.py"
       - "daemon/deckd/app_bundle.py"
       - "daemon/deckd/platform_macos.py"
-      - "pyproject.toml"
-      - "Justfile"
+      - "uv.lock"
+      - "scripts/sync_python.sh"
   workflow_dispatch:
     inputs:
       tag:
@@ -55,6 +55,7 @@ env:
 jobs:
   dmg:
     runs-on: macos-15
+    timeout-minutes: 30
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
     steps:
@@ -76,10 +77,14 @@ jobs:
 
       - uses: extractions/setup-just@v4
 
+      - uses: astral-sh/setup-uv@v10.4.2
+
       # PyObjC (the menu-bar wrapper) + PyInstaller. Installing these first
-      # also stops the recipe's `uv pip install` fallback from firing.
-      - name: Install Python deps
-        run: pip install -e ".[macos,packaging]"
+      # also stops the recipe's install fallback from firing.
+      - name: Install Python deps (uv.lock)
+        run: |
+          scripts/sync_python.sh macos packaging
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       # `npm run build` already runs `tsc --noEmit`, so a type error fails
       # the release before a broken bundle is frozen in.
@@ -123,6 +128,7 @@ jobs:
   test-app:
     needs: dmg
     runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -148,6 +154,7 @@ jobs:
     needs: [dmg, test-app]
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     env:
