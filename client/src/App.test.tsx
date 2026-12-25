@@ -1058,6 +1058,23 @@ describe("App — session lock takeover", () => {
     expect(trackpadBtn.getAttribute("disabled")).toBe("");
   });
 
+  it("while locked, the trackpad and running-programs shortcuts do nothing but now playing still opens", () => {
+    render(<App />);
+    act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
+    for (const key of ["1", "5"]) {
+      const event = new KeyboardEvent("keydown", { key, cancelable: true });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    fireEvent.pointerDown(screen.getByRole("button", { name: /manual control/i }));
+    expect(window.location.pathname).toBe("/");
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "2" });
+    expect(send).toHaveBeenCalledWith({ type: "select_view", view: "mpris" });
+  });
+
   it("announces the lock and the unlock in the live region, and restores the grid", () => {
     render(<App />);
     const liveRegion = () => document.querySelector('span.sr-only[role="status"]');

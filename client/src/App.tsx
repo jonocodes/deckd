@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { Lock as LockIcon, Moon as MoonIcon, Settings as SettingsIcon, Globe as GlobeIcon, Maximize as MaximizeIcon, Minimize as MinimizeIcon } from "lucide-react";
 import { LayoutGrid as LayoutGridIcon, Music as MusicIcon, PointerIcon } from "lucide-react";
 import { useDeckdSocket, type ConnectionStatus } from "./socket";
@@ -56,6 +57,13 @@ const CHROME_JOG_ID = "__chrome__";
 const TRACKPAD_ID = "__trackpad__";
 
 const CHROME_JOG_HANDLE: JogHandle = { id: CHROME_JOG_ID };
+
+/** Chrome views the daemon also tracks, so it can pin them across focus changes. */
+const DAEMON_VIEW_IDS: Partial<Record<View, string>> = {
+  nowplaying: MPRIS_VIEW_ID,
+  editor: EDITOR_VIEW_ID,
+  windows: WINDOWS_VIEW_ID,
+};
 
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
   open: "live",
@@ -288,50 +296,12 @@ export function App() {
         : { type: "media_command", id: failed.id, command: last.command, value: last.value },
     );
   }, [mediaError, send]);
-  // Opening another chrome view deliberately doesn't ``clear_view``, so the
-  // daemon keeps this view pinned across a brief settings detour.
-  const toggleNowPlaying = useCallback(() => {
-    if (view === "nowplaying") {
-      navigate("deck");
-      send({ type: "clear_view" });
-    } else {
-      navigate("nowplaying");
-      send({ type: "select_view", view: MPRIS_VIEW_ID });
-    }
-  }, [navigate, view, send]);
-  const toggleEditor = useCallback(() => {
-    if (view === "editor") {
-      navigate("deck");
-      send({ type: "clear_view" });
-    } else {
-      navigate("editor");
-      send({ type: "select_view", view: EDITOR_VIEW_ID });
-    }
-  }, [navigate, view, send]);
-  const toggleWindows = useCallback(() => {
-    if (view === "windows") {
-      navigate("deck");
-      send({ type: "clear_view" });
-    } else {
-      navigate("windows");
-      send({ type: "select_view", view: WINDOWS_VIEW_ID });
-    }
-  }, [navigate, view, send]);
   // Shared by the running-programs rows and the Playground app switcher.
   const raiseWindow = useCallback(
     (windowId: string) => send({ type: "raise_window", window_id: windowId }),
     [send],
   );
-  const openTrackpad = useCallback(
-    () => navigate(view === "trackpad" ? "deck" : "trackpad"),
-    [navigate, view],
-  );
-  const openSettings = useCallback(
-    () => navigate(view === "settings" ? "deck" : "settings"),
-    [navigate, view],
-  );
 
-  const lastChromeFocus = useRef<HTMLElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const trackpadBtnRef = useRef<HTMLButtonElement | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -340,6 +310,46 @@ export function App() {
   const windowsBtnRef = useRef<HTMLButtonElement | null>(null);
   // A window-level Escape targets the body, so remember which button opened the view.
   const viewOriginRef = useRef<HTMLElement | null>(null);
+
+  const closeView = useCallback(() => {
+    navigate("deck");
+    if (DAEMON_VIEW_IDS[view]) send({ type: "clear_view" });
+  }, [navigate, view, send]);
+  // Opening another chrome view deliberately doesn't ``clear_view``, so the
+  // daemon keeps this view pinned across a brief settings detour.
+  const toggleView = useCallback(
+    (target: View) => {
+      if (view === target) {
+        closeView();
+        return;
+      }
+      navigate(target);
+      const daemonView = DAEMON_VIEW_IDS[target];
+      if (daemonView) send({ type: "select_view", view: daemonView });
+    },
+    [closeView, navigate, view, send],
+  );
+  const toggleViewFrom = useCallback(
+    (origin: RefObject<HTMLElement | null>, target: View) => {
+      viewOriginRef.current = origin.current;
+      toggleView(target);
+    },
+    [toggleView],
+  );
+  // ``lockGated``: the view drives the focused window, so it can't open while locked.
+  const chromeButtonHandlers = (origin: RefObject<HTMLElement | null>, target: View, lockGated = false) => {
+    const open = () => {
+      if (lockGated && screenLocked) return;
+      toggleViewFrom(origin, target);
+    };
+    return { onPointerDown: open, onKeyDown: onActivate(open) };
+  };
+  // Leaves whatever view is pinned, chrome or not, for the focused app's deck.
+  const returnToFocusedApp = () => {
+    navigate("deck");
+    send({ type: "clear_view" });
+  };
+
   // A view opened on load or by touch shouldn't paint a focus ring on its first control.
   const keyboardInputRef = useRef(false);
   useEffect(() => {
@@ -360,9 +370,8 @@ export function App() {
 
   useEffect(() => {
     if (view === "deck") {
-      const target = viewOriginRef.current ?? lastChromeFocus.current;
+      const target = viewOriginRef.current;
       viewOriginRef.current = null;
-      lastChromeFocus.current = null;
       // Deferred: on the first paint after a view switch the button isn't in the DOM yet.
       const id = window.setTimeout(() => {
         moveFocus(target);
@@ -396,50 +405,33 @@ export function App() {
 
   useEffect(() => {
     if (status === "unauthorized") return;
+    const shortcuts: Record<string, { target: View; origin: RefObject<HTMLElement | null>; lockGated?: boolean }> = {
+      "1": { target: "trackpad", origin: trackpadBtnRef, lockGated: true },
+      "2": { target: "nowplaying", origin: mediaBtnRef },
+      "3": { target: "settings", origin: settingsBtnRef },
+      // The editor button lives inside Settings, so focus returns to the settings button.
+      "4": { target: "editor", origin: settingsBtnRef },
+      "5": { target: "windows", origin: windowsBtnRef, lockGated: true },
+    };
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       // The trackpad IME needs the character keys.
       if (target && isTypingTarget(target)) return;
       if (e.key === "Escape" && view !== "deck") {
         e.preventDefault();
-        navigate("deck");
-        if (view === "nowplaying" || view === "editor" || view === "windows") send({ type: "clear_view" });
+        closeView();
         return;
       }
       if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const shortcut = shortcuts[e.key];
       // While locked, these views are gated; don't invite the user into a dead view.
-      if (screenLocked && (e.key === "1" || e.key === "5")) return;
-      if (e.key === "1") {
-        e.preventDefault();
-        viewOriginRef.current = trackpadBtnRef.current;
-        lastChromeFocus.current = trackpadBtnRef.current;
-        openTrackpad();
-      } else if (e.key === "2") {
-        e.preventDefault();
-        viewOriginRef.current = mediaBtnRef.current;
-        lastChromeFocus.current = mediaBtnRef.current;
-        toggleNowPlaying();
-      } else if (e.key === "3") {
-        e.preventDefault();
-        viewOriginRef.current = settingsBtnRef.current;
-        lastChromeFocus.current = settingsBtnRef.current;
-        openSettings();
-      } else if (e.key === "4") {
-        e.preventDefault();
-        // The editor button lives inside Settings, so focus returns to the settings button.
-        viewOriginRef.current = settingsBtnRef.current;
-        lastChromeFocus.current = settingsBtnRef.current;
-        toggleEditor();
-      } else if (e.key === "5") {
-        e.preventDefault();
-        viewOriginRef.current = windowsBtnRef.current;
-        lastChromeFocus.current = windowsBtnRef.current;
-        toggleWindows();
-      }
+      if (!shortcut || (shortcut.lockGated && screenLocked)) return;
+      e.preventDefault();
+      toggleViewFrom(shortcut.origin, shortcut.target);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, view, openTrackpad, openSettings, toggleNowPlaying, toggleEditor, toggleWindows, send, status, screenLocked]);
+  }, [view, closeView, toggleViewFrom, status, screenLocked]);
 
   const jogstripEnabled = deck?.jogstrip_enabled ?? true;
   const statusLabel = STATUS_LABEL[status];
@@ -694,7 +686,7 @@ export function App() {
               showKeyHints={showKeyHints.enabled}
               onShowKeyHintsChange={showKeyHints.setEnabled}
               onOpenHelp={() => navigate("help")}
-              onOpenEditor={toggleEditor}
+              onOpenEditor={() => toggleView("editor")}
             />
           ) : view === "help" ? (
             <ReflowHelp
@@ -721,8 +713,7 @@ export function App() {
               onRowTap={(windowId) => {
                 // The daemon raises fire-and-forget, so don't wait before closing.
                 raiseWindow(windowId);
-                navigate("deck");
-                send({ type: "clear_view" });
+                returnToFocusedApp();
               }}
             />
           ) : deck?.error ? (
@@ -746,11 +737,8 @@ export function App() {
               <pre className="deck-error-body">{deck.error}</pre>
               <button
                 className="deck-error-return"
-                onClick={() => {
-                  // Reachable while a chrome view is pinned, so clear it too.
-                  navigate("deck");
-                  send({ type: "clear_view" });
-                }}
+                // Reachable while a chrome view is pinned, so clear it too.
+                onClick={returnToFocusedApp}
               >
                 Return to focused app
               </button>
@@ -819,18 +807,7 @@ export function App() {
               aria-label="manual control"
               aria-pressed={view === "trackpad"}
               disabled={screenLocked}
-              onPointerDown={() => {
-                if (screenLocked) return;
-                viewOriginRef.current = trackpadBtnRef.current;
-                lastChromeFocus.current = trackpadBtnRef.current;
-                openTrackpad();
-              }}
-              onKeyDown={onActivate(() => {
-                if (screenLocked) return;
-                viewOriginRef.current = trackpadBtnRef.current;
-                lastChromeFocus.current = trackpadBtnRef.current;
-                openTrackpad();
-              })}
+              {...chromeButtonHandlers(trackpadBtnRef, "trackpad", true)}
             >
               <PointerIcon size={18} />
             </button>
@@ -842,16 +819,7 @@ export function App() {
               className={`chrome-btn${view === "nowplaying" ? " chrome-btn-active" : ""}${chromeMedia?.playing ? " chrome-btn-playing" : ""}`}
               aria-label="now playing"
               aria-pressed={view === "nowplaying"}
-              onPointerDown={() => {
-                viewOriginRef.current = mediaBtnRef.current;
-                lastChromeFocus.current = mediaBtnRef.current;
-                toggleNowPlaying();
-              }}
-              onKeyDown={onActivate(() => {
-                viewOriginRef.current = mediaBtnRef.current;
-                lastChromeFocus.current = mediaBtnRef.current;
-                toggleNowPlaying();
-              })}
+              {...chromeButtonHandlers(mediaBtnRef, "nowplaying")}
             >
               <MusicIcon size={18} />
               {/* So playback state isn't conveyed by the dot's colour alone. */}
@@ -868,18 +836,7 @@ export function App() {
               aria-label={screenLocked ? "running programs (locked)" : "running programs"}
               aria-pressed={view === "windows"}
               disabled={screenLocked}
-              onPointerDown={() => {
-                if (screenLocked) return;
-                viewOriginRef.current = windowsBtnRef.current;
-                lastChromeFocus.current = windowsBtnRef.current;
-                toggleWindows();
-              }}
-              onKeyDown={onActivate(() => {
-                if (screenLocked) return;
-                viewOriginRef.current = windowsBtnRef.current;
-                lastChromeFocus.current = windowsBtnRef.current;
-                toggleWindows();
-              })}
+              {...chromeButtonHandlers(windowsBtnRef, "windows", true)}
             >
               <LayoutGridIcon size={18} />
             </button>
@@ -901,16 +858,7 @@ export function App() {
             className={`chrome-btn${view === "settings" || view === "help" ? " chrome-btn-active" : ""}`}
             aria-label="settings"
             aria-pressed={view === "settings" || view === "help"}
-            onPointerDown={() => {
-              viewOriginRef.current = settingsBtnRef.current;
-              lastChromeFocus.current = settingsBtnRef.current;
-              openSettings();
-            }}
-            onKeyDown={onActivate(() => {
-              viewOriginRef.current = settingsBtnRef.current;
-              lastChromeFocus.current = settingsBtnRef.current;
-              openSettings();
-            })}
+            {...chromeButtonHandlers(settingsBtnRef, "settings")}
           >
             <SettingsIcon size={18} />
           </button>
