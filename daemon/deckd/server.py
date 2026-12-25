@@ -2637,18 +2637,15 @@ class Server:
             if action is None:
                 self.metrics.record_action("press", "skipped")
                 return
-            original = widget.action
-            widget.action = action
+            # A copy: the deck is shared by every session and served by ``GET /decks``.
             try:
-                await run_action(widget, ctx)
+                await run_action(widget.model_copy(update={"action": action}), ctx)
             except PermissionDenied as exc:
                 primitive, command_text = _action_primitive(action)
                 await self._report_permission_denied(
                     session, exc, primitive=primitive, widget_id=press.id,
                     command_text=command_text,
                 )
-            finally:
-                widget.action = original
             return
         # A ``confirm: true`` press is withheld before running and before any
         # bookkeeping: the ring buffer and ``action`` event describe real runs.
