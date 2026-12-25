@@ -8,6 +8,8 @@ import logging
 import uuid
 from typing import Any, AsyncIterator, Awaitable, Callable
 
+from .tasks import TaskSet
+
 log = logging.getLogger("deckd.events")
 
 correlation_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -65,6 +67,7 @@ class EventBus:
 
     def __init__(self) -> None:
         self._subscribers: list[Subscriber] = []
+        self._tasks = TaskSet(log)
 
     def subscribe(self, subscriber: Subscriber) -> Callable[[], None]:
         self._subscribers.append(subscriber)
@@ -78,12 +81,10 @@ class EventBus:
         return _unsub
 
     async def emit(self, event: DiagnosticEvent) -> None:
-        import asyncio
-
         # Snapshot: a subscriber may unsubscribe mid-emit. One task each, so a
         # WebSocket send stuck on backpressure can't delay every other session.
         for sub in list(self._subscribers):
             try:
-                asyncio.ensure_future(sub(event))
+                self._tasks.spawn(sub(event))
             except Exception as exc:  # don't let one bad subscriber kill the bus
                 log.warning("event subscriber failed: %s", exc)

@@ -53,6 +53,7 @@ from .mpris import (
 )
 from .mpris_art import resolve_mpris_art_async
 from .player_raise import RaisePlan, plan_player_raise
+from .tasks import TaskSet
 from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, AppIconIndex, default_icon_index
 from .diagnostics import (
     ActionRecord,
@@ -550,8 +551,7 @@ class Server:
         self._session_state_task: asyncio.Task[None] | None = None
         self._health_task: asyncio.Task[None] | None = None
         self._health_issues: list[p.HealthIssue] = []
-        # Held so the loop doesn't garbage-collect them mid-flight.
-        self._health_refreshes: set[asyncio.Task[None]] = set()
+        self._tasks = TaskSet(log)
         # Start on "nothing wrong", which is also what a backend without lock
         # detection reports forever.
         self._session_locked = False
@@ -633,7 +633,7 @@ class Server:
             self.decks_dir,
             f" + {self.overlay_dir}" if self.overlay_dir else "",
         )
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="deck_reload",
@@ -697,7 +697,7 @@ class Server:
         self._sync_sensor_subscriptions()
         self._sync_media_subscriptions()
         await self._push_to_all()
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="focus_change",
@@ -794,7 +794,7 @@ class Server:
             if list(self._last_running_windows) == list(snapshot):
                 return
         self._last_running_windows = list(snapshot)
-        asyncio.create_task(self._broadcast_running_windows(snapshot))
+        self._tasks.spawn(self._broadcast_running_windows(snapshot))
 
     def _running_windows_message(
         self, snapshot: Sequence["WindowInfo"]
@@ -878,7 +878,7 @@ class Server:
         except Exception as exc:  # diagnostics must never gate the state push
             log.debug("session_state event emit failed: %s", exc)
         # Broadcast is a task: one slow client can't stall the watcher.
-        asyncio.create_task(
+        self._tasks.spawn(
             self._broadcast_message(p.StateMessage(type="state", locked=locked, blanked=blanked))
         )
 
@@ -1058,9 +1058,7 @@ class Server:
                 return
             await self._on_health_issues(issues)
 
-        task = asyncio.create_task(once())
-        self._health_refreshes.add(task)
-        task.add_done_callback(self._health_refreshes.discard)
+        self._tasks.spawn(once())
 
     async def _on_health_issues(self, issues: "list[p.HealthIssue]") -> None:
         """Record the latest list and broadcast it, only when it changed."""
@@ -1085,7 +1083,7 @@ class Server:
         except Exception as exc:  # diagnostics must never gate the push
             log.debug("health_issues event emit failed: %s", exc)
         # A task, so one slow client can't stall the poller.
-        asyncio.create_task(
+        self._tasks.spawn(
             self._broadcast_message(p.HealthMessage(type="health", issues=issues))
         )
 
@@ -1205,28 +1203,57 @@ class Server:
         # A deck that comes back on screen gets its current values from
         # :meth:`send_meter_snapshot`, so this cache never needs pruning.
         last_pushed: dict[tuple[str, str, str], tuple[float, bool, str]] = {}
+
+        async def tick() -> None:
+            # Snapshot: a deck change can drop a source mid-iteration.
+            for name in list(self._subscribed_sources):
+                reading = manager.latest(name)
+                if reading is None:
+                    continue
+                payload = (reading.value, reading.stale, reading.unit)
+                for deck in self._on_screen_meter_decks():
+                    for widget in self._meters_for_source(deck, name):
+                        key = (name, deck.id, widget.id)
+                        if last_pushed.get(key) == payload:
+                            continue
+                        # Cache only once delivered: a tick before any
+                        # viewer would otherwise mark the value pushed,
+                        # leaving the meter empty until it changes.
+                        if not await self._broadcast_widget_update(
+                            deck.id, widget, reading
+                        ):
+                            continue
+                        last_pushed[key] = payload
+
+        await self._run_pump("sensor pump", tick, self.SENSOR_PUMP_INTERVAL_S)
+
+    SENSOR_PUMP_INTERVAL_S = 0.1
+    MEDIA_PUMP_INTERVAL_S = 1.0
+    PUMP_MAX_BACKOFF_S = 30.0
+
+    async def _run_pump(
+        self, name: str, tick: Callable[[], Awaitable[None]], interval_s: float
+    ) -> None:
+        """Run ``tick`` every ``interval_s`` until cancelled. A failing tick is
+        logged once and retried with exponential backoff, so one bad reading
+        or bus hiccup can't stop live updates for the rest of the session."""
+        failures = 0
         try:
             while True:
-                # Snapshot: a deck change can drop a source mid-iteration.
-                for name in list(self._subscribed_sources):
-                    reading = manager.latest(name)
-                    if reading is None:
-                        continue
-                    payload = (reading.value, reading.stale, reading.unit)
-                    for deck in self._on_screen_meter_decks():
-                        for widget in self._meters_for_source(deck, name):
-                            key = (name, deck.id, widget.id)
-                            if last_pushed.get(key) == payload:
-                                continue
-                            # Cache only once delivered: a tick before any
-                            # viewer would otherwise mark the value pushed,
-                            # leaving the meter empty until it changes.
-                            if not await self._broadcast_widget_update(
-                                deck.id, widget, reading
-                            ):
-                                continue
-                            last_pushed[key] = payload
-                await asyncio.sleep(0.1)
+                try:
+                    await tick()
+                except Exception:
+                    failures += 1
+                    if failures == 1:
+                        log.exception("%s tick failed; retrying with backoff", name)
+                    await asyncio.sleep(
+                        min(interval_s * 2**failures, self.PUMP_MAX_BACKOFF_S)
+                    )
+                    continue
+                if failures:
+                    log.info("%s recovered after %d failed ticks", name, failures)
+                    failures = 0
+                await asyncio.sleep(interval_s)
         except asyncio.CancelledError:
             return
 
@@ -1351,40 +1378,40 @@ class Server:
         # A row that leaves the bus gets one ``available: false`` tombstone
         # so clients drop it instead of keeping the dead row forever.
         mpris_rows: set[str] = set()
-        try:
-            while True:
-                if self.media is not None:
-                    for widget in self._media_widgets():
-                        config = widget.media_http
-                        if config is None:
-                            continue
-                        state = await self.media.read(
-                            widget.id,
-                            host=config.host,
-                            port=config.port,
-                            password_ref=config.password_ref,
-                        )
-                        if last.get(widget.id) == state:
-                            continue
-                        if await self._broadcast_media_state(widget.id, state, widget.art_source or ["vlc"]):
-                            last[widget.id] = state
-                if self.mpris is not None and self._has_nowplaying():
-                    row_ids = self.mpris.row_ids()
-                    for row_id in row_ids:
-                        state = await self._mpris_row_state(row_id)
-                        if state is None or last.get(f"mpris.{row_id}") == state:
-                            continue
-                        if await self._broadcast_media_state(f"mpris.{row_id}", state, []):
-                            last[f"mpris.{row_id}"] = state
-                    for gone in mpris_rows.difference(row_ids):
-                        last.pop(f"mpris.{gone}", None)
-                        await self._broadcast_media_state(
-                            f"mpris.{gone}", MPRIS_ROW_GONE, []
-                        )
-                    mpris_rows = set(row_ids)
-                await asyncio.sleep(1.0)
-        except asyncio.CancelledError:
-            return
+
+        async def tick() -> None:
+            nonlocal mpris_rows
+            if self.media is not None:
+                for widget in self._media_widgets():
+                    config = widget.media_http
+                    if config is None:
+                        continue
+                    state = await self.media.read(
+                        widget.id,
+                        host=config.host,
+                        port=config.port,
+                        password_ref=config.password_ref,
+                    )
+                    if last.get(widget.id) == state:
+                        continue
+                    if await self._broadcast_media_state(widget.id, state, widget.art_source or ["vlc"]):
+                        last[widget.id] = state
+            if self.mpris is not None and self._has_nowplaying():
+                row_ids = self.mpris.row_ids()
+                for row_id in row_ids:
+                    state = await self._mpris_row_state(row_id)
+                    if state is None or last.get(f"mpris.{row_id}") == state:
+                        continue
+                    if await self._broadcast_media_state(f"mpris.{row_id}", state, []):
+                        last[f"mpris.{row_id}"] = state
+                for gone in mpris_rows.difference(row_ids):
+                    last.pop(f"mpris.{gone}", None)
+                    await self._broadcast_media_state(
+                        f"mpris.{gone}", MPRIS_ROW_GONE, []
+                    )
+                mpris_rows = set(row_ids)
+
+        await self._run_pump("media pump", tick, self.MEDIA_PUMP_INTERVAL_S)
 
     def _raisable_windows(self) -> "list[WindowInfo] | None":
         """The windows snapshot when the backend can raise windows; ``None`` (X11,
@@ -1500,7 +1527,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        asyncio.create_task(self._broadcast_chrome_media(state))
+        self._tasks.spawn(self._broadcast_chrome_media(state))
 
     def _on_mpris_diagnostic_event(
         self, kind: str, row_id: str | None, data: dict[str, object]
@@ -1527,7 +1554,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="mpris",
@@ -1634,7 +1661,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="auth",
@@ -2742,7 +2769,7 @@ class Server:
 
     def _emit_confirm_event(self, pending: PendingConfirm, outcome: str) -> None:
         """One ``confirm`` event per lifecycle point, joined by ``confirm_id``."""
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="confirm",
@@ -2789,7 +2816,7 @@ class Server:
         }
         if confirm_id is not None:
             action_event_data["confirm_id"] = confirm_id
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="action",
@@ -2916,6 +2943,7 @@ class Server:
                     await task
                 except (asyncio.CancelledError, Exception):
                     pass
+        await self._tasks.cancel_all()
         if self.focus_backend is not None:
             try:
                 await self.focus_backend.stop()
