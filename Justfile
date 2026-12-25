@@ -563,10 +563,16 @@ build-linux-appimage: _linux-payload
             "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${arch}.AppImage"
         chmod +x "$tooling"
     fi
+    # `latest` skips prereleases, so -rc builds are never offered as updates.
+    repo="${DECKD_UPDATE_REPO:-${GITHUB_REPOSITORY:-jonocodes/deckd}}"
+    updinfo="gh-releases-zsync|${repo%%/*}|${repo#*/}|latest|deckd-*-${arch}.AppImage.zsync"
     export ARCH="$arch"
-    APPIMAGE_EXTRACT_AND_RUN=1 "$tooling" "$appdir" "dist/deckd-${version}-${arch}.AppImage"
+    # appimagetool writes the .zsync into its working directory, not beside the output.
+    out="deckd-${version}-${arch}.AppImage"
+    (cd dist && APPIMAGE_EXTRACT_AND_RUN=1 "$tooling" -u "$updinfo" "$appdir" "$out")
+    test -f "dist/$out.zsync" || { echo "appimagetool produced no dist/$out.zsync" >&2; exit 1; }
     cp packaging/linux/install-system-integration.sh dist/deckd-install-system-integration.sh
-    echo "Built dist/deckd-${version}-${arch}.AppImage (+ dist/deckd-install-system-integration.sh)"
+    echo "Built dist/$out (+ .zsync, dist/deckd-install-system-integration.sh)"
 
 [doc("Build the Linux tarball (Linux only)")]
 build-linux-tarball: _linux-payload
@@ -605,6 +611,7 @@ build-linux-portable:
     common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
     case "$common" in "$PWD"/*) ;; *) mounts+=(-v "$common:$common:z") ;; esac
     "$engine" run --rm "${mounts[@]}" -w "$PWD" -e DECKD_VERSION \
+        -e DECKD_UPDATE_REPO -e GITHUB_REPOSITORY \
         "quay.io/pypa/manylinux_2_28_$(uname -m)" bash scripts/build_linux_manylinux.sh
 
 # Needs podman or docker.

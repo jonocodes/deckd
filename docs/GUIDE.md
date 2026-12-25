@@ -376,6 +376,8 @@ deckd has no window of its own — the daemon serves the surface and you use it 
 
 If `libfuse2` is missing (Ubuntu 22.04+/Debian 12 no longer ship it), run with `--appimage-extract-and-run` or set `APPIMAGE_EXTRACT_AND_RUN=1`.
 
+**Updates.** AppImageUpdate, `appimageupdatetool`, and managers built on them (Gear Lever, AppImageLauncher) can update the AppImage from the latest GitHub release, downloading only the blocks that changed. Prereleases (`-rc` tags) are never offered. The menu and autostart entries point at the AppImage's path, so update it in place (`appimageupdatetool --overwrite ./deckd-<version>-x86_64.AppImage`) or re-run the install helper on the new file.
+
 #### uinput, the focus watcher, and autostart
 
 Two things the AppImage can't do by itself. `/dev/uinput` needs a udev rule (a root action), and the focus watcher is desktop-specific. The AppImage carries both — the rule and the GNOME/KWin sources sit under `usr/share/deckd/integration` — and a `deckd-install-system-integration.sh` is attached next to every release. Run it once, pointing at the AppImage: `pkexec` on a desktop gives the native password dialog, `sudo` is the headless/SSH fallback.
