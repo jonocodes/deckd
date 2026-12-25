@@ -89,13 +89,6 @@ class StateMessage(BaseModel):
     blanked: bool = False
 
 
-class BrightnessMessage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    type: Literal["brightness"]
-    value: int = Field(ge=0, le=255)
-
-
 class MediaStateMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -406,7 +399,7 @@ class PongMessage(BaseModel):
 
 
 ServerMessage = Annotated[
-    Union[DeckMessage, StateMessage, BrightnessMessage, WidgetUpdateMessage, WidgetStateMessage, MediaStateMessage, MediaErrorMessage, ActionErrorMessage, ChromeMediaMessage, EventMessage, MacroResultMessage, ConfirmRequestMessage, RunningWindowsMessage, HealthMessage, PongMessage, ErrorMessage],
+    Union[DeckMessage, StateMessage, WidgetUpdateMessage, WidgetStateMessage, MediaStateMessage, MediaErrorMessage, ActionErrorMessage, ChromeMediaMessage, EventMessage, MacroResultMessage, ConfirmRequestMessage, RunningWindowsMessage, HealthMessage, PongMessage, ErrorMessage],
     Field(discriminator="type"),
 ]
 

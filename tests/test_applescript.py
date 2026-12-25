@@ -84,8 +84,6 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> mac.PermissionLedger:
 
 def _ctx() -> ActionContext:
     return ActionContext(
-        send_deck=lambda: asyncio.sleep(0),
-        get_current_deck=lambda: None,  # type: ignore[arg-type,return-value]
         current_app="default",
     )
 

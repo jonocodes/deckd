@@ -117,8 +117,6 @@ def _ctx(bus_address: str) -> ActionContext:
     from dbus_fast.aio import MessageBus
 
     return ActionContext(
-        send_deck=lambda: asyncio.sleep(0),
-        get_current_deck=cast(Any, lambda: None),
         current_app="default",
         key_sink=None,
         dbus_bus_factory=cast(Any, lambda _bus_type: MessageBus(bus_address=bus_address)),
