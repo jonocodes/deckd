@@ -106,30 +106,44 @@ def primary_modifier() -> str:
     return "super" if sys.platform == "darwin" else "ctrl"
 
 
+def key_names() -> dict[str, list[str]]:
+    """For ``GET /keys``: one list for the editor and the parser, so they can't drift."""
+    return {"modifiers": ["primary", *MODIFIER_MAP], "keys": list(_SINGLE_KEY_MAP)}
+
+
+def _split_combo(key_string: str) -> tuple[list[int], list[str]]:
+    """Keycodes (main key last) and the tokens that matched nothing."""
+    tokens = [t.strip().lower() for t in key_string.split("+")]
+    *modifiers, main = tokens
+    keycodes: list[int] = []
+    unknown: list[str] = []
+    for mod in modifiers:
+        code = MODIFIER_MAP.get(primary_modifier() if mod == "primary" else mod)
+        if code is None:
+            unknown.append(mod)
+        else:
+            keycodes.append(code)
+    if main == "primary":
+        main = primary_modifier()
+    code = MODIFIER_MAP.get(main) or _SINGLE_KEY_MAP.get(main)
+    if code is None:
+        unknown.append(main)
+    else:
+        keycodes.append(code)
+    return keycodes, unknown
+
+
+def unknown_key_tokens(key_string: str) -> list[str]:
+    """A press drops these silently; the editor's "Try it" refuses them instead."""
+    return _split_combo(key_string)[1]
+
+
 def parse_key_combo(key_string: str) -> list[int]:
     """``"ctrl+t"`` -> evdev keycodes, main key last. Unknown tokens are
     logged and dropped."""
-    tokens = [t.strip().lower() for t in key_string.split("+")]
-    tokens = [primary_modifier() if t == "primary" else t for t in tokens]
-    if not tokens:
-        return []
-
-    *modifiers, main = tokens
-    keycodes: list[int] = []
-
-    for mod in modifiers:
-        code = MODIFIER_MAP.get(mod)
-        if code is not None:
-            keycodes.append(code)
-        else:
-            log.warning("[key parse] unknown modifier %r in %r", mod, key_string)
-
-    code = MODIFIER_MAP.get(main) or _SINGLE_KEY_MAP.get(main)
-    if code is not None:
-        keycodes.append(code)
-    else:
-        log.warning("[key parse] unknown key %r in %r", main, key_string)
-
+    keycodes, unknown = _split_combo(key_string)
+    for token in unknown:
+        log.warning("[key parse] unknown key %r in %r", token, key_string)
     return keycodes
 
 
