@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClientMessage, ServerActionError, ServerChromeMedia, ServerConfirmRequest, ServerDeck, ServerHealth, ServerMediaError, ServerMessage, ServerRunningWindows, ServerState, ServerWidgetUpdate, ServerWidgetState, MediaState } from "./protocol";
-import { wireDeckToServer, wireWindowsToServer } from "./protocol";
-
-type Status = "connecting" | "open" | "closed" | "unauthorized";
+import type { ClientMessage, ServerMessage } from "./protocol";
 
 const PASSWORD_KEY = "deckd.password";
 
@@ -44,22 +41,20 @@ function describeClose(code: number, reason: string): string {
   return `connection lost (code ${code})${suffix}`;
 }
 
+export type ConnectionStatus = "connecting" | "open" | "closed" | "unauthorized";
+
+/** ``onMessage`` gets every frame but the ``unauthorized`` rejection, which
+ * the hook handles itself. It's read through a ref, so a caller passing a
+ * fresh callback each render never forces a reconnect. */
 export function useDeckdSocket(
-  onDeck: (m: ServerDeck) => void,
-  onWidgetUpdate: (m: ServerWidgetUpdate) => void,
-  onMediaState: (m: MediaState) => void,
-  onChromeMedia?: (m: ServerChromeMedia) => void,
-  onConfirmRequest?: (m: ServerConfirmRequest) => void,
-  onRunningWindows?: (m: ServerRunningWindows) => void,
-  onSessionState?: (m: ServerState) => void,
-  onMediaError?: (m: ServerMediaError) => void,
-  onHealth?: (m: ServerHealth) => void,
-  onActionError?: (m: ServerActionError) => void,
-  options: { enabled?: boolean; onWidgetState?: (m: ServerWidgetState) => void } = {},
+  onMessage: (msg: ServerMessage) => void,
+  options: { enabled?: boolean } = {},
 ) {
-  const { enabled = true, onWidgetState } = options;
+  const { enabled = true } = options;
+  const onMessageRef = useRef(onMessage);
+  onMessageRef.current = onMessage;
   // Disabled reads as ``open`` so the indicator shows "live" against a fixture deck.
-  const [status, setStatus] = useState<Status>(enabled ? "connecting" : "open");
+  const [status, setStatus] = useState<ConnectionStatus>(enabled ? "connecting" : "open");
   const wsRef = useRef<WebSocket | null>(null);
   const backoffRef = useRef(500);
   // A ref, so a reconnect sends the latest password without re-subscribing consumers.
@@ -148,7 +143,7 @@ export function useDeckdSocket(
       ws.onopen = () => {
         // A healthy daemon sends no ``health`` frame on connect, so without this
         // an issue that cleared while we were away would leave a stale banner.
-        onHealth?.({ type: "health", issues: [] });
+        onMessageRef.current({ type: "health", issues: [] });
         setStatus("open");
         setRetrying(false);
         backoffRef.current = 500;
@@ -172,37 +167,13 @@ export function useDeckdSocket(
         pongDeadline = undefined;
         try {
           const msg = JSON.parse(ev.data) as ServerMessage;
-          if (msg.type === "deck") onDeck(wireDeckToServer(msg));
-          else if (msg.type === "widget_update") onWidgetUpdate(msg);
-          else if (msg.type === "widget_state" && onWidgetState) onWidgetState(msg);
-          else if (msg.type === "media_state") onMediaState(msg);
-          else if (msg.type === "chrome_media" && onChromeMedia) onChromeMedia(msg);
-          else if (msg.type === "confirm_request" && onConfirmRequest) onConfirmRequest(msg);
-          else if (msg.type === "running_windows" && onRunningWindows) {
-            const cast: ServerRunningWindows = { ...msg, windows: wireWindowsToServer(msg.windows) ?? [] };
-            onRunningWindows(cast);
-          }
-          else if (msg.type === "state" && onSessionState) {
-            onSessionState(msg);
-          }
-          else if (msg.type === "media_error" && onMediaError) {
-            onMediaError(msg);
-          }
-          else if (msg.type === "health" && onHealth) {
-            onHealth(msg);
-          }
-          else if (msg.type === "action_error" && onActionError) {
-            onActionError(msg);
-          }
-          else if (msg.type === "error" && msg.reason === "unauthorized") {
+          if (msg.type === "error" && msg.reason === "unauthorized") {
             unauthorizedRef.current = true;
             setStatus("unauthorized");
             ws.close();
+            return;
           }
-          else if (msg.type === "error" && msg.reason === "screen_locked") {
-            // We missed the lock transition. The connection itself is fine: don't close.
-            onSessionState?.({ type: "state", locked: true, blanked: false });
-          }
+          onMessageRef.current(msg);
         } catch {
           // ignore malformed
         }
@@ -252,7 +223,7 @@ export function useDeckdSocket(
       if (timer) window.clearTimeout(timer);
       wsRef.current?.close();
     };
-  }, [onDeck, onWidgetUpdate, onWidgetState, onMediaState, onChromeMedia, onConfirmRequest, onRunningWindows, onSessionState, onMediaError, onHealth, onActionError, enabled, gen]);
+  }, [enabled, gen]);
 
   const send = (msg: ClientMessage) => {
     const ws = wsRef.current;

@@ -1,4 +1,4 @@
-import type { MediaState, ServerDeck, ServerWidgetState } from "./protocol";
+import type { MediaState, ServerDeck, ServerMessage, ServerWidgetState, ServerWidgetUpdate } from "./protocol";
 
 /** ``?demo=<name>`` fixtures: the app renders one and skips the WebSocket, so it runs without a daemon. */
 
@@ -660,4 +660,25 @@ export function getDemoMediaStates(): MediaState[] {
     return SHOWCASE_MEDIA_STATES.filter((s) => s.id === SHOWCASE_PLAYER_ID).map((s) => ({ ...s, playing: true }));
   }
   return MPRIS_DEMO_STATES;
+}
+
+/** What a daemon would push for this ``?demo=`` page; empty outside demo mode. */
+export function getDemoMessages(): ServerMessage[] {
+  const deck = getDemoDeck();
+  if (!deck) return [];
+  const widgetState = getDemoWidgetState();
+  const meters: ServerWidgetUpdate[] = Object.entries(METER_DEMO_SEEDS).map(([source, seed]) => ({
+    type: "widget_update",
+    id: source,
+    source,
+    value: seed.value,
+    unit: seed.unit,
+  }));
+  return [
+    deck,
+    ...(widgetState ? [widgetState] : []),
+    ...MEDIA_DEMO_STATES,
+    ...getDemoMediaStates(),
+    ...meters,
+  ];
 }
