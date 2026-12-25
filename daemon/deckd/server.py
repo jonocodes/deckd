@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Sequence
 
 from aiohttp import WSMsgType, web
+from aiohttp.typedefs import Handler
 from pydantic import TypeAdapter, ValidationError
 
 from . import __version__
@@ -53,6 +54,7 @@ from .mpris import (
 )
 from .mpris_art import resolve_mpris_art_async
 from .player_raise import RaisePlan, plan_player_raise
+from .origin import is_same_origin, normalize_allowed_origins, parse_origin
 from .tasks import TaskSet
 from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, AppIconIndex, default_icon_index
 from .diagnostics import (
@@ -451,8 +453,11 @@ class Server:
         mpris_art_resolver: "Callable[[str | None], Awaitable[tuple[str, bytes] | None]] | None" = None,
         desktop_icons: AppIconIndex | None = None,
         app_state_source_factory: "Callable[[], ToggleSource] | None" = None,
+        allowed_origins: Sequence[str] = (),
     ) -> None:
         self.decks_dir = decks_dir
+        # Browser origins other than the daemon's own that may call it.
+        self.allowed_origins = normalize_allowed_origins(allowed_origins)
         # A ``None`` factory (tests, macOS, no dbus-fast) leaves every button static.
         self.app_state = AppStateWatcher(app_state_source_factory, self._on_app_faces)
         self.overlay_dir = overlay_dir
@@ -469,7 +474,7 @@ class Server:
         # First bind spec: what /diag reports before ``start()`` resolves the binds.
         self.host = self._bind_specs[0]
         self.port = port
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[self._origin_guard])
         self._mpris_art_resolver: Callable[[str | None], Awaitable[tuple[str, bytes] | None]] = (
             mpris_art_resolver or resolve_mpris_art_async
         )
@@ -1710,6 +1715,47 @@ class Server:
         log.info("session pinned to deck %s (demo, requested %r)", deck_id, name)
         return True
 
+    @web.middleware
+    async def _origin_guard(
+        self, request: web.Request, handler: Handler
+    ) -> web.StreamResponse:
+        """Refuse a request a page on another site sent through a visitor's
+        browser: without this, ``--no-auth`` would let any site write a deck
+        with a ``shell:`` button and press it over the WebSocket."""
+        raw = request.headers.get("Origin")
+        if raw is None or request.path == "/health":
+            return await handler(request)
+        origin = parse_origin(raw)
+        if origin is not None and origin in self.allowed_origins:
+            response = await handler(request)
+            if not response.prepared:  # a WebSocket has already sent its headers
+                response.headers["Access-Control-Allow-Origin"] = raw
+                response.headers.add("Vary", "Origin")
+            return response
+        if origin is not None and is_same_origin(origin, request.headers):
+            return await handler(request)
+        log.warning(
+            "refused %s %s from origin %r (host %r)",
+            request.method, request.path, raw, request.headers.get("Host"),
+        )
+        return web.json_response(
+            {
+                "ok": False,
+                "error": f"cross-origin request refused; to allow it, start deckd with --allow-origin {raw}",
+            },
+            status=403,
+        )
+
+    @staticmethod
+    def _require_json(req: web.Request) -> web.Response | None:
+        """``415`` unless the body is declared JSON. A cross-site form or
+        ``text/plain`` fetch is a "simple request" that skips CORS preflight."""
+        if req.content_type == "application/json":
+            return None
+        return web.json_response(
+            {"ok": False, "error": "Content-Type must be application/json"}, status=415
+        )
+
     def _setup_routes(self) -> None:
         self.app.router.add_get("/ws", self._ws_handler)
         self.app.router.add_get("/health", self._health)
@@ -1743,7 +1789,8 @@ class Server:
     async def _health(self, _req: web.Request) -> web.Response:
         # Left open when auth is on: the Settings panel fetches it before the
         # password is entered, and it neither mutates state nor injects input.
-        # Cross-origin on the Vite dev path, hence the allow-origin header.
+        # The one route readable from any origin: a client built with an
+        # off-origin ``VITE_DECKD_WS`` probes it before connecting.
         from .bind import url_for as _bind_url_for
 
         binds = self._resolved_binds()
@@ -1763,8 +1810,7 @@ class Server:
             "addresses": [f"{_url_host_for_log(b)}:{port}" for b in binds],
             "url": _bind_url_for(binds, port),
         }
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"},
-        )
+        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
 
     async def _diag(self, req: web.Request) -> web.Response:
         # Unauthenticated like /health (no secrets) and deliberately uncached,
@@ -1774,7 +1820,7 @@ class Server:
         body = await build_diag_snapshot(
             server=self, started_at=self._started_at, bound_port=bound_port
         )
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     def _bound_port(self, req: web.Request | None = None) -> int:
         """The actually-listening port, which differs from ``self.port`` under
@@ -1832,7 +1878,7 @@ class Server:
         if not full and candidate is not None:
             self._record_http_auth_failure(req)
         body = build_decks_snapshot(self.decks, full=full)
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _actions_recent(self, req: web.Request) -> web.Response:
         # Entries never carry command text: a ``type:`` action could leak
@@ -1843,21 +1889,16 @@ class Server:
             limit = 64
         records = self.recent_actions.snapshot(limit)
         body = {"ok": True, "events": [r.to_wire() for r in records]}
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _metrics(self, _req: web.Request) -> web.Response:
         self.metrics.sessions_active = len(self._sessions)
         body = self.metrics.render()
-        return web.Response(
-            text=body,
-            content_type="text/plain",
-            charset="utf-8",
-            headers={"Access-Control-Allow-Origin": "*"},
-        )
+        return web.Response(text=body, content_type="text/plain", charset="utf-8")
 
     async def _mpris_players(self, _req: web.Request) -> web.Response:
         body = await build_mpris_players_snapshot(self.mpris, raise_via=self._mpris_raise_via)
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _mpris_raise_via(self, row_id: str) -> str | None:
         """How ``raise`` would bring the row's player forward now
@@ -1872,13 +1913,15 @@ class Server:
             limit = 64
         records = self.mpris_events.snapshot(limit)
         body = {"ok": True, "events": [r.to_wire() for r in records]}
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _mpris_command(self, req: web.Request) -> web.Response:
         # Only the protocol's validated command set is accepted, so a caller
         # can't invoke an arbitrary D-Bus method.
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if (refused := self._require_json(req)) is not None:
+            return refused
         if self.mpris is None:
             return web.json_response({"ok": False, "error": "no MPRIS backend"}, status=503)
         row_id = req.match_info["row_id"]
@@ -1995,7 +2038,7 @@ class Server:
         # a real host — so keep it off the event loop.
         apps = await asyncio.to_thread(self.desktop_icons.apps)
         body = {"ok": True, "apps": [{"id": a.id, "name": a.name} for a in apps]}
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _desktop_app_icon(self, req: web.Request) -> web.Response:
         # The id is only ever a key into the resolver's index; an unknown or
@@ -2063,6 +2106,8 @@ class Server:
         """
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if (refused := self._require_json(req)) is not None:
+            return refused
         try:
             snapshot = await req.json()
         except Exception:
@@ -2216,6 +2261,8 @@ class Server:
         """
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if (refused := self._require_json(req)) is not None:
+            return refused
         deck_id = req.match_info["deck_id"]
         path = self.decks.source_path(deck_id)
         if path is None:

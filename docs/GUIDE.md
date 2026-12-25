@@ -523,7 +523,7 @@ Treat the password like an SSH key to your user account. A `confirm: true` promp
 
 **The password does not encrypt anything.** The daemon speaks plain HTTP and `ws://`. On a LAN, the password (in the WebSocket `hello` frame, or the `X-Deckd-Password` header) and everything you send — including text typed in [manual control mode](#manual-control-mode) — cross the network in cleartext. Whoever can read that traffic can read your input and reuse the password: on WPA2-Personal Wi-Fi, anyone who knows the Wi-Fi password; on open Wi-Fi, anyone nearby; and on any network, an attacker who can redirect traffic (ARP spoofing).
 
-**A few read-only endpoints answer without the password:** `/health`, `/diag`, `/metrics`, `/actions/recent`, `/mpris/players`, `GET /decks` (summary only), the album-art proxies, and `source: desktop` app icons (`/desktop-apps/<id>/icon`; the app *list* needs the password). They never carry the password or action payloads (no shell strings, no typed text), but they do reveal the host's identity, the focused app **including its window title**, and what's playing, to anyone who can reach the port.
+**A few read-only endpoints answer without the password:** `/health`, `/diag`, `/metrics`, `/actions/recent`, `/mpris/players`, `GET /decks` (summary only), the album-art proxies, and `source: desktop` app icons (`/desktop-apps/<id>/icon`; the app *list* needs the password). They never carry the password or action payloads (no shell strings, no typed text), but they do reveal the host's identity, the focused app **including its window title**, and what's playing, to anyone who can reach the port. Web pages on other sites can't read them through your browser; see [Cross-site requests](#cross-site-requests).
 
 ### The password
 
@@ -534,6 +534,15 @@ Every client authenticates with one shared password, on by default. There is **n
 - **On the phone.** A client without the right password lands on a password screen; once entered, the browser remembers it (per origin, so `localhost:5173` and `<host>.ts.net:5173` each ask once). There's no QR code, token file, or URL parameter.
 - **`deckctl`** doesn't read the file: pass `--password` or set `DECKD_PASSWORD`.
 - **Rotation:** edit the file and restart the daemon.
+
+### Cross-site requests
+
+A web page you visit can make your browser send requests to `localhost` or your LAN. So the daemon refuses any browser request whose `Origin` isn't its own: the page can't open the WebSocket, read the open endpoints, or reach the write API. Without that, a page could, under `--no-auth`, write a deck with a `shell` button and press it. Writes must also be `Content-Type: application/json`, which a plain HTML form can't send.
+
+- **Same origin** means the `Origin` matches the `Host` the request was sent to, so the built client, the Vite dev proxy, and `tailscale serve` all qualify. A TLS proxy that rewrites `Host` must pass the original in `X-Forwarded-Host`.
+- **No `Origin` at all** (`deckctl`, `curl`, scripts) is allowed; the password still applies.
+- **`/health`** stays readable from any origin.
+- A client served from somewhere else (built with `VITE_DECKD_WS`) needs `--allow-origin <its origin>`, for example `--allow-origin http://192.168.1.5:5173`.
 
 ### Bind scope
 

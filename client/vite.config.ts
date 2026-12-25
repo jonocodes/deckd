@@ -34,29 +34,18 @@ export default defineConfig({
     allowedHosts: true, // ["lute", "*", ".ts.net"],
     ...(https ? { https } : {}),
     // Same-origin proxy so the client never has to know the daemon's URL:
-    // /ws, /health, /reload all appear at the Vite origin and are forwarded
-    // to the local daemon.
+    // the daemon's routes all appear at the Vite origin and are forwarded to
+    // the local daemon. ``changeOrigin: false`` (Vite defaults a string target
+    // to ``true``) keeps the browser's Host header, and the browser's Origin is
+    // passed through untouched: the daemon refuses a browser request whose
+    // Origin doesn't match the Host it was sent to.
     proxy: {
-      "/ws": {
-        target: daemonUpstream.replace(/^http/, "ws"),
-        ws: true,
-        rewriteWsOrigin: true,
-      },
-      "/health": daemonUpstream,
-      "/reload": daemonUpstream,
-      "/media": daemonUpstream,
-      "/decks": daemonUpstream,
-      "/diag": daemonUpstream,
-      "/actions": daemonUpstream,
-      // The MPRIS album-art proxy mirrors ``/media/<id>/art``'s
-      // rationale (issue #57): an ``<img>`` tag can't carry the
-      // password header, art is low-value, and the URL the proxy
-      // serves is the row's current ``Metadata.mpris:artUrl`` —
-      // never a client-supplied path.
-      "/mpris": daemonUpstream,
-      // ``source: desktop`` app icons + the picker's installed-app list
-      // (issue #187).
-      "/desktop-apps": daemonUpstream,
+      "/ws": { target: daemonUpstream.replace(/^http/, "ws"), ws: true, changeOrigin: false },
+      ...Object.fromEntries(
+        ["/health", "/reload", "/media", "/decks", "/diag", "/actions", "/mpris", "/desktop-apps"].map(
+          (route) => [route, { target: daemonUpstream, changeOrigin: false }],
+        ),
+      ),
     },
   },
   build: {
