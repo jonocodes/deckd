@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v7
@@ -22,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
 
       - uses: astral-sh/setup-uv@v10
 
@@ -32,6 +35,12 @@ jobs:
         run: |
           scripts/sync_python.sh dev uinput dbus
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # The repo-policy tests take a second and are the most common failure,
+      # so they run before the minute of installs and pytest. pytest repeats
+      # them, so the ladder below stays a superset.
+      - name: Repo-policy checks (comments, docs drift, ladder parity, protocol drift)
+        run: pytest -q tests/test_comment_policy.py tests/test_docs_drift.py tests/test_ci_ladder_parity.py tests/test_protocol_ts_drift.py
 
       # `npm ci` so the runner installs the exact lockfile versions.
       - name: Install client deps
@@ -62,6 +71,11 @@ jobs:
         run: npm run test:unit
         working-directory: client
 
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('client/package-lock.json') }}
+
       # Playwright serves client/dist, so build before e2e.
       - name: "[6/8] playwright e2e (client end-to-end)"
         run: |
@@ -84,6 +98,7 @@ jobs:
   # Mirrors `just nix-check`; see nix/tests/.
   nix:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v7
@@ -98,6 +113,7 @@ jobs:
   # users actually get.
   test-py312:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v7
