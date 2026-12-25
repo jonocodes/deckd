@@ -13,6 +13,7 @@ from aiohttp import web
 
 from . import __version__
 from .auth import PasswordError, default_password_path, load_or_create_password
+from .decks import DeckLoadError
 from .input import (
     KeySink,
     LoggingKeySink,
@@ -339,6 +340,9 @@ def main() -> None:
     except PasswordError as exc:
         logging.getLogger("deckd").error("%s", exc)
         raise SystemExit(2) from None
+    except DeckLoadError as exc:
+        logging.getLogger("deckd").error("%s", exc)
+        raise SystemExit(1) from None
     try:
         asyncio.run(serve(server))
     except PortInUseError as exc:

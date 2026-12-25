@@ -198,7 +198,7 @@ def test_load_decks_tolerates_non_yaml_files(tmp_path: Path) -> None:
 
 
 def test_load_decks_missing_directory_raises(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
+    with pytest.raises(DeckLoadError):
         load_decks(tmp_path / "nope")
 
 
@@ -542,7 +542,7 @@ widgets:
     kind: button
 """
     _write(tmp_path, "firefox.yaml", body)
-    with pytest.raises(SystemExit):
+    with pytest.raises(DeckLoadError):
         load_decks(tmp_path)
 
 
@@ -556,7 +556,7 @@ widgets:
     kind: button
 """
     _write(tmp_path, "default.yaml", body)
-    with pytest.raises(SystemExit):
+    with pytest.raises(DeckLoadError):
         load_decks(tmp_path)
 
 
@@ -586,7 +586,7 @@ widgets:
       terminal: "tilix"
 """
     _write(tmp_path, "default.yaml", body)
-    with pytest.raises(SystemExit) as exc:
+    with pytest.raises(DeckLoadError) as exc:
         load_decks(tmp_path)
     msg = str(exc.value)
     assert "terminal: true" in msg
@@ -937,7 +937,7 @@ widgets:
       url: "ftp://example.com"
 """
     _write(tmp_path, "default.yaml", body)
-    with pytest.raises(SystemExit):
+    with pytest.raises(DeckLoadError):
         load_decks(tmp_path)
 
 
@@ -1022,5 +1022,42 @@ widgets:
       text: ""
 """
     _write(tmp_path, "default.yaml", body)
-    with pytest.raises(SystemExit):
+    with pytest.raises(DeckLoadError):
         load_decks(tmp_path)
+
+
+def test_deck_load_error_is_an_ordinary_exception() -> None:
+    """A ``SystemExit`` raised inside a task or request handler would stop the event loop."""
+    assert issubclass(DeckLoadError, Exception)
+    assert not issubclass(DeckLoadError, SystemExit)
+
+
+def test_missing_decks_dir_is_a_deck_load_error(tmp_path: Path) -> None:
+    with pytest.raises(DeckLoadError, match="decks directory not found"):
+        load_decks(tmp_path / "nope")
+
+
+@pytest.mark.parametrize("broken", ["missing-dir", "invalid-yaml"])
+def test_cli_reports_a_deck_load_error_and_exits_1(tmp_path: Path, broken: str) -> None:
+    import os
+    import subprocess
+    import sys
+
+    decks = tmp_path / "decks"
+    if broken == "invalid-yaml":
+        decks.mkdir()
+        (decks / "default.yaml").write_text("match: [default]\nwidgets:\n  - kind: nonsense\n")
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(__file__).parent.parent / "daemon"),
+        "DECKD_FAKE_INPUT": "1",
+    }
+    proc = subprocess.run(
+        [sys.executable, "-m", "deckd", "--decks-dir", str(decks), "--no-auth",
+         "--no-focus", "--no-overlay", "--port", "0"],
+        capture_output=True, text=True, env=env, timeout=60,
+    )
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+    expected = "decks directory not found" if broken == "missing-dir" else "invalid deck YAML"
+    assert expected in proc.stderr

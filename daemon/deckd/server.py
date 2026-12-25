@@ -607,17 +607,10 @@ class Server:
         try:
             new_store = load_decks(self.decks_dir, self.overlay_dir)
         except DeckLoadError as exc:
+            # A non-file failure (e.g. the decks dir vanished) has no deck/widget to name.
             self._current_error = exc.message
             self._current_error_deck = exc.deck
             self._current_error_widget = exc.widget
-            self.metrics.deck_error_total += 1
-            log.error("deck reload failed (keeping last-good): %s", exc)
-            return
-        except SystemExit as exc:
-            # A non-file failure (e.g. the decks dir vanished) has no deck/widget to name.
-            self._current_error = str(exc)
-            self._current_error_deck = None
-            self._current_error_widget = None
             self.metrics.deck_error_total += 1
             log.error("deck reload failed (keeping last-good): %s", exc)
             return
@@ -2240,7 +2233,7 @@ class Server:
         try:
             reconcile_and_write_deck(path, snapshot)
             canonical = load_deck(path)
-        except SystemExit as exc:
+        except DeckLoadError as exc:
             log.error("deck write/re-read failed for %s: %s", path, exc)
             return web.json_response(
                 {"ok": False, "error": f"deck write failed: {exc}"}, status=500
