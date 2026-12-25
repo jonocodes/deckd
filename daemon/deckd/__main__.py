@@ -13,6 +13,7 @@ from aiohttp import web
 
 from . import __version__
 from .auth import PasswordError, default_password_path, load_or_create_password
+from .decks import DeckLoadError
 from .input import (
     KeySink,
     LoggingKeySink,
@@ -24,6 +25,7 @@ from .input import (
 from .logging_setup import setup_logging
 from .platform import default_backend, default_sensor_manager
 from .media import MediaManager
+from .origin import normalize_allowed_origins
 from .server import PortInUseError, Server
 
 
@@ -164,6 +166,17 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--allow-origin",
+        action="append",
+        default=None,
+        metavar="ORIGIN",
+        help=(
+            "Also accept browser requests from this origin (scheme://host[:port]). "
+            "Repeatable. The daemon's own origin is always allowed; use this for "
+            "a client served from somewhere else, e.g. built with VITE_DECKD_WS."
+        ),
+    )
+    parser.add_argument(
         "--no-auth",
         action="store_true",
         help="Disable password auth entirely (all connections allowed)",
@@ -202,6 +215,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     if not 0 <= args.scroll_momentum_friction < 1:
         parser.error("--scroll-momentum-friction must be >= 0 and < 1")
+    try:
+        normalize_allowed_origins(args.allow_origin or [])
+    except ValueError as exc:
+        parser.error(str(exc))
     return args
 
 
@@ -305,6 +322,7 @@ def build_server(args: argparse.Namespace) -> Server:
         sensor_manager=default_sensor_manager(),
         media_manager=MediaManager(),
         app_state_source_factory=app_state_source_factory,
+        allowed_origins=args.allow_origin or (),
     )
 
     if args.client_dist is not None:
@@ -339,6 +357,9 @@ def main() -> None:
     except PasswordError as exc:
         logging.getLogger("deckd").error("%s", exc)
         raise SystemExit(2) from None
+    except DeckLoadError as exc:
+        logging.getLogger("deckd").error("%s", exc)
+        raise SystemExit(1) from None
     try:
         asyncio.run(serve(server))
     except PortInUseError as exc:

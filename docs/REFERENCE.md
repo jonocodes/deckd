@@ -14,6 +14,7 @@ Most `deckd` flags explain themselves in `--help`. A few have consequences beyon
 
 - `--bind` defaults to localhost only; anything wider exposes remote control of your desktop. Read the [Security model](GUIDE.md#security-model) first.
 - `--no-auth` turns off the password entirely. Fine on loopback for development, never with a LAN bind.
+- `--allow-origin` lets a browser page served from another origin call the daemon. Browser requests from any origin but the daemon's own are refused otherwise; see [Cross-site requests](GUIDE.md#cross-site-requests).
 - `--allow-while-locked` lifts the lock gate: by default, while the desktop session is locked the daemon refuses presses, typing, trackpad and scroll input, and window raising, and the phone shows the lock screen.
 - `--no-focus` serves only the default deck, with no platform backend at all. Tests use it so the daemon doesn't follow the developer's real desktop; it also means no permission health banner.
 - `--client-dist` serves a built client at `/`. Without it the daemon serves only the API and WebSocket, and you use the Vite dev server.
@@ -52,7 +53,7 @@ Most `deckd` flags explain themselves in `--help`. A few have consequences beyon
 
 | Variable | Purpose |
 |---|---|
-| `VITE_DECKD_WS` | Build-time override for the WebSocket URL the client connects to. Rarely needed: by default the client talks to the origin it was loaded from. |
+| `VITE_DECKD_WS` | Build-time override for the WebSocket URL the client connects to. Rarely needed: by default the client talks to the origin it was loaded from. An off-origin daemon must be started with `--allow-origin <client origin>`. |
 | `VITE_BASE_PATH` | Base URL when deploying the client under a sub-path (GitHub Pages). |
 | `DECKD_UPSTREAM` | Daemon origin the Vite dev server proxies to (default `http://127.0.0.1:8865`). |
 

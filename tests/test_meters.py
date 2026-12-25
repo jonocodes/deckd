@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestServer
 from pydantic import ValidationError
 
 from conftest import DECKS_DIR, ServerHandle, make_test_server
+from deckd.decks import DeckLoadError
 from deckd.platform import SensorManager, SensorReading, SensorSource
 from deckd.protocol import WidgetUpdateMessage
 
@@ -90,7 +91,7 @@ widgets:
     p = Path("/tmp/_meter_deck_bad.yaml")
     p.write_text(yaml)
     try:
-        with pytest.raises(SystemExit):
+        with pytest.raises(DeckLoadError):
             load_deck(p)
     finally:
         p.unlink()
@@ -112,7 +113,7 @@ widgets:
     p = Path("/tmp/_meter_deck_bad2.yaml")
     p.write_text(yaml)
     try:
-        with pytest.raises(SystemExit):
+        with pytest.raises(DeckLoadError):
             load_deck(p)
     finally:
         p.unlink()
@@ -261,7 +262,7 @@ widgets:
     kind: stats
 """
     )
-    with pytest.raises(SystemExit):
+    with pytest.raises(DeckLoadError):
         load_decks(tmp_path)
 
 

@@ -420,3 +420,54 @@ widgets:
     finally:
         await ts.close()
         await server.scroll.close()
+
+
+async def test_confirm_after_screen_locks_is_refused(monkeypatch, tmp_path: Path) -> None:
+    """The lock gate is checked when the confirmed action would run, not
+    only at the original press: the screen can lock inside the confirm window."""
+    ts, server, called = await _boot(monkeypatch, tmp_path)
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{ts.port}/ws") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=2)
+            await _enable_events(ws)
+            await ws.send(json.dumps({"type": "press", "id": "rm-all"}))
+            req = await _read_until(ws, lambda m: bool(_confirm_request_for(m, "rm-all")))
+            server._session_locked = True
+            await ws.send(json.dumps(
+                {"type": "confirm_response", "confirm_id": req["confirm_id"], "decision": "confirm"}
+            ))
+            reply = await _read_until(ws, lambda m: m.get("type") == "error")
+            assert reply["reason"] == "screen_locked"
+            event = await _read_until(
+                ws, lambda m: m.get("type") == "event" and m.get("name") == "confirm"
+                and m["data"].get("outcome") != "requested",
+            )
+            assert event["data"]["outcome"] == "lock_dropped"
+            await asyncio.sleep(0.05)
+            assert called == []
+            assert any(
+                r.widget_id == "rm-all" and r.outcome == "lock_dropped"
+                for r in server.recent_actions.snapshot()
+            )
+    finally:
+        await ts.close()
+        await server.scroll.close()
+
+
+async def test_confirm_with_allow_while_locked_still_runs(monkeypatch, tmp_path: Path) -> None:
+    ts, server, called = await _boot(monkeypatch, tmp_path)
+    server._allow_while_locked = True
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{ts.port}/ws") as ws:
+            await asyncio.wait_for(ws.recv(), timeout=2)
+            await ws.send(json.dumps({"type": "press", "id": "rm-all"}))
+            req = await _read_until(ws, lambda m: bool(_confirm_request_for(m, "rm-all")))
+            server._session_locked = True
+            await ws.send(json.dumps(
+                {"type": "confirm_response", "confirm_id": req["confirm_id"], "decision": "confirm"}
+            ))
+            await asyncio.sleep(0.1)
+            assert called == [("shell", "rm -rf /")]
+    finally:
+        await ts.close()
+        await server.scroll.close()

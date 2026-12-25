@@ -397,7 +397,7 @@ def identity_matches(tokens: Iterable[str], identities: Iterable[str | None]) ->
     return False
 
 
-class DeckLoadError(SystemExit):
+class DeckLoadError(Exception):
     """``str(exc)`` is the raw pydantic dump; ``deck`` / ``widget`` are
     best-effort human names so the client needn't parse it."""
 
@@ -610,7 +610,7 @@ def load_decks(
     ``x.yaml`` and ``x.yml`` in one directory would share an id; the second is
     skipped."""
     if not decks_dir.is_dir():
-        raise SystemExit(f"decks directory not found: {decks_dir}")
+        raise DeckLoadError(f"decks directory not found: {decks_dir}")
 
     decks: list[Deck] = []
     source_paths: dict[str, Path] = {}

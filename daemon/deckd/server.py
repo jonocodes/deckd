@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import errno
 import hmac
-import json
 import logging
 import secrets
 import socket
@@ -15,7 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Sequence
 
 from aiohttp import WSMsgType, web
-from pydantic import ValidationError
+from aiohttp.typedefs import Handler
+from pydantic import TypeAdapter, ValidationError
 
 from . import __version__
 from . import protocol as p
@@ -54,6 +54,8 @@ from .mpris import (
 )
 from .mpris_art import resolve_mpris_art_async
 from .player_raise import RaisePlan, plan_player_raise
+from .origin import is_same_origin, normalize_allowed_origins, parse_origin
+from .tasks import TaskSet
 from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, AppIconIndex, default_icon_index
 from .diagnostics import (
     ActionRecord,
@@ -114,6 +116,22 @@ def _validation_failed(exc: ValidationError) -> web.Response:
     return web.json_response(
         {"ok": False, "error": "validation failed", "details": details}, status=400
     )
+
+
+_CLIENT_MESSAGES: TypeAdapter[p.ClientMessage] = TypeAdapter(p.ClientMessage)
+
+# Bounds the ``error`` frame a hostile or very wrong message can provoke.
+_BAD_MESSAGE_DETAIL_MAX = 500
+
+
+def _bad_message_detail(exc: ValidationError) -> str:
+    """Where and why a frame failed validation; Pydantic's ``input`` is left out
+    so a rejected ``type`` frame never echoes its text."""
+    parts = [
+        f"{'.'.join(str(part) for part in err['loc']) or 'message'}: {err['msg']}"
+        for err in exc.errors()
+    ]
+    return "; ".join(parts)[:_BAD_MESSAGE_DETAIL_MAX]
 
 
 def _derivation_failed(loc: list[str | int], msg: str) -> web.Response:
@@ -435,8 +453,11 @@ class Server:
         mpris_art_resolver: "Callable[[str | None], Awaitable[tuple[str, bytes] | None]] | None" = None,
         desktop_icons: AppIconIndex | None = None,
         app_state_source_factory: "Callable[[], ToggleSource] | None" = None,
+        allowed_origins: Sequence[str] = (),
     ) -> None:
         self.decks_dir = decks_dir
+        # Browser origins other than the daemon's own that may call it.
+        self.allowed_origins = normalize_allowed_origins(allowed_origins)
         # A ``None`` factory (tests, macOS, no dbus-fast) leaves every button static.
         self.app_state = AppStateWatcher(app_state_source_factory, self._on_app_faces)
         self.overlay_dir = overlay_dir
@@ -453,7 +474,7 @@ class Server:
         # First bind spec: what /diag reports before ``start()`` resolves the binds.
         self.host = self._bind_specs[0]
         self.port = port
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[self._origin_guard])
         self._mpris_art_resolver: Callable[[str | None], Awaitable[tuple[str, bytes] | None]] = (
             mpris_art_resolver or resolve_mpris_art_async
         )
@@ -535,8 +556,7 @@ class Server:
         self._session_state_task: asyncio.Task[None] | None = None
         self._health_task: asyncio.Task[None] | None = None
         self._health_issues: list[p.HealthIssue] = []
-        # Held so the loop doesn't garbage-collect them mid-flight.
-        self._health_refreshes: set[asyncio.Task[None]] = set()
+        self._tasks = TaskSet(log)
         # Start on "nothing wrong", which is also what a backend without lock
         # detection reports forever.
         self._session_locked = False
@@ -592,17 +612,10 @@ class Server:
         try:
             new_store = load_decks(self.decks_dir, self.overlay_dir)
         except DeckLoadError as exc:
+            # A non-file failure (e.g. the decks dir vanished) has no deck/widget to name.
             self._current_error = exc.message
             self._current_error_deck = exc.deck
             self._current_error_widget = exc.widget
-            self.metrics.deck_error_total += 1
-            log.error("deck reload failed (keeping last-good): %s", exc)
-            return
-        except SystemExit as exc:
-            # A non-file failure (e.g. the decks dir vanished) has no deck/widget to name.
-            self._current_error = str(exc)
-            self._current_error_deck = None
-            self._current_error_widget = None
             self.metrics.deck_error_total += 1
             log.error("deck reload failed (keeping last-good): %s", exc)
             return
@@ -625,7 +638,7 @@ class Server:
             self.decks_dir,
             f" + {self.overlay_dir}" if self.overlay_dir else "",
         )
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="deck_reload",
@@ -689,7 +702,7 @@ class Server:
         self._sync_sensor_subscriptions()
         self._sync_media_subscriptions()
         await self._push_to_all()
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="focus_change",
@@ -786,7 +799,7 @@ class Server:
             if list(self._last_running_windows) == list(snapshot):
                 return
         self._last_running_windows = list(snapshot)
-        asyncio.create_task(self._broadcast_running_windows(snapshot))
+        self._tasks.spawn(self._broadcast_running_windows(snapshot))
 
     def _running_windows_message(
         self, snapshot: Sequence["WindowInfo"]
@@ -870,7 +883,7 @@ class Server:
         except Exception as exc:  # diagnostics must never gate the state push
             log.debug("session_state event emit failed: %s", exc)
         # Broadcast is a task: one slow client can't stall the watcher.
-        asyncio.create_task(
+        self._tasks.spawn(
             self._broadcast_message(p.StateMessage(type="state", locked=locked, blanked=blanked))
         )
 
@@ -1050,9 +1063,7 @@ class Server:
                 return
             await self._on_health_issues(issues)
 
-        task = asyncio.create_task(once())
-        self._health_refreshes.add(task)
-        task.add_done_callback(self._health_refreshes.discard)
+        self._tasks.spawn(once())
 
     async def _on_health_issues(self, issues: "list[p.HealthIssue]") -> None:
         """Record the latest list and broadcast it, only when it changed."""
@@ -1077,7 +1088,7 @@ class Server:
         except Exception as exc:  # diagnostics must never gate the push
             log.debug("health_issues event emit failed: %s", exc)
         # A task, so one slow client can't stall the poller.
-        asyncio.create_task(
+        self._tasks.spawn(
             self._broadcast_message(p.HealthMessage(type="health", issues=issues))
         )
 
@@ -1197,28 +1208,57 @@ class Server:
         # A deck that comes back on screen gets its current values from
         # :meth:`send_meter_snapshot`, so this cache never needs pruning.
         last_pushed: dict[tuple[str, str, str], tuple[float, bool, str]] = {}
+
+        async def tick() -> None:
+            # Snapshot: a deck change can drop a source mid-iteration.
+            for name in list(self._subscribed_sources):
+                reading = manager.latest(name)
+                if reading is None:
+                    continue
+                payload = (reading.value, reading.stale, reading.unit)
+                for deck in self._on_screen_meter_decks():
+                    for widget in self._meters_for_source(deck, name):
+                        key = (name, deck.id, widget.id)
+                        if last_pushed.get(key) == payload:
+                            continue
+                        # Cache only once delivered: a tick before any
+                        # viewer would otherwise mark the value pushed,
+                        # leaving the meter empty until it changes.
+                        if not await self._broadcast_widget_update(
+                            deck.id, widget, reading
+                        ):
+                            continue
+                        last_pushed[key] = payload
+
+        await self._run_pump("sensor pump", tick, self.SENSOR_PUMP_INTERVAL_S)
+
+    SENSOR_PUMP_INTERVAL_S = 0.1
+    MEDIA_PUMP_INTERVAL_S = 1.0
+    PUMP_MAX_BACKOFF_S = 30.0
+
+    async def _run_pump(
+        self, name: str, tick: Callable[[], Awaitable[None]], interval_s: float
+    ) -> None:
+        """Run ``tick`` every ``interval_s`` until cancelled. A failing tick is
+        logged once and retried with exponential backoff, so one bad reading
+        or bus hiccup can't stop live updates for the rest of the session."""
+        failures = 0
         try:
             while True:
-                # Snapshot: a deck change can drop a source mid-iteration.
-                for name in list(self._subscribed_sources):
-                    reading = manager.latest(name)
-                    if reading is None:
-                        continue
-                    payload = (reading.value, reading.stale, reading.unit)
-                    for deck in self._on_screen_meter_decks():
-                        for widget in self._meters_for_source(deck, name):
-                            key = (name, deck.id, widget.id)
-                            if last_pushed.get(key) == payload:
-                                continue
-                            # Cache only once delivered: a tick before any
-                            # viewer would otherwise mark the value pushed,
-                            # leaving the meter empty until it changes.
-                            if not await self._broadcast_widget_update(
-                                deck.id, widget, reading
-                            ):
-                                continue
-                            last_pushed[key] = payload
-                await asyncio.sleep(0.1)
+                try:
+                    await tick()
+                except Exception:
+                    failures += 1
+                    if failures == 1:
+                        log.exception("%s tick failed; retrying with backoff", name)
+                    await asyncio.sleep(
+                        min(interval_s * 2**failures, self.PUMP_MAX_BACKOFF_S)
+                    )
+                    continue
+                if failures:
+                    log.info("%s recovered after %d failed ticks", name, failures)
+                    failures = 0
+                await asyncio.sleep(interval_s)
         except asyncio.CancelledError:
             return
 
@@ -1343,40 +1383,40 @@ class Server:
         # A row that leaves the bus gets one ``available: false`` tombstone
         # so clients drop it instead of keeping the dead row forever.
         mpris_rows: set[str] = set()
-        try:
-            while True:
-                if self.media is not None:
-                    for widget in self._media_widgets():
-                        config = widget.media_http
-                        if config is None:
-                            continue
-                        state = await self.media.read(
-                            widget.id,
-                            host=config.host,
-                            port=config.port,
-                            password_ref=config.password_ref,
-                        )
-                        if last.get(widget.id) == state:
-                            continue
-                        if await self._broadcast_media_state(widget.id, state, widget.art_source or ["vlc"]):
-                            last[widget.id] = state
-                if self.mpris is not None and self._has_nowplaying():
-                    row_ids = self.mpris.row_ids()
-                    for row_id in row_ids:
-                        state = await self._mpris_row_state(row_id)
-                        if state is None or last.get(f"mpris.{row_id}") == state:
-                            continue
-                        if await self._broadcast_media_state(f"mpris.{row_id}", state, []):
-                            last[f"mpris.{row_id}"] = state
-                    for gone in mpris_rows.difference(row_ids):
-                        last.pop(f"mpris.{gone}", None)
-                        await self._broadcast_media_state(
-                            f"mpris.{gone}", MPRIS_ROW_GONE, []
-                        )
-                    mpris_rows = set(row_ids)
-                await asyncio.sleep(1.0)
-        except asyncio.CancelledError:
-            return
+
+        async def tick() -> None:
+            nonlocal mpris_rows
+            if self.media is not None:
+                for widget in self._media_widgets():
+                    config = widget.media_http
+                    if config is None:
+                        continue
+                    state = await self.media.read(
+                        widget.id,
+                        host=config.host,
+                        port=config.port,
+                        password_ref=config.password_ref,
+                    )
+                    if last.get(widget.id) == state:
+                        continue
+                    if await self._broadcast_media_state(widget.id, state, widget.art_source or ["vlc"]):
+                        last[widget.id] = state
+            if self.mpris is not None and self._has_nowplaying():
+                row_ids = self.mpris.row_ids()
+                for row_id in row_ids:
+                    state = await self._mpris_row_state(row_id)
+                    if state is None or last.get(f"mpris.{row_id}") == state:
+                        continue
+                    if await self._broadcast_media_state(f"mpris.{row_id}", state, []):
+                        last[f"mpris.{row_id}"] = state
+                for gone in mpris_rows.difference(row_ids):
+                    last.pop(f"mpris.{gone}", None)
+                    await self._broadcast_media_state(
+                        f"mpris.{gone}", MPRIS_ROW_GONE, []
+                    )
+                mpris_rows = set(row_ids)
+
+        await self._run_pump("media pump", tick, self.MEDIA_PUMP_INTERVAL_S)
 
     def _raisable_windows(self) -> "list[WindowInfo] | None":
         """The windows snapshot when the backend can raise windows; ``None`` (X11,
@@ -1492,7 +1532,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        asyncio.create_task(self._broadcast_chrome_media(state))
+        self._tasks.spawn(self._broadcast_chrome_media(state))
 
     def _on_mpris_diagnostic_event(
         self, kind: str, row_id: str | None, data: dict[str, object]
@@ -1519,7 +1559,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="mpris",
@@ -1626,7 +1666,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="auth",
@@ -1637,7 +1677,7 @@ class Server:
             )
         )
 
-    async def _authenticate_ws(self, ws: web.WebSocketResponse) -> dict | None:
+    async def _authenticate_ws(self, ws: web.WebSocketResponse) -> p.HelloMessage | None:
         """Require the first frame to be a ``hello`` with the right password;
         return it (it may carry a demo pin), or ``None``."""
         try:
@@ -1647,26 +1687,23 @@ class Server:
         if msg.type != WSMsgType.TEXT:
             return None
         try:
-            data = json.loads(msg.data)
-        except json.JSONDecodeError:
-            return None
-        if data.get("type") != "hello":
+            hello = p.HelloMessage.model_validate_json(msg.data)
+        except ValidationError:
             self.metrics.ws_auth_failures_total += 1
             self._publish_auth_event("ws_rejected", reason="bad_hello_frame")
             return None
-        if not self._check_password(data.get("password")):
+        if not self._check_password(hello.password):
             self.metrics.ws_auth_failures_total += 1
             self._publish_auth_event("ws_rejected", reason="bad_password")
             return None
-        return data
+        return hello
 
-    def _pin_session(self, session: "Session", data: dict) -> bool:
+    def _pin_session(self, session: "Session", name: str | None) -> bool:
         """Apply a hello frame's ``?deck=`` demo pin; True if the pin changed.
 
         Resolved leniently (id, display name, any match token, any case) so
         ``tilix`` finds ``com.gexperts.Tilix``."""
-        name = data.get("deck")
-        if not isinstance(name, str) or not name:
+        if not name:
             return False
         deck_id = self.decks.resolve_id(name)
         if deck_id is None:
@@ -1677,6 +1714,47 @@ class Server:
         session.pinned_deck_id = deck_id
         log.info("session pinned to deck %s (demo, requested %r)", deck_id, name)
         return True
+
+    @web.middleware
+    async def _origin_guard(
+        self, request: web.Request, handler: Handler
+    ) -> web.StreamResponse:
+        """Refuse a request a page on another site sent through a visitor's
+        browser: without this, ``--no-auth`` would let any site write a deck
+        with a ``shell:`` button and press it over the WebSocket."""
+        raw = request.headers.get("Origin")
+        if raw is None or request.path == "/health":
+            return await handler(request)
+        origin = parse_origin(raw)
+        if origin is not None and origin in self.allowed_origins:
+            response = await handler(request)
+            if not response.prepared:  # a WebSocket has already sent its headers
+                response.headers["Access-Control-Allow-Origin"] = raw
+                response.headers.add("Vary", "Origin")
+            return response
+        if origin is not None and is_same_origin(origin, request.headers):
+            return await handler(request)
+        log.warning(
+            "refused %s %s from origin %r (host %r)",
+            request.method, request.path, raw, request.headers.get("Host"),
+        )
+        return web.json_response(
+            {
+                "ok": False,
+                "error": f"cross-origin request refused; to allow it, start deckd with --allow-origin {raw}",
+            },
+            status=403,
+        )
+
+    @staticmethod
+    def _require_json(req: web.Request) -> web.Response | None:
+        """``415`` unless the body is declared JSON. A cross-site form or
+        ``text/plain`` fetch is a "simple request" that skips CORS preflight."""
+        if req.content_type == "application/json":
+            return None
+        return web.json_response(
+            {"ok": False, "error": "Content-Type must be application/json"}, status=415
+        )
 
     def _setup_routes(self) -> None:
         self.app.router.add_get("/ws", self._ws_handler)
@@ -1711,7 +1789,8 @@ class Server:
     async def _health(self, _req: web.Request) -> web.Response:
         # Left open when auth is on: the Settings panel fetches it before the
         # password is entered, and it neither mutates state nor injects input.
-        # Cross-origin on the Vite dev path, hence the allow-origin header.
+        # The one route readable from any origin: a client built with an
+        # off-origin ``VITE_DECKD_WS`` probes it before connecting.
         from .bind import url_for as _bind_url_for
 
         binds = self._resolved_binds()
@@ -1731,8 +1810,7 @@ class Server:
             "addresses": [f"{_url_host_for_log(b)}:{port}" for b in binds],
             "url": _bind_url_for(binds, port),
         }
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"},
-        )
+        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
 
     async def _diag(self, req: web.Request) -> web.Response:
         # Unauthenticated like /health (no secrets) and deliberately uncached,
@@ -1742,7 +1820,7 @@ class Server:
         body = await build_diag_snapshot(
             server=self, started_at=self._started_at, bound_port=bound_port
         )
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     def _bound_port(self, req: web.Request | None = None) -> int:
         """The actually-listening port, which differs from ``self.port`` under
@@ -1800,7 +1878,7 @@ class Server:
         if not full and candidate is not None:
             self._record_http_auth_failure(req)
         body = build_decks_snapshot(self.decks, full=full)
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _actions_recent(self, req: web.Request) -> web.Response:
         # Entries never carry command text: a ``type:`` action could leak
@@ -1811,21 +1889,16 @@ class Server:
             limit = 64
         records = self.recent_actions.snapshot(limit)
         body = {"ok": True, "events": [r.to_wire() for r in records]}
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _metrics(self, _req: web.Request) -> web.Response:
         self.metrics.sessions_active = len(self._sessions)
         body = self.metrics.render()
-        return web.Response(
-            text=body,
-            content_type="text/plain",
-            charset="utf-8",
-            headers={"Access-Control-Allow-Origin": "*"},
-        )
+        return web.Response(text=body, content_type="text/plain", charset="utf-8")
 
     async def _mpris_players(self, _req: web.Request) -> web.Response:
         body = await build_mpris_players_snapshot(self.mpris, raise_via=self._mpris_raise_via)
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _mpris_raise_via(self, row_id: str) -> str | None:
         """How ``raise`` would bring the row's player forward now
@@ -1840,13 +1913,15 @@ class Server:
             limit = 64
         records = self.mpris_events.snapshot(limit)
         body = {"ok": True, "events": [r.to_wire() for r in records]}
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _mpris_command(self, req: web.Request) -> web.Response:
         # Only the protocol's validated command set is accepted, so a caller
         # can't invoke an arbitrary D-Bus method.
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if (refused := self._require_json(req)) is not None:
+            return refused
         if self.mpris is None:
             return web.json_response({"ok": False, "error": "no MPRIS backend"}, status=503)
         row_id = req.match_info["row_id"]
@@ -1963,7 +2038,7 @@ class Server:
         # a real host — so keep it off the event loop.
         apps = await asyncio.to_thread(self.desktop_icons.apps)
         body = {"ok": True, "apps": [{"id": a.id, "name": a.name} for a in apps]}
-        return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
+        return web.json_response(body)
 
     async def _desktop_app_icon(self, req: web.Request) -> web.Response:
         # The id is only ever a key into the resolver's index; an unknown or
@@ -2031,6 +2106,8 @@ class Server:
         """
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if (refused := self._require_json(req)) is not None:
+            return refused
         try:
             snapshot = await req.json()
         except Exception:
@@ -2184,6 +2261,8 @@ class Server:
         """
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if (refused := self._require_json(req)) is not None:
+            return refused
         deck_id = req.match_info["deck_id"]
         path = self.decks.source_path(deck_id)
         if path is None:
@@ -2228,7 +2307,7 @@ class Server:
         try:
             reconcile_and_write_deck(path, snapshot)
             canonical = load_deck(path)
-        except SystemExit as exc:
+        except DeckLoadError as exc:
             log.error("deck write/re-read failed for %s: %s", path, exc)
             return web.json_response(
                 {"ok": False, "error": f"deck write failed: {exc}"}, status=500
@@ -2275,10 +2354,9 @@ class Server:
                 return ws
             # Auth consumed the hello, so apply its demo pin before the initial
             # push. (No-auth clients' hellos arrive via _dispatch instead.)
-            self._pin_session(session, hello)
-            if isinstance(hello, dict):
-                if not trace and isinstance(hello.get("trace"), str):
-                    trace = hello["trace"]
+            self._pin_session(session, hello.deck)
+            if not trace and hello.trace:
+                trace = hello.trace
         if not trace:
             trace = new_correlation_id()
         session.trace_id = trace
@@ -2311,12 +2389,7 @@ class Server:
             async for raw in ws:
                 if raw.type != WSMsgType.TEXT:
                     continue
-                try:
-                    data = json.loads(raw.data)
-                except json.JSONDecodeError:
-                    log.warning("invalid JSON from client; ignoring")
-                    continue
-                await self._dispatch(session, data)
+                await self._handle_frame(session, raw.data)
         finally:
             self._sessions.discard(session)
             self.sync_app_state_watch()
@@ -2327,62 +2400,80 @@ class Server:
             session.pending_confirms.clear()
             log.info("client disconnected (%d remaining)", len(self._sessions))
 
-    async def _dispatch(self, session: Session, data: dict) -> None:
-        msg_type = data.get("type")
-        if msg_type == "ping":
+    async def _handle_frame(self, session: Session, raw: str) -> None:
+        """Parse and dispatch one text frame. Bad input and handler failures
+        are answered with an ``error`` frame: closing the socket would reset
+        the client's whole session over one message."""
+        try:
+            msg = _CLIENT_MESSAGES.validate_json(raw)
+        except ValidationError as exc:
+            detail = _bad_message_detail(exc)
+            log.warning("rejected client message: %s", detail)
+            await self._send_error(session, "bad_message", detail)
+            return
+        try:
+            await self._dispatch(session, msg)
+        except ConnectionError:
+            raise
+        except Exception:
+            log.exception("handling client %s message failed", msg.type)
+            await self._send_error(session, "internal_error")
+
+    async def _send_error(
+        self, session: Session, reason: str, detail: str | None = None
+    ) -> None:
+        with contextlib.suppress(ConnectionResetError, RuntimeError, ConnectionError):
+            await session.send(p.ErrorMessage(type="error", reason=reason, detail=detail))
+
+    async def _dispatch(self, session: Session, msg: p.ClientMessage) -> None:
+        if isinstance(msg, p.PingMessage):
             await session.send(p.PongMessage(type="pong"))
             return
-        if msg_type == "hello":
-            log.info("client hello (token=%s)", bool(data.get("token")))
-            trace = data.get("trace")
-            if isinstance(trace, str) and trace:
-                session.trace_id = trace
-                correlation_id_var.set(trace)
+        if isinstance(msg, p.HelloMessage):
+            log.info("client hello (token=%s)", bool(msg.token))
+            if msg.trace:
+                session.trace_id = msg.trace
+                correlation_id_var.set(msg.trace)
             # No-auth path: the hello arrives here (after the initial push), so
             # applying a demo pin needs a re-push to switch this client over.
-            if self._pin_session(session, data):
+            if self._pin_session(session, msg.deck):
                 await session.push_current()
             return
-        if msg_type == "jog":
+        if isinstance(msg, p.JogMessage):
             if self._lock_gate_active():
                 return  # high-frequency scroll: drop, don't flood error frames
-            msg = p.JogMessage.model_validate(data)
             self.scroll.jog(msg.id, msg.delta)
             return
-        if msg_type == "jog_end":
+        if isinstance(msg, p.JogEndMessage):
             if self._lock_gate_active():
                 return
-            jog_end = p.JogEndMessage.model_validate(data)
-            self.scroll.jog_end(jog_end.id, jog_end.velocity)
+            self.scroll.jog_end(msg.id, msg.velocity)
             return
-        if msg_type == "pad":
+        if isinstance(msg, p.PadMessage):
             if self._lock_gate_active():
                 await self._refuse_locked(session, "pad", "pad")
                 return
-            pad = p.PadMessage.model_validate(data)
             if self.key_sink is not None:
-                self.key_sink.emit_pointer(pad.dx, pad.dy)
+                self.key_sink.emit_pointer(msg.dx, msg.dy)
             return
-        if msg_type == "pad_tap":
+        if isinstance(msg, p.PadTapMessage):
             if self._lock_gate_active():
                 await self._refuse_locked(session, "pad_tap", "pad_tap")
                 return
-            tap = p.PadTapMessage.model_validate(data)
             if self.key_sink is not None:
-                button = "right" if tap.fingers == 2 else "left"
+                button = "right" if msg.fingers == 2 else "left"
                 self.key_sink.emit_click(button, True)
                 self.key_sink.emit_click(button, False)
             return
-        if msg_type == "pad_drag":
+        if isinstance(msg, p.PadDragMessage):
             if self._lock_gate_active():
                 await self._refuse_locked(session, "pad_drag", "pad_drag")
                 return
-            drag = p.PadDragMessage.model_validate(data)
             if self.key_sink is not None:
-                self.key_sink.emit_click("left", drag.state == "start")
+                self.key_sink.emit_click("left", msg.state == "start")
             return
-        if msg_type == "type":
-            tmsg = p.TypeMessage.model_validate(data)
+        if isinstance(msg, p.TypeMessage):
+            tmsg = msg
             if self._injection_blocked(tmsg.text):
                 return
             # uinput is a kernel-level device the lock screen can't tell from a
@@ -2400,8 +2491,8 @@ class Server:
                         session, exc, primitive="type", widget_id=None
                     )
             return
-        if msg_type == "key":
-            kmsg = p.KeyMessage.model_validate(data)
+        if isinstance(msg, p.KeyMessage):
+            kmsg = msg
             if self._injection_blocked(kmsg.combo):
                 return
             if self._lock_gate_active():
@@ -2416,8 +2507,8 @@ class Server:
                         command_text=kmsg.combo,
                     )
             return
-        if msg_type == "media_command":
-            media_command = p.MediaCommandMessage.model_validate(data)
+        if isinstance(msg, p.MediaCommandMessage):
+            media_command = msg
             if media_command.id.startswith("mpris."):
                 if self.mpris is None:
                     return
@@ -2479,50 +2570,42 @@ class Server:
                     message="player rejected the command",
                 )
             return
-        if msg_type == "select_view":
-            select_view = p.SelectViewMessage.model_validate(data)
-            log.info("session selected view %r", select_view.view)
-            session.view = select_view.view
+        if isinstance(msg, p.SelectViewMessage):
+            log.info("session selected view %r", msg.view)
+            session.view = msg.view
             await session.push_current()
             await self.push_media_snapshot(session)
             return
-        if msg_type == "clear_view":
+        if isinstance(msg, p.ClearViewMessage):
             log.info("session cleared view")
             session.view = None
             await session.push_current()
             return
-        if msg_type == "raise_window":
+        if isinstance(msg, p.RaiseWindowMessage):
             if self._lock_gate_active():
                 # Raising needs focus the lock screen won't grant.
-                raise_msg = p.RaiseWindowMessage.model_validate(data)
-                await self._refuse_locked(session, raise_msg.window_id, "raise")
+                await self._refuse_locked(session, msg.window_id, "raise")
                 return
-            raise_msg = p.RaiseWindowMessage.model_validate(data)
-            await self._dispatch_raise_window(raise_msg)
+            await self._dispatch_raise_window(msg)
             return
-        if msg_type == "enable_events":
-            enable = p.EnableEventsMessage.model_validate(data)
-            session.events_enabled = enable.events or []
+        if isinstance(msg, p.EnableEventsMessage):
+            session.events_enabled = msg.events or []
             if session.events_unsub is None:
                 async def _forward(event: DiagnosticEvent) -> None:
                     await session.send_event(event)
 
                 session.events_unsub = self.events.subscribe(_forward)
             return
-        if msg_type == "disable_events":
+        if isinstance(msg, p.DisableEventsMessage):
             if session.events_unsub is not None:
                 session.events_unsub()
                 session.events_unsub = None
             session.events_enabled = None
             return
-        if msg_type == "confirm_response":
-            response = p.ConfirmResponseMessage.model_validate(data)
-            await self._handle_confirm_response(session, response)
+        if isinstance(msg, p.ConfirmResponseMessage):
+            await self._handle_confirm_response(session, msg)
             return
-        if msg_type != "press":
-            log.debug("ignoring %s", msg_type)
-            return
-        await self._dispatch_press(session, data)
+        await self._dispatch_press(session, msg)
 
     async def _dispatch_raise_window(self, msg: "p.RaiseWindowMessage") -> None:
         """Route ``raise_window`` to the backend; every failure becomes a
@@ -2573,8 +2656,7 @@ class Server:
         )
         return True
 
-    async def _dispatch_press(self, session: Session, data: dict) -> None:
-        press = p.PressMessage.model_validate(data)
+    async def _dispatch_press(self, session: Session, press: p.PressMessage) -> None:
         # ``shell:``/``url:`` would bypass the lock screen and ``key:``/``type:``
         # would land on the unlock prompt. The client mirrors this policy; the
         # gate catches one that missed the transition.
@@ -2622,18 +2704,15 @@ class Server:
             if action is None:
                 self.metrics.record_action("press", "skipped")
                 return
-            original = widget.action
-            widget.action = action
+            # A copy: the deck is shared by every session and served by ``GET /decks``.
             try:
-                await run_action(widget, ctx)
+                await run_action(widget.model_copy(update={"action": action}), ctx)
             except PermissionDenied as exc:
                 primitive, command_text = _action_primitive(action)
                 await self._report_permission_denied(
                     session, exc, primitive=primitive, widget_id=press.id,
                     command_text=command_text,
                 )
-            finally:
-                widget.action = original
             return
         # A ``confirm: true`` press is withheld before running and before any
         # bookkeeping: the ring buffer and ``action`` event describe real runs.
@@ -2705,6 +2784,11 @@ class Server:
             return
         pending.timeout_task.cancel()
         if response.decision == "confirm":
+            # The screen may have locked while the prompt was up.
+            if self._lock_gate_active():
+                self._emit_confirm_event(pending, "lock_dropped")
+                await self._refuse_locked(session, pending.widget_id, pending.primitive)
+                return
             # Emit the verdict first so watchers see it before the ``action`` event.
             self._emit_confirm_event(pending, "confirmed")
             await self._run_confirmed_action(
@@ -2732,7 +2816,7 @@ class Server:
 
     def _emit_confirm_event(self, pending: PendingConfirm, outcome: str) -> None:
         """One ``confirm`` event per lifecycle point, joined by ``confirm_id``."""
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="confirm",
@@ -2779,7 +2863,7 @@ class Server:
         }
         if confirm_id is not None:
             action_event_data["confirm_id"] = confirm_id
-        asyncio.create_task(
+        self._tasks.spawn(
             self.events.emit(
                 DiagnosticEvent(
                     name="action",
@@ -2906,6 +2990,7 @@ class Server:
                     await task
                 except (asyncio.CancelledError, Exception):
                     pass
+        await self._tasks.cancel_all()
         if self.focus_backend is not None:
             try:
                 await self.focus_backend.stop()
