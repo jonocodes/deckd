@@ -77,7 +77,7 @@ jobs:
 
       - uses: extractions/setup-just@v4
 
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
 
       # PyObjC (the menu-bar wrapper) + PyInstaller. Installing these first
       # also stops the recipe's install fallback from firing.
