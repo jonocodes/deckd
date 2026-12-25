@@ -2,7 +2,7 @@
   "KPlugin": {
     "Name": "deckd focus bridge",
     "Id": "deckd-focus",
-    "Version": "1.1",
+    "Version": "1.2",
     "License": "GPLv3+"
   },
   "X-Plasma-API": "javascript",

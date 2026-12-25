@@ -196,6 +196,26 @@ assert.deepEqual(
   );
 }
 
+// --- 4c. A retitled focused window re-pushes focus; others only the list -
+
+{
+  const pushesBefore = bridge.dbusPushes.length;
+  dolphin.caption = "Dolphin — Downloads";
+  dolphin.captionChanged.emit();
+  const since = bridge.dbusPushes.slice(pushesBefore);
+  assert.deepEqual(since.map((c) => c.method), ["UpdateActiveWindow", "UpdateWindowList"]);
+  assert.equal(JSON.parse(since[0].payload).title, "Dolphin — Downloads");
+
+  const afterFocused = bridge.dbusPushes.length;
+  firefox.caption = "deckd — Issues";
+  firefox.captionChanged.emit();
+  assert.deepEqual(
+    bridge.dbusPushes.slice(afterFocused).map((c) => c.method),
+    ["UpdateWindowList"],
+    "an unfocused window's title only changes the list",
+  );
+}
+
 // --- 5. Raise poll: a DrainPendingRaises reply activates the window ------
 
 bridge.setRaiseReply(JSON.stringify(["w-dolphin"]));

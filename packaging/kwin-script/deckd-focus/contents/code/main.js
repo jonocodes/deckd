@@ -99,7 +99,14 @@ function trackWindow(win, id) {
     trackedWindows[id] = true;
     // Never disconnected: KWin drops the connections when the window is
     // destroyed.
-    if (win.captionChanged) win.captionChanged.connect(pushWindowList);
+    if (win.captionChanged) {
+        win.captionChanged.connect(function () {
+            // Decks can match on the title, so a retitled focused window
+            // (a browser tab switch) is a focus change too.
+            if (workspace.activeWindow === win) push(win);
+            pushWindowList();
+        });
+    }
     if (win.minimizedChanged) win.minimizedChanged.connect(pushWindowList);
     if (win.desktopsChanged) win.desktopsChanged.connect(pushWindowList);
 }
