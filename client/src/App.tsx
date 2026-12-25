@@ -35,6 +35,7 @@ import { useWakeLock } from "./wake-lock";
 import { useFullscreen } from "./fullscreen";
 import { getDemoDeck, getDemoView, getDemoMediaStates, getDemoWidgetState, MEDIA_DEMO_STATES, METER_DEMO_SEEDS, EDITOR_DEMO_DECKS } from "./demo";
 import { usePlaygroundDaemon } from "./playground/usePlaygroundDaemon";
+import { PlaygroundAppSwitcher } from "./playground/PlaygroundAppSwitcher";
 import { Icon } from "./Icon";
 import type { JogHandle } from "./JogStrip";
 import type {
@@ -370,6 +371,11 @@ export function App() {
       send({ type: "select_view", view: WINDOWS_VIEW_ID });
     }
   }, [navigate, view, send]);
+  // Shared by the running-programs rows and the Playground app switcher.
+  const raiseWindow = useCallback(
+    (windowId: string) => send({ type: "raise_window", window_id: windowId }),
+    [send],
+  );
   const openTrackpad = useCallback(
     () => navigate(view === "trackpad" ? "deck" : "trackpad"),
     [navigate, view],
@@ -610,6 +616,8 @@ export function App() {
   const reconnecting = !cancelled && (status === "connecting" || retrying);
   const showConnectionOverlay =
     !screenLocked && (retrying || status === "closed" || !!lastError);
+  // The mock's running-windows frame is MRU-ordered, so its front is the focused app.
+  const playgroundApps = isPlayground ? wireWindowsToServer(runningWindows) : undefined;
 
   return (
     <>
@@ -666,6 +674,10 @@ export function App() {
                   </span>
                 </div>
               )}
+              {/* A browser has no OS focus, so the visitor taps a chip to fake a frontmost app. */}
+              {view === "deck" && playgroundApps && playgroundApps.length > 0 ? (
+                <PlaygroundAppSwitcher apps={playgroundApps} onSelect={raiseWindow} />
+              ) : null}
               {view === "trackpad" ? (
             <ManualControl
               onPad={pad}
@@ -762,7 +774,7 @@ export function App() {
               lockedHost={screenLocked ? HOSTNAME : null}
               onRowTap={(windowId) => {
                 // The daemon raises fire-and-forget, so don't wait before closing.
-                send({ type: "raise_window", window_id: windowId });
+                raiseWindow(windowId);
                 navigate("deck");
                 send({ type: "clear_view" });
               }}
