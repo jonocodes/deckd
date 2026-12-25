@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-import ast
 import json
 import logging
 import os
 import sys
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
+    from dbus_fast import Message
     from dbus_fast.aio import MessageBus
 
     # Type-only: ``protocol`` -> ``decks`` -> ``platform`` would cycle at
@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from .protocol import HealthIssue
 
 log = logging.getLogger("deckd.platform")
+
+_T = TypeVar("_T")
 
 
 # Substrings, not exact names, so ``org.mozilla.firefox``, ``firefox-esr``
@@ -328,10 +330,10 @@ class PlatformBackend:
 
     async def watch_active_app(self, *, interval_s: float = 0.1) -> AsyncIterator[AppInfo]:
         # Query errors (extension not yet owning the bus name at login,
-        # gnome-shell restart, a gdbus timeout) must not escape: an
+        # gnome-shell restart, a bus timeout) must not escape: an
         # exception here ends the generator and with it the server's
         # focus task, silently pinning every client to the default deck.
-        # Log the first failure of a streak, sleep through it, and resume.
+        # Log the first failure of a streak, wait it out, and resume.
         # The streak's latest error is kept on ``_focus_query_error`` so
         # ``/diag`` can report a watcher that is alive but not working.
         last: AppInfo | None = None
@@ -342,7 +344,7 @@ class PlatformBackend:
                 if self._focus_query_error is None:
                     log.warning("focus query failed (will keep retrying): %s", exc)
                 self._focus_query_error = str(exc) or type(exc).__name__
-                await asyncio.sleep(interval_s)
+                await self._await_focus_change(interval_s, failing=True)
                 continue
             if self._focus_query_error is not None:
                 log.info("focus query recovered")
@@ -350,7 +352,12 @@ class PlatformBackend:
             if current != last:
                 last = current
                 yield current
-            await asyncio.sleep(interval_s)
+            await self._await_focus_change(interval_s, failing=False)
+
+    async def _await_focus_change(self, interval_s: float, *, failing: bool) -> None:
+        """Return when the focus may have changed. A backend that is told
+        about changes overrides this to wait for the notification."""
+        await asyncio.sleep(interval_s)
 
     async def watch_windows(
         self, *, interval_s: float = 0.1
@@ -387,10 +394,133 @@ class PlatformBackend:
         )
 
 
+class _BusLink:
+    """A dbus-fast connection opened on first use and reopened on the
+    first use after it drops, so callers never hold a dead bus."""
+
+    CALL_TIMEOUT_S = 5.0
+
+    def __init__(
+        self,
+        factory: "Callable[[], MessageBus]",
+        *,
+        on_connect: "Callable[[MessageBus], Awaitable[None]] | None" = None,
+        on_disconnect: Callable[[], None] | None = None,
+    ) -> None:
+        self._factory = factory
+        self._on_connect = on_connect
+        self._on_disconnect = on_disconnect
+        self._bus: "MessageBus | None" = None
+        self._disconnect_watch: asyncio.Task[None] | None = None
+        self._lock = asyncio.Lock()
+
+    async def bus(self) -> "MessageBus":
+        if self._bus is not None and self._bus.connected:
+            return self._bus
+        async with self._lock:
+            if self._bus is not None and self._bus.connected:
+                return self._bus
+            self.close()
+            bus = await self._factory().connect()
+            try:
+                if self._on_connect is not None:
+                    await self._on_connect(bus)
+            except Exception:
+                bus.disconnect()
+                raise
+            self._bus = bus
+            self._disconnect_watch = asyncio.create_task(self._watch_disconnect(bus))
+            return bus
+
+    async def _watch_disconnect(self, bus: "MessageBus") -> None:
+        try:
+            await bus.wait_for_disconnect()
+        except Exception as exc:
+            log.debug("bus connection lost: %s", exc)
+        if self._on_disconnect is not None:
+            self._on_disconnect()
+
+    async def call(
+        self,
+        destination: str,
+        path: str,
+        interface: str,
+        member: str,
+        signature: str = "",
+        body: Sequence[object] = (),
+    ) -> list:
+        """The reply body; an error reply raises ``RuntimeError``."""
+        from dbus_fast import Message
+
+        bus = await self.bus()
+        reply = await asyncio.wait_for(
+            bus.call(
+                Message(
+                    destination=destination,
+                    path=path,
+                    interface=interface,
+                    member=member,
+                    signature=signature,
+                    body=list(body),
+                )
+            ),
+            self.CALL_TIMEOUT_S,
+        )
+        _raise_for_error(reply, f"{interface}.{member}")
+        return reply.body
+
+    def close(self) -> None:
+        if self._disconnect_watch is not None:
+            self._disconnect_watch.cancel()
+            self._disconnect_watch = None
+        if self._bus is not None:
+            try:
+                self._bus.disconnect()
+            except Exception as exc:
+                log.debug("bus disconnect failed: %s", exc)
+            self._bus = None
+
+
 class GnomeShellFocusBackend(PlatformBackend):
+    """Talks to the ``deckd-focus@local`` extension over one long-lived
+    session-bus connection.
+
+    An extension that declares ``WindowListChanged`` pushes every focus,
+    title and window-list change, so the daemon re-reads on each signal and
+    polls only as a safety net. An older extension is polled at the
+    caller's interval, as before.
+    """
+
     BUS_NAME = "org.deckd.Focus"
     OBJECT_PATH = "/org/deckd/Focus"
     INTERFACE = "org.deckd.Focus"
+    FOCUS_SIGNAL = "ActiveWindowChanged"
+    WINDOWS_SIGNAL = "WindowListChanged"
+    SAFETY_POLL_S = 2.0
+    RETRY_S = 1.0
+    DBUS_INSTALL_HINT = (
+        "The GNOME focus backend talks D-Bus through dbus-fast; install "
+        "the '[dbus]' extra (`just setup` does)."
+    )
+
+    def __init__(
+        self,
+        *,
+        bus_factory: "Callable[[], MessageBus] | None" = None,
+        system_bus_factory: "Callable[[], MessageBus] | None" = None,
+    ) -> None:
+        self._session = _BusLink(
+            bus_factory or _bus_factory("SESSION"),
+            on_connect=self._subscribe,
+            on_disconnect=self._wake_watchers,
+        )
+        self._system = _BusLink(system_bus_factory or _bus_factory("SYSTEM"))
+        self._focus_changed = asyncio.Event()
+        self._windows_changed = asyncio.Event()
+        # None until the extension is introspected, and again whenever its
+        # bus name changes hands (a gnome-shell restart, an upgrade).
+        self._extension_pushes: bool | None = None
+        self._probe_lock = asyncio.Lock()
 
     def capabilities(self) -> frozenset[str]:
         # The session pair is honest here: GNOME observes the blank
@@ -406,84 +536,171 @@ class GnomeShellFocusBackend(PlatformBackend):
             }
         )
 
-    async def get_active_app(self) -> AppInfo:
-        out = await _run(
-            "gdbus",
-            "call",
-            "--session",
-            "--dest",
-            self.BUS_NAME,
-            "--object-path",
-            self.OBJECT_PATH,
-            "--method",
-            f"{self.INTERFACE}.GetActiveWindow",
+    async def start(self) -> None:
+        """A bus that isn't up yet is not fatal: every query reconnects."""
+        try:
+            import dbus_fast  # noqa: F401
+        except ImportError as exc:
+            raise FocusBackendUnavailable(
+                f"dbus-fast is not installed: {exc}", hint=self.DBUS_INSTALL_HINT
+            ) from exc
+        try:
+            await self._session.bus()
+        except Exception as exc:
+            log.debug("session bus not reachable at start: %s", exc)
+
+    async def stop(self) -> None:
+        self._session.close()
+        self._system.close()
+
+    async def _subscribe(self, bus: "MessageBus") -> None:
+        from dbus_fast import Message
+
+        bus.add_message_handler(self._on_message)
+        for rule in (
+            f"type='signal',sender='{self.BUS_NAME}',"
+            f"path='{self.OBJECT_PATH}',interface='{self.INTERFACE}'",
+            "type='signal',sender='org.freedesktop.DBus',"
+            "interface='org.freedesktop.DBus',member='NameOwnerChanged',"
+            f"arg0='{self.BUS_NAME}'",
+        ):
+            reply = await bus.call(
+                Message(
+                    destination="org.freedesktop.DBus",
+                    path="/org/freedesktop/DBus",
+                    interface="org.freedesktop.DBus",
+                    member="AddMatch",
+                    signature="s",
+                    body=[rule],
+                )
+            )
+            _raise_for_error(reply, "AddMatch")
+        self._extension_pushes = None
+        self._wake_watchers()
+
+    def _on_message(self, msg: "Message") -> None:
+        from dbus_fast import MessageType
+
+        if msg.message_type != MessageType.SIGNAL:
+            return
+        if (
+            msg.interface == "org.freedesktop.DBus"
+            and msg.member == "NameOwnerChanged"
+            and msg.body
+            and msg.body[0] == self.BUS_NAME
+        ):
+            self._extension_pushes = None
+            self._wake_watchers()
+        elif msg.interface == self.INTERFACE and msg.path == self.OBJECT_PATH:
+            if msg.member == self.FOCUS_SIGNAL:
+                self._focus_changed.set()
+            elif msg.member == self.WINDOWS_SIGNAL:
+                self._windows_changed.set()
+
+    def _wake_watchers(self) -> None:
+        self._focus_changed.set()
+        self._windows_changed.set()
+
+    async def _await_focus_change(self, interval_s: float, *, failing: bool) -> None:
+        await self._await_change(self._focus_changed, interval_s, failing=failing)
+
+    async def _await_change(
+        self, event: asyncio.Event, interval_s: float, *, failing: bool
+    ) -> None:
+        if failing:
+            timeout = max(interval_s, self.RETRY_S)
+        else:
+            if self._extension_pushes is None:
+                async with self._probe_lock:
+                    if self._extension_pushes is None:
+                        self._extension_pushes = await self._probe_extension_pushes()
+            timeout = self.SAFETY_POLL_S if self._extension_pushes else interval_s
+        try:
+            await asyncio.wait_for(event.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+        # Cleared before the caller's next query, so a signal that lands
+        # during that query still wakes the following wait.
+        event.clear()
+
+    async def _probe_extension_pushes(self) -> bool | None:
+        """Whether the extension declares ``WindowListChanged``; None when
+        it can't be asked, so the next wait asks again."""
+        from dbus_fast.introspection import Node
+
+        try:
+            (xml,) = await self._session.call(
+                self.BUS_NAME,
+                self.OBJECT_PATH,
+                "org.freedesktop.DBus.Introspectable",
+                "Introspect",
+            )
+            node = Node.parse(xml)
+        except Exception as exc:
+            log.debug("introspecting %s failed: %s", self.BUS_NAME, exc)
+            return None
+        pushes = any(
+            iface.name == self.INTERFACE
+            and any(sig.name == self.WINDOWS_SIGNAL for sig in iface.signals)
+            for iface in node.interfaces
         )
-        payload = _parse_single_string_tuple(out)
-        data = json.loads(payload)
-        return _app_info_from_payload(data)
+        if not pushes:
+            log.info(
+                "%s extension predates %s; polling it. Update it with "
+                "`just install-focus-extension` and log out/in.",
+                self.BUS_NAME,
+                self.WINDOWS_SIGNAL,
+            )
+        return pushes
+
+    async def _call_extension(self, member: str, *args: str) -> object:
+        body = await self._session.call(
+            self.BUS_NAME,
+            self.OBJECT_PATH,
+            self.INTERFACE,
+            member,
+            "s" * len(args),
+            args,
+        )
+        return _single(body, member)
+
+    async def get_active_app(self) -> AppInfo:
+        payload = _require(str, await self._call_extension("GetActiveWindow"))
+        return _app_info_from_payload(json.loads(payload))
 
     async def watch_windows(
         self, *, interval_s: float = 0.1
     ) -> AsyncIterator[Sequence[WindowInfo]]:
-        """Poll ``org.deckd.Focus.ListWindows()`` at the focus cadence.
-
-        Bus errors (extension not enabled yet, bus unreachable) yield an
+        """Bus errors (extension not enabled yet, bus unreachable) yield an
         empty list and the loop keeps going, so a daemon started before
         the extension catches up once the bus replies.
         """
         last: Sequence[WindowInfo] | None = None
         while True:
+            failing = False
             try:
                 snapshot = await self._list_windows_once()
             except Exception as exc:  # surface bus failures without killing the watcher
                 log.debug("watch_windows: %s", exc)
                 snapshot = []
+                failing = True
             if snapshot != last:
                 last = snapshot
                 yield snapshot
-            await asyncio.sleep(interval_s)
+            await self._await_change(self._windows_changed, interval_s, failing=failing)
 
     async def _list_windows_once(self) -> list[WindowInfo]:
-        out = await _run(
-            "gdbus",
-            "call",
-            "--session",
-            "--dest",
-            self.BUS_NAME,
-            "--object-path",
-            self.OBJECT_PATH,
-            "--method",
-            f"{self.INTERFACE}.ListWindows",
-        )
-        payload = _parse_single_string_tuple(out)
-        data = json.loads(payload)
-        return [_window_info_from_payload(entry) for entry in data]
+        payload = _require(str, await self._call_extension("ListWindows"))
+        return [_window_info_from_payload(entry) for entry in json.loads(payload)]
 
     async def raise_window(self, window_id: str) -> None:
         """A ``false`` reply (the id retired before the tap) raises
         :class:`RaiseWindowFailed`; bus failures raise ``RuntimeError``."""
-        out = await _run(
-            "gdbus",
-            "call",
-            "--session",
-            "--dest",
-            self.BUS_NAME,
-            "--object-path",
-            self.OBJECT_PATH,
-            "--method",
-            f"{self.INTERFACE}.RaiseWindow",
-            window_id,
-        )
-        if not _parse_single_bool_tuple(out):
+        if not _require(bool, await self._call_extension("RaiseWindow", window_id)):
             raise RaiseWindowFailed(window_id)
 
     async def raise_app(self, identity: str) -> bool:
-        out = await _run(
-            "gdbus", "call", "--session", "--dest", self.BUS_NAME,
-            "--object-path", self.OBJECT_PATH, "--method",
-            f"{self.INTERFACE}.RaiseApp", identity,
-        )
-        return _parse_single_bool_tuple(out)
+        return _require(bool, await self._call_extension("RaiseApp", identity))
 
     async def watch_session_state(
         self, *, interval_s: float = 2.0
@@ -514,18 +731,13 @@ class GnomeShellFocusBackend(PlatformBackend):
     async def _screensaver_active(self) -> bool:
         """``org.gnome.ScreenSaver.GetActive``: true for a plain blank as
         well as a lock, so it must never stand in for ``locked``."""
-        out = await _run(
-            "gdbus",
-            "call",
-            "--session",
-            "--dest",
+        body = await self._session.call(
             "org.gnome.ScreenSaver",
-            "--object-path",
             "/org/gnome/ScreenSaver",
-            "--method",
-            "org.gnome.ScreenSaver.GetActive",
+            "org.gnome.ScreenSaver",
+            "GetActive",
         )
-        return _parse_single_bool_tuple(out)
+        return _require(bool, _single(body, "GetActive"))
 
     async def _login_locked_hint(self) -> bool:
         """``login1`` session ``LockedHint`` on the system bus.
@@ -547,22 +759,18 @@ class GnomeShellFocusBackend(PlatformBackend):
                 )
             return False
         try:
-            out = await _run(
-                "gdbus",
-                "call",
-                "--system",
-                "--dest",
+            body = await self._system.call(
                 "org.freedesktop.login1",
-                "--object-path",
                 f"/org/freedesktop/login1/session/{session_id}",
-                "--method",
-                "org.freedesktop.DBus.Properties.Get",
-                "org.freedesktop.login1.Session",
-                "LockedHint",
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                "ss",
+                ("org.freedesktop.login1.Session", "LockedHint"),
             )
-        except RuntimeError:
+        except Exception as exc:
+            log.debug("login1 LockedHint unreadable: %s", exc)
             return False
-        return _parse_single_bool_tuple(out)
+        return _require(bool, getattr(_single(body, "LockedHint"), "value", None))
 
 
 class RaiseWindowFailed(RuntimeError):
@@ -650,12 +858,16 @@ class DeckdFocusCache:
             else self.EMPTY_WINDOWS_PAYLOAD
         )
         self._pending_raises: list[str] = []
+        self.on_focus_update: Callable[[], None] | None = None
+        self.on_windows_update: Callable[[], None] | None = None
 
     def update(self, payload: str) -> None:
         """Reject a malformed push (an error reply to the KWin script) and
         keep the last good payload."""
         json.loads(payload)  # raises json.JSONDecodeError on bad input
         self.payload = payload
+        if self.on_focus_update is not None:
+            self.on_focus_update()
 
     def update_windows(self, payload: str) -> None:
         """Like :meth:`update`, and also reject a non-array, which would
@@ -666,9 +878,10 @@ class DeckdFocusCache:
                 f"window-list push must be a JSON array, got {type(parsed).__name__}"
             )
         self.windows_payload = payload
+        if self.on_windows_update is not None:
+            self.on_windows_update()
 
     def to_app_info(self) -> AppInfo:
-        """For tests: the focus watcher reads the cache over the bus."""
         return _app_info_from_payload(json.loads(self.payload))
 
     def to_window_infos(self) -> list[WindowInfo]:
@@ -689,8 +902,8 @@ class DeckdFocusDBusService:
     """The ``org.deckd.Focus`` service the daemon owns on KDE.
 
     ``GetActiveWindow`` / ``ListWindows`` return the same wire shape as the
-    GNOME extension, so the GNOME poll path works unchanged; the
-    ``Update*`` methods and ``DrainPendingRaises`` are for the KWin script.
+    GNOME extension, for anyone inspecting the bus; the ``Update*`` methods
+    and ``DrainPendingRaises`` are for the KWin script.
     The ``dbus_fast`` class is built inside ``_build_interface`` so
     importing this module never needs the Linux-only ``dbus_fast``.
     """
@@ -747,11 +960,11 @@ class DeckdFocusDBusService:
 class KdeFocusBackend(GnomeShellFocusBackend):
     """KDE Plasma Wayland focus backend.
 
-    Focus and window polling are inherited from the GNOME backend and go
-    over the bus to the daemon's own :class:`DeckdFocusDBusService`, so
-    the published ``org.deckd.Focus`` interface is what production uses.
-    Raises can't go over the bus (KWin scripts take no inbound calls), so
-    they are queued in the cache for the script to drain.
+    The KWin script's pushes land in this process's own cache, so focus
+    and the window list are read straight from it and every push wakes the
+    watchers; nothing polls. Raises can't go over the bus (KWin scripts
+    take no inbound calls), so they are queued in the cache for the script
+    to drain.
     """
 
     KDE_INSTALL_HINT = (
@@ -769,7 +982,10 @@ class KdeFocusBackend(GnomeShellFocusBackend):
         cache: DeckdFocusCache | None = None,
         bus_factory: "Callable[[], MessageBus] | None" = None,
     ) -> None:
+        super().__init__()
         self._cache = cache or DeckdFocusCache()
+        self._cache.on_focus_update = self._focus_changed.set
+        self._cache.on_windows_update = self._windows_changed.set
         self._bus_factory = bus_factory
         self._service: DeckdFocusDBusService | None = None
         self._bus: "MessageBus | None" = None
@@ -787,6 +1003,18 @@ class KdeFocusBackend(GnomeShellFocusBackend):
     @property
     def cache(self) -> DeckdFocusCache:
         return self._cache
+
+    async def get_active_app(self) -> AppInfo:
+        return self._cache.to_app_info()
+
+    async def _list_windows_once(self) -> list[WindowInfo]:
+        return self._cache.to_window_infos()
+
+    async def _await_change(
+        self, event: asyncio.Event, interval_s: float, *, failing: bool
+    ) -> None:
+        await event.wait()
+        event.clear()
 
     async def raise_window(self, window_id: str) -> None:
         """Queue a live id for the KWin script; an id no longer in the
@@ -944,28 +1172,31 @@ async def _run(*args: str) -> str:
     return stdout.decode().strip()
 
 
-def _parse_single_string_tuple(value: str) -> str:
-    parsed = ast.literal_eval(value)
-    if not isinstance(parsed, tuple) or len(parsed) != 1 or not isinstance(parsed[0], str):
-        raise RuntimeError(f"unexpected gdbus response: {value}")
-    return parsed[0]
+def _bus_factory(bus_type: str) -> "Callable[[], MessageBus]":
+    def make() -> "MessageBus":
+        from dbus_fast import BusType
+        from dbus_fast.aio import MessageBus
+
+        return MessageBus(bus_type=BusType[bus_type])
+
+    return make
 
 
-def _parse_single_bool_tuple(value: str) -> bool:
-    """Parse gdbus's ``(true,)`` reply.
+def _raise_for_error(reply: "Message", what: str) -> None:
+    from dbus_fast import MessageType
 
-    gdbus prints booleans lowercase, and wraps a variant-typed property
-    (``login1``'s ``LockedHint``) in angle brackets as ``(<false>,)``;
-    both must be normalised before ``ast.literal_eval``.
-    """
-    normalised = (
-        value.strip()
-        .replace("true", "True")
-        .replace("false", "False")
-        .replace("<", "")
-        .replace(">", "")
-    )
-    parsed = ast.literal_eval(normalised)
-    if not isinstance(parsed, tuple) or len(parsed) != 1 or not isinstance(parsed[0], bool):
-        raise RuntimeError(f"unexpected gdbus response: {value}")
-    return parsed[0]
+    if reply.message_type == MessageType.ERROR:
+        detail = reply.body[0] if reply.body else ""
+        raise RuntimeError(f"{what} failed: {reply.error_name}: {detail}")
+
+
+def _single(body: list, what: str) -> object:
+    if len(body) != 1:
+        raise RuntimeError(f"unexpected {what} reply: {body!r}")
+    return body[0]
+
+
+def _require(kind: type[_T], value: object) -> _T:
+    if not isinstance(value, kind):
+        raise RuntimeError(f"expected a {kind.__name__} D-Bus reply, got {value!r}")
+    return value

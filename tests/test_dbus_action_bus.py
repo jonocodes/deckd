@@ -9,60 +9,23 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
-import tempfile
-from pathlib import Path
 from typing import Any, AsyncIterator, cast
 
 import pytest
 
 from conftest import requires_dbus
+from private_dbus import private_bus, requires_dbus_daemon
 
 from deckd.actions import ActionContext, execute as run_action, execute_macro
 from deckd.decks import Action, Macro, MacroStep, Widget
 
-pytestmark = [
-    requires_dbus,
-    pytest.mark.skipif(shutil.which("dbus-daemon") is None, reason="dbus-daemon not on PATH"),
-]
-
-_BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:dir={dir}</listen>
-  <auth>EXTERNAL</auth>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-"""
+pytestmark = [requires_dbus, requires_dbus_daemon]
 
 
 @pytest.fixture
 async def bus_address() -> AsyncIterator[str]:
-    # A short dir: macOS caps unix socket paths at 104 bytes, and pytest's
-    # tmp_path under /private/var/folders is already most of that.
-    sock_dir = Path(tempfile.mkdtemp(prefix="deckd-bus-", dir="/tmp"))
-    config = sock_dir / "bus.conf"
-    config.write_text(_BUS_CONFIG.format(dir=sock_dir))
-    proc = await asyncio.create_subprocess_exec(
-        cast(str, shutil.which("dbus-daemon")),
-        f"--config-file={config}",
-        "--nofork",
-        "--print-address=1",
-        stdout=asyncio.subprocess.PIPE,
-    )
-    assert proc.stdout is not None
-    line = await asyncio.wait_for(proc.stdout.readline(), 10)
-    try:
-        yield line.decode().strip()
-    finally:
-        proc.terminate()
-        await proc.wait()
-        shutil.rmtree(sock_dir, ignore_errors=True)
+    async with private_bus() as address:
+        yield address
 
 
 def _make_services() -> tuple[Any, Any, list[tuple]]:

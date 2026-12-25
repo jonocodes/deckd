@@ -296,7 +296,25 @@ check-uinput:
 
 [doc("Install and enable the GNOME Shell focus extension")]
 install-focus-extension:
-    tmpdir="$(mktemp -d)"; gnome-extensions pack -f -o "$tmpdir" packaging/gnome-shell/deckd-focus@local; gnome-extensions install --force --print-uuid "$tmpdir/deckd-focus@local.shell-extension.zip"; rm -rf "$tmpdir"; if gnome-extensions list | grep -qx deckd-focus@local; then gnome-extensions enable deckd-focus@local; else echo "Installed deckd-focus@local. Log out/in, then run: gnome-extensions enable deckd-focus@local"; fi
+    #!/usr/bin/env bash
+    set -euo pipefail
+    src="$PWD/packaging/gnome-shell/deckd-focus@local"
+    # pack bundles only extension.js and metadata.json by default; every
+    # module extension.js imports has to be named.
+    extra=()
+    for f in "$src"/*.js; do
+        [ "$(basename "$f")" = extension.js ] || extra+=("--extra-source=$f")
+    done
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "$tmpdir"' EXIT
+    gnome-extensions pack -f -o "$tmpdir" "${extra[@]}" "$src"
+    gnome-extensions install --force --print-uuid "$tmpdir/deckd-focus@local.shell-extension.zip"
+    if gnome-extensions list | grep -qx deckd-focus@local; then
+        gnome-extensions enable deckd-focus@local
+        echo "If this upgraded an enabled extension, log out/in to load the new version."
+    else
+        echo "Installed deckd-focus@local. Log out/in, then run: gnome-extensions enable deckd-focus@local"
+    fi
 
 # Re-run to reload the script, e.g. after editing main.js.
 # Needs kpackagetool6, kwriteconfig6 and qdbus6.

@@ -3,7 +3,7 @@ import GLib from "gi://GLib";
 import Meta from "gi://Meta";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import {Extension} from "resource:///org/gnome/shell/extensions/extension.js";
-import {activeWindowPayload, mostRecentlyUsedFirst, resolveWindowActors, windowPayload} from "./wire-shape.js";
+import {WindowListNotifier, activeWindowPayload, mostRecentlyUsedFirst, resolveWindowActors, windowPayload} from "./wire-shape.js";
 
 const BUS_NAME = "org.deckd.Focus";
 const OBJECT_PATH = "/org/deckd/Focus";
@@ -28,6 +28,7 @@ const DBUS_XML = `
     <signal name="ActiveWindowChanged">
       <arg type="s" name="window_json"/>
     </signal>
+    <signal name="WindowListChanged"/>
   </interface>
 </node>`;
 
@@ -54,8 +55,35 @@ export default class DeckdFocusExtension extends Extension {
       (conn, name) => log(`[deckd-focus] bus lost/failed ${name}`),
     );
 
+    this._windowList = new WindowListNotifier({
+      schedule: (fn) => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        fn();
+        return GLib.SOURCE_REMOVE;
+      }),
+      cancel: (sourceId) => GLib.source_remove(sourceId),
+      emit: () => this._emitWindowListChanged(),
+      onEntryChanged: (metaWindow) => {
+        if (metaWindow === global.display.focus_window) this._emitActiveWindowChanged();
+      },
+    });
+    for (const actor of resolveWindowActors(global, () => {})) {
+      this._windowList.track(actor.meta_window);
+    }
+    this._windowCreatedId = global.display.connect("window-created", (_display, metaWindow) => {
+      this._windowList.track(metaWindow);
+      this._windowList.changed();
+    });
+    // ListWindows() enumerates actors, and a new window may not have one
+    // yet at window-created.
+    this._windowMappedId = global.window_manager.connect("map", (_wm, actor) => {
+      this._windowList.track(actor.meta_window);
+      this._windowList.changed();
+    });
+
+    // Focus also reorders the most-recently-used list.
     this._focusSignalId = global.display.connect("notify::focus-window", () => {
       this._emitActiveWindowChanged();
+      this._windowList.changed();
     });
 
     this._emitActiveWindowChanged();
@@ -81,6 +109,18 @@ export default class DeckdFocusExtension extends Extension {
       global.display.disconnect(this._focusSignalId);
       this._focusSignalId = 0;
     }
+    if (this._windowCreatedId) {
+      global.display.disconnect(this._windowCreatedId);
+      this._windowCreatedId = 0;
+    }
+    if (this._windowMappedId) {
+      global.window_manager.disconnect(this._windowMappedId);
+      this._windowMappedId = 0;
+    }
+    if (this._windowList) {
+      this._windowList.destroy();
+      this._windowList = null;
+    }
     if (this._dbus) {
       this._dbus.unexport();
       this._dbus = null;
@@ -95,7 +135,7 @@ export default class DeckdFocusExtension extends Extension {
     return this._activeWindowJson();
   }
 
-ListWindows() {
+  ListWindows() {
     return JSON.stringify(this._sortedWindowEntries());
   }
 
@@ -109,7 +149,7 @@ ListWindows() {
     const rows = [];
     for (const actor of actors) {
       const metaWindow = actor.meta_window;
-      if (!metaWindow) continue;
+      if (!metaWindow || (this._windowList && this._windowList.isGone(metaWindow))) continue;
       const entry = this._windowJson(metaWindow);
       if (entry) {
         rows.push({entry, userTime: this._callOrNull(metaWindow, "get_user_time")});
@@ -165,6 +205,11 @@ ListWindows() {
   _emitActiveWindowChanged() {
     if (!this._dbus) return;
     this._dbus.emit_signal("ActiveWindowChanged", new GLib.Variant("(s)", [this._activeWindowJson()]));
+  }
+
+  _emitWindowListChanged() {
+    if (!this._dbus) return;
+    this._dbus.emit_signal("WindowListChanged", new GLib.Variant("()", []));
   }
 
   _activeWindowJson() {

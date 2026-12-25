@@ -75,10 +75,10 @@ Two KDE-specific pieces on top of the base setup: a **KWin script** for focus-ba
 **0. Check the KDE CLI tools are present.** These ship with a standard Plasma 6 desktop; run this to spot any gaps:
 
 ```sh
-for t in kpackagetool6 kwriteconfig6 qdbus gdbus; do command -v "$t" >/dev/null || echo "missing: $t"; done
+for t in kpackagetool6 kwriteconfig6 qdbus; do command -v "$t" >/dev/null || echo "missing: $t"; done
 ```
 
-If something is missing, install it from your distro: `kpackagetool6`/`kwriteconfig6` come with **KDE Frameworks 6** (KPackage / KConfig tools), `qdbus` with **Qt 6 tools**, and `gdbus` with **glib** (Debian/Ubuntu `libglib2.0-bin`, Fedora `glib2`, Arch `glib2`). The daemon shells out to `gdbus` on every focus poll, so it's not optional.
+If something is missing, install it from your distro: `kpackagetool6`/`kwriteconfig6` come with **KDE Frameworks 6** (KPackage / KConfig tools) and `qdbus` with **Qt 6 tools**.
 
 **1. Install deps and build the client.**
 
@@ -147,7 +147,7 @@ Both paths (flake modules or the classic unit) end in the same check above; if `
 
 ### Focus watcher
 
-GNOME Shell's built-in `org.gnome.Shell.Introspect` API returns `AccessDenied` for window queries. Instead, a tiny GNOME Shell extension (`deckd-focus@local`) publishes the focused window over the session D-Bus (`org.deckd.Focus`), and the daemon polls it.
+GNOME Shell's built-in `org.gnome.Shell.Introspect` API returns `AccessDenied` for window queries. Instead, a tiny GNOME Shell extension (`deckd-focus@local`) publishes the focused window and the window list over the session D-Bus (`org.deckd.Focus`) and signals the daemon whenever either changes. An extension older than version 8 doesn't signal list changes, so the daemon polls it instead: reinstall it and log out and back in to stop the polling.
 
 Install and enable (relogin required on Wayland if the extension is not yet listed):
 
@@ -207,7 +207,7 @@ Install + enable + hot-start in one go:
 just install-focus-kwin
 ```
 
-**Tooling.** The recipe needs `kpackagetool6`, `kwriteconfig6`, and `qdbus` on `$PATH`, and the daemon itself shells out to `gdbus` (from glib) on every focus poll. On a stock Plasma 6 install these all come with the desktop. The flox dev env additionally pins `glib` (→ `gdbus`) and `kdePackages.kconfig` (→ `kwriteconfig6` / `kreadconfig6`) so `flox activate` covers the two tools NixOS doesn't put in the system profile — see the comments in `.flox/env/manifest.toml`. (`kconfig` is pinned to 6.26.0 there because 6.27+ moves those binaries into a `devtools` output flox's catalog resolver can't select.)
+**Tooling.** The recipe needs `kpackagetool6`, `kwriteconfig6`, and `qdbus` on `$PATH`. On a stock Plasma 6 install these all come with the desktop. The flox dev env additionally pins `kdePackages.kconfig` (→ `kwriteconfig6` / `kreadconfig6`) so `flox activate` covers the tools NixOS doesn't put in the system profile — see the comments in `.flox/env/manifest.toml`. (`kconfig` is pinned to 6.26.0 there because 6.27+ moves those binaries into a `devtools` output flox's catalog resolver can't select.)
 
 It stays enabled across relogins, and hot-starting it switches the deck to the focused app straight away rather than at the next alt-tab.
 
@@ -1127,7 +1127,7 @@ The password is stored per origin, so enter it again on the `ts.net` URL even if
 
 - **Buttons, scrolling and the trackpad do nothing (Linux).** Almost always `/dev/uinput` access: the daemon logs `platform sink unavailable` at startup and presses are only logged. Fix it per [uinput permissions](#uinput-permissions) and confirm with `just check-uinput`.
 - **They do nothing (macOS).** A missing permission; the phone shows a banner naming it. See [Grant permissions](#grant-permissions) for the app, or [PLATFORM-PARITY.md](PLATFORM-PARITY.md#backend-notes) for why a daemon started from a different terminal behaves differently.
-- **The deck is stuck on Home.** Check `deckctl diag` → `focus.healthy`: it's `true` only when the focus watcher is running and its latest poll succeeded, and `focus.query_error` carries the current failure (e.g. the GNOME extension isn't loaded yet). The watcher retries every poll, so a daemon started at login before the extension is ready catches up on its own. On KDE, re-run `just install-focus-kwin` if the daemon started after the KWin script ([cold-start ordering](#kde-plasma-wayland-sessions)); on macOS run `python scripts/check_focus_macos.py`.
+- **The deck is stuck on Home.** Check `deckctl diag` → `focus.healthy`: it's `true` only when the focus watcher is running and its latest query succeeded, and `focus.query_error` carries the current failure (e.g. the GNOME extension isn't loaded yet). The watcher keeps retrying and wakes the moment the extension claims its bus name, so a daemon started at login before the extension is ready catches up on its own. On KDE, re-run `just install-focus-kwin` if the daemon started after the KWin script ([cold-start ordering](#kde-plasma-wayland-sessions)); on macOS run `python scripts/check_focus_macos.py`.
 - **The phone can't connect.** The daemon is localhost-only until you [bind it](#bind-scope) wider; `deckctl status` prints the URL to use. Installed deckd is on `:8765`, a checkout on `:8865`. On macOS, allow incoming connections if the firewall asks.
 - **The daemon won't start: `cannot bind … another process is already listening there`.** Usually a stale `deckd`; `just kill` (checkout) or `pkill -f bin/deckd` clears it.
 - **Anything else.** [REFERENCE.md](REFERENCE.md#debug-workflow) has the diagnostic endpoints and a debug workflow.

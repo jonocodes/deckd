@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {activeWindowPayload, mostRecentlyUsedFirst, resolveWindowActors, windowPayload} from "../packaging/gnome-shell/deckd-focus@local/wire-shape.js";
+import {WINDOW_ENTRY_SIGNALS, WindowListNotifier, activeWindowPayload, mostRecentlyUsedFirst, resolveWindowActors, windowPayload} from "../packaging/gnome-shell/deckd-focus@local/wire-shape.js";
 
 const fixture = JSON.parse(fs.readFileSync(new URL("../tests/fixtures/focus-wire.json", import.meta.url)));
 const schema = JSON.parse(fs.readFileSync(new URL("../tests/fixtures/focus-wire.schema.json", import.meta.url)));
@@ -108,3 +108,89 @@ assert.deepEqual(
   ids(mostRecentlyUsedFirst([row("old", 5), row("new", 9)], null)),
   ["new", "old"],
 );
+
+// WindowListNotifier: when the extension tells the daemon to re-read
+// ListWindows(). A missed signal leaves the phone's window list stale
+// until the daemon's safety poll.
+function fakeMetaWindow(name) {
+  const handlers = new Map();
+  let nextId = 1;
+  return {
+    name,
+    connect(signal, fn) {
+      const id = nextId++;
+      handlers.set(id, {signal, fn});
+      return id;
+    },
+    disconnect(id) {
+      handlers.delete(id);
+    },
+    fire(signal) {
+      for (const h of [...handlers.values()]) if (h.signal === signal) h.fn();
+    },
+    connectedSignals: () => [...handlers.values()].map((h) => h.signal).sort(),
+  };
+}
+
+function makeNotifier() {
+  const queue = [];
+  const cancelled = [];
+  const entryChanges = [];
+  let emits = 0;
+  const notifier = new WindowListNotifier({
+    schedule: (fn) => queue.push(fn),
+    cancel: (handle) => cancelled.push(handle),
+    emit: () => {emits += 1;},
+    onEntryChanged: (w) => entryChanges.push(w.name),
+  });
+  const flush = () => queue.splice(0).forEach((fn) => fn());
+  return {notifier, flush, cancelled, entryChanges, emits: () => emits};
+}
+
+{
+  const {notifier, flush, entryChanges, emits} = makeNotifier();
+  const term = fakeMetaWindow("term");
+  notifier.track(term);
+  notifier.track(term);
+  assert.deepEqual(
+    term.connectedSignals(),
+    [...WINDOW_ENTRY_SIGNALS, "unmanaging"].sort(),
+    "every entry signal plus unmanaging, connected once",
+  );
+
+  term.fire("notify::title");
+  term.fire("notify::minimized");
+  term.fire("workspace-changed");
+  assert.equal(emits(), 0, "nothing is emitted before the scheduled flush");
+  flush();
+  assert.equal(emits(), 1, "a burst of window signals coalesces into one WindowListChanged");
+  assert.deepEqual(entryChanges, ["term", "term", "term"], "each entry signal reports its window");
+
+  notifier.changed();
+  flush();
+  assert.equal(emits(), 2, "a change after the flush emits again");
+
+  assert.equal(notifier.isGone(term), false);
+  term.fire("unmanaging");
+  assert.equal(notifier.isGone(term), true, "a closing window is hidden from ListWindows()");
+  assert.deepEqual(term.connectedSignals(), [], "a closing window's handlers are disconnected");
+  flush();
+  assert.equal(emits(), 3, "a closing window changes the list");
+}
+
+{
+  const {notifier, cancelled, emits} = makeNotifier();
+  const a = fakeMetaWindow("a");
+  const b = fakeMetaWindow("b");
+  notifier.track(a);
+  notifier.track(b);
+  notifier.track(null);
+  a.fire("notify::title");
+  notifier.destroy();
+  assert.deepEqual(a.connectedSignals(), [], "destroy disconnects every window");
+  assert.deepEqual(b.connectedSignals(), []);
+  assert.equal(cancelled.length, 1, "destroy cancels a pending emit");
+  assert.equal(emits(), 0);
+}
+
+console.log("focus-wire-shape: all assertions passed");
