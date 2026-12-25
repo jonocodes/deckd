@@ -1,7 +1,10 @@
-"""The X11 backend is faked at ``deckd.platform._run`` rather than at ``subprocess``."""
+"""The X11 backend is faked at ``deckd.platform._run`` rather than at
+``subprocess``. The GNOME backend's bus behaviour is in
+``test_platform_gnome_bus.py``."""
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,7 +14,6 @@ from deckd.platform import (
     AppInfo,
     FocusBackendUnavailable,
     GnomeShellFocusBackend,
-    RaiseWindowFailed,
     UnimplementedCapability,
     WindowInfo,
     X11FocusBackend,
@@ -212,45 +214,51 @@ def test_gnome_backend_advertises_watch_windows() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_gnome_raise_app_calls_gdbus(monkeypatch) -> None:
-    calls: list[tuple] = []
-
-    async def fake_run(*args: str) -> str:
-        calls.append(args)
-        return "(true,)\n"
-
-    monkeypatch.setattr(plat, "_run", fake_run)
-    assert await GnomeShellFocusBackend().raise_app("org.mozilla.firefox")
-    assert calls[0][-1] == "org.mozilla.firefox"
-    assert any("RaiseApp" in part for part in calls[0])
+def _extension_xml() -> str:
+    source = (
+        Path(__file__).parent.parent
+        / "packaging/gnome-shell/deckd-focus@local/extension.js"
+    ).read_text()
+    return source.split("const DBUS_XML = `", 1)[1].split("`", 1)[0]
 
 
-@pytest.mark.asyncio
-async def test_gnome_raise_window_calls_gdbus_and_succeeds_on_true(monkeypatch) -> None:
-    calls: list[tuple] = []
+def test_extension_declares_what_the_gnome_backend_uses() -> None:
+    """The daemon introspects for ``WindowListChanged`` to decide whether to
+    stop polling, so a renamed signal would silently fall back to polling."""
+    import xml.etree.ElementTree as ET
 
-    async def fake_run(*args: str) -> str:
-        calls.append(args)
-        assert args[0] == "gdbus"
-        return "(true,)\n"
-
-    monkeypatch.setattr(plat, "_run", fake_run)
-    await GnomeShellFocusBackend().raise_window("42")
-    assert calls[0][-1] == "42"
-    assert any("RaiseWindow" in part for part in calls[0])
+    iface = ET.fromstring(_extension_xml()).find(
+        f"interface[@name='{GnomeShellFocusBackend.INTERFACE}']"
+    )
+    assert iface is not None
+    signals = {el.get("name") for el in iface.findall("signal")}
+    methods = {el.get("name") for el in iface.findall("method")}
+    assert {GnomeShellFocusBackend.FOCUS_SIGNAL, GnomeShellFocusBackend.WINDOWS_SIGNAL} <= signals
+    assert {"GetActiveWindow", "ListWindows", "RaiseWindow", "RaiseApp"} <= methods
 
 
 @pytest.mark.asyncio
-async def test_gnome_raise_window_raises_on_false(monkeypatch) -> None:
-    """``(false,)`` means the id retired between enumeration and tap."""
-    async def fake_run(*args: str) -> str:
-        return "(false,)\n"
+async def test_gnome_start_without_dbus_fast_names_the_extra(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "dbus_fast", None)
+    with pytest.raises(FocusBackendUnavailable) as excinfo:
+        await GnomeShellFocusBackend().start()
+    assert "[dbus]" in excinfo.value.hint
 
-    monkeypatch.setattr(plat, "_run", fake_run)
-    with pytest.raises(RaiseWindowFailed) as excinfo:
-        await GnomeShellFocusBackend().raise_window("gone")
-    assert excinfo.value.window_id == "gone"
+
+@pytest.mark.asyncio
+async def test_gnome_start_survives_an_unreachable_bus() -> None:
+    """At login the session bus can lag the daemon; queries reconnect, so
+    start must not fail the focus watcher."""
+    pytest.importorskip("dbus_fast")
+
+    def no_bus():
+        raise ConnectionRefusedError("no session bus")
+
+    backend = GnomeShellFocusBackend(bus_factory=no_bus)
+    await backend.start()
+    with pytest.raises(ConnectionRefusedError):
+        await backend.get_active_app()
+    await backend.stop()
 
 
 @pytest.mark.asyncio

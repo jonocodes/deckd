@@ -88,8 +88,6 @@ def test_cache_identity_falls_back_to_wm_class() -> None:
     assert cache.to_app_info().identity == "firefox"
 
 
-# The window-list cache answers ListWindows(), so the inherited
-# GnomeShellFocusBackend.watch_windows gdbus-poll works on KDE too.
 def test_cache_default_windows_payload_is_empty_list() -> None:
     cache = DeckdFocusCache()
     assert json.loads(cache.windows_payload) == []
@@ -293,52 +291,62 @@ def test_dbus_service_drain_pending_raises_returns_and_clears_queue() -> None:
 
 
 @pytest.mark.asyncio
-async def test_kde_backend_get_active_app_polls_org_deckd_focus_via_gdbus(
-    monkeypatch,
-) -> None:
-    calls: list[str] = [""]
-
-    async def fake_run(*args: str) -> str:
-        calls[0] = " ".join(args)
-        # Return a real tuple repr so the parser's literal_eval avoids quote-escape puzzles.
-        payload = json.dumps(
-            {
-                "app_id": "org.kde.dolphin",
-                "wm_class": "dolphin",
-                "title": "Dolphin\u2014Home",
-                "pid": 4242,
-            }
+async def test_kde_backend_reads_focus_from_its_own_cache_without_the_bus() -> None:
+    cache = DeckdFocusCache()
+    backend = KdeFocusBackend(cache=cache, bus_factory=_no_bus)
+    assert await backend.get_active_app() == AppInfo(None, None, None, None)
+    cache.update(
+        json.dumps(
+            {"app_id": "org.kde.dolphin", "wm_class": "dolphin", "title": "Home", "pid": 4242}
         )
-        return repr((payload,))
-
-    monkeypatch.setattr(plat, "_run", fake_run)
-    app = await KdeFocusBackend().get_active_app()
-    assert app == AppInfo(
-        app_id="org.kde.dolphin",
-        wm_class="dolphin",
-        title="Dolphin\u2014Home",
-        pid=4242,
     )
-    assert "gdbus" in calls[0]
-    assert "org.deckd.Focus" in calls[0]
-    assert "/org/deckd/Focus" in calls[0]
-    assert "GetActiveWindow" in calls[0]
+    assert await backend.get_active_app() == AppInfo(
+        app_id="org.kde.dolphin", wm_class="dolphin", title="Home", pid=4242
+    )
+
+
+def _no_bus():
+    raise AssertionError("reading the KDE cache must not open a bus")
+
+
+async def _next(gen, timeout: float = 2.0):
+    return await asyncio.wait_for(gen.__anext__(), timeout)
 
 
 @pytest.mark.asyncio
-async def test_kde_backend_get_active_app_default_cache_round_trips_all_none(
-    monkeypatch,
-) -> None:
+async def test_kde_push_wakes_the_focus_watcher() -> None:
+    cache = DeckdFocusCache()
+    backend = KdeFocusBackend(cache=cache, bus_factory=_no_bus)
+    watch = backend.watch_active_app(interval_s=60.0)
+    assert (await _next(watch)).identity == "unknown"
+    cache.update(json.dumps({"app_id": None, "wm_class": "kate", "title": "a.txt", "pid": 3}))
+    assert (await _next(watch)).wm_class == "kate"
+    cache.update(json.dumps({"app_id": None, "wm_class": "kate", "title": "b.txt", "pid": 3}))
+    assert (await _next(watch)).title == "b.txt"
 
-    async def fake_run(*args: str) -> str:
-        return repr((DeckdFocusCache.EMPTY_PAYLOAD,))
 
-    monkeypatch.setattr(plat, "_run", fake_run)
-    app = await KdeFocusBackend().get_active_app()
-    assert app == AppInfo(None, None, None, None)
+@pytest.mark.asyncio
+async def test_kde_push_wakes_the_windows_watcher() -> None:
+    cache = DeckdFocusCache()
+    backend = KdeFocusBackend(cache=cache, bus_factory=_no_bus)
+    watch = backend.watch_windows(interval_s=60.0)
+    assert await _next(watch) == []
+    cache.update_windows(json.dumps([{"window_id": "1", "wm_class": "kate"}]))
+    assert [w.window_id for w in await _next(watch)] == ["1"]
 
 
-# watch_windows is inherited from GNOME (it polls the daemon-owned ListWindows);
+@pytest.mark.asyncio
+async def test_kde_rejected_push_does_not_wake_the_watcher() -> None:
+    cache = DeckdFocusCache()
+    backend = KdeFocusBackend(cache=cache, bus_factory=_no_bus)
+    watch = backend.watch_active_app(interval_s=60.0)
+    await _next(watch)
+    with pytest.raises(json.JSONDecodeError):
+        cache.update("not-json")
+    with pytest.raises(asyncio.TimeoutError):
+        await _next(watch, timeout=0.1)
+
+
 # raise_window / raise_app are overridden to enqueue for the KWin script.
 def test_kde_backend_capabilities_reach_gnome_parity() -> None:
     caps = KdeFocusBackend().capabilities()
@@ -424,7 +432,7 @@ async def test_kde_backend_is_a_platform_backend_for_dispatch_compat() -> None:
     assert issubclass(KdeFocusBackend, GnomeShellFocusBackend)
     assert KdeFocusBackend.start is not PlatformBackend.start
     assert KdeFocusBackend.stop is not PlatformBackend.stop
-    assert KdeFocusBackend.get_active_app is GnomeShellFocusBackend.get_active_app
+    assert KdeFocusBackend.get_active_app is not GnomeShellFocusBackend.get_active_app
 
 
 class FakeKdeBus:
@@ -529,8 +537,8 @@ async def test_kde_backend_stop_is_safe_when_never_started() -> None:
 @pytest.mark.asyncio
 async def test_kde_backend_start_logs_install_hint_on_success(caplog) -> None:
     """The daemon owns org.deckd.Focus itself, so a missing KWin script never
-    fails a ``gdbus call``; the hint is logged proactively so the user still
-    sees the remedy."""
+    fails a bus call; the hint is logged proactively so the user still sees
+    the remedy."""
     import logging
 
     bus = FakeKdeBus()

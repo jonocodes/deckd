@@ -14,9 +14,10 @@ Bottom to top, fast to slow. Full commands live in the
 | Layer | Examples | What it covers | What it fakes |
 |---|---|---|---|
 | Unit / protocol | pydantic round-trips, reducers, label derivation | Pure logic and wire shapes | everything external |
-| Daemon integration | `tests/test_*_websocket.py` | Real in-process daemon over a real WebSocket | the focus backend (`FakeFocusBackend`); gdbus/xdotool monkeypatched to canned strings |
+| Daemon integration | `tests/test_*_websocket.py` | Real in-process daemon over a real WebSocket | the focus backend (`FakeFocusBackend`); xdotool monkeypatched to canned strings |
 | Client e2e (Playwright) | `client/e2e/manual-control.spec.ts`, `client/e2e/now-playing.spec.ts` | Real daemon + real browser | input sinks forced to logging (`DECKD_FAKE_INPUT=1`, plus the `PYTHONPATH=scripts/no-evdev` uinput shadow on Linux); focus watcher off (`--no-focus`); the MPRIS backend is a seeded `FakeMprisBackend` (`DECKD_FAKE_MPRIS`) |
 | Smoke | `scripts/smoke.py` | Boots daemon, fires every action primitive | uinput (log-only) |
+| Private bus | `tests/test_dbus_action_bus.py`, `tests/test_platform_gnome_bus.py` | `dbus:` actions and the GNOME focus backend (signals, reconnects, raises, session state) over a real throwaway `dbus-daemon` | the services on the bus (a fake `org.deckd.Focus` extension, ScreenSaver, login1); skipped when `dbus-daemon` isn't on `PATH` |
 | Live-bus smoke (opt-in) | `scripts/smoke_mpris_live.py` (`just smoke-mpris`), `scripts/smoke_focus_live.py` (`just smoke-focus`) | Real `DbusMprisBackend` picks up a real MPRIS player; real `GnomeShellFocusBackend` drives `org.deckd.Focus` (GetActiveWindow / ListWindows / RaiseWindow) over the real session bus (#129) | nothing — needs a desktop session bus (focus one needs the GNOME extension + a window open); skips (exit 0) when absent, so **not** in CI |
 | Browser MPRIS capture (opt-in) | `scripts/mpris-capture/` (`just capture-mpris`) | Real Firefox or Chromium in a Linux container plays a URL and prints the MPRIS metadata and art it exports. Works on macOS too. The source of the art fixtures in `client/e2e/fixtures/art/` | nothing. Needs podman or docker and the network, so **not** in CI |
 

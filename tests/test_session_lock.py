@@ -18,33 +18,43 @@ from deckd.platform import (
 from conftest import DECKS_DIR, make_test_server
 
 
-class FakeGdbusBackend(GnomeShellFocusBackend):
-    """An unscripted probe raises: the "not on the bus" failure the watcher
-    has to survive."""
+class FakeLink:
+    """Stands in for one bus connection. ``scripted`` maps a member to its
+    reply value, or to ``FAIL``; an unscripted call raises, which is the
+    "not on the bus" failure the watcher has to survive."""
 
-    def __init__(self) -> None:
-        self.scripted: dict[str, str] = {}
+    def __init__(self, scripted: dict[str, object]) -> None:
+        self.scripted = scripted
 
-    async def _fake_run(self, *args: str) -> str:
-        if "--session" in args and "ScreenSaver.GetActive" in args[-1]:
-            canned = self.scripted.get("GetActive", "(false,)")
-        elif "--system" in args and args[-1] == "LockedHint":
-            canned = self.scripted.get("LockedHint")
-            if canned is None:
-                raise RuntimeError("no such session")
-        else:
-            raise RuntimeError(f"unexpected gdbus call: {args}")
-        if canned == "FAIL":
+    async def call(self, destination, path, interface, member, signature="", body=()):
+        key = body[-1] if member == "Get" else member
+        if key not in self.scripted:
+            raise RuntimeError(f"unexpected call: {interface}.{member} {body}")
+        reply = self.scripted[key]
+        if reply == "FAIL":
             raise RuntimeError("bus unreachable")
-        return canned
+        # login1's LockedHint arrives as a variant.
+        return [SimpleNamespace(value=reply) if member == "Get" else reply]
+
+    def close(self) -> None:
+        pass
+
+
+class FakeBusBackend(GnomeShellFocusBackend):
+    def __init__(self) -> None:
+        super().__init__()
+        self._session = FakeLink({"GetActive": False})  # type: ignore[assignment]
+        self._system = FakeLink({})  # type: ignore[assignment]
+
+    def script(self, *, GetActive: object = False, LockedHint: object = None) -> None:
+        self._session.scripted = {"GetActive": GetActive}
+        self._system.scripted = {} if LockedHint is None else {"LockedHint": LockedHint}
 
 
 @pytest.fixture
-def fake_gdbus(monkeypatch):
-    backend = FakeGdbusBackend()
-    monkeypatch.setattr("deckd.platform._run", backend._fake_run)
+def fake_bus(monkeypatch):
     monkeypatch.setenv("XDG_SESSION_ID", "c1")  # login1 path resolves via this
-    return backend
+    return FakeBusBackend()
 
 
 async def test_default_backend_refuses_session_state() -> None:
@@ -53,68 +63,65 @@ async def test_default_backend_refuses_session_state() -> None:
             pass
 
 
-async def test_gnome_session_state_once(fake_gdbus) -> None:
-    state = await fake_gdbus._session_state_once()
+async def test_gnome_session_state_once(fake_bus) -> None:
+    state = await fake_bus._session_state_once()
     assert state == SessionState(locked=False, blanked=False)
 
 
-async def test_gnome_blank_without_lock(fake_gdbus) -> None:
+async def test_gnome_blank_without_lock(fake_bus) -> None:
     """A single boolean would gate input on every screen blank and forfeit
     wake-from-phone."""
-    fake_gdbus.scripted = {"GetActive": "(true,)", "LockedHint": "(false,)"}
-    state = await fake_gdbus._session_state_once()
+    fake_bus.script(GetActive=True, LockedHint=False)
+    state = await fake_bus._session_state_once()
     assert state.blanked is True
     assert state.locked is False
 
 
-async def test_gnome_locked(fake_gdbus) -> None:
-    fake_gdbus.scripted = {"GetActive": "(true,)", "LockedHint": "(true,)"}
-    state = await fake_gdbus._session_state_once()
+async def test_gnome_locked(fake_bus) -> None:
+    fake_bus.script(GetActive=True, LockedHint=True)
+    state = await fake_bus._session_state_once()
     assert state.locked is True
     assert state.blanked is True
 
 
-async def test_login_locked_hint_parses_real_variant_form(fake_gdbus) -> None:
-    """``login1``'s ``LockedHint`` is a GVariant of type ``v``, and gdbus
-    prints it as ``(<true>,)``, angle brackets and all."""
-    fake_gdbus.scripted = {"GetActive": "(<true>,)", "LockedHint": "(<true>,)"}
-    state = await fake_gdbus._session_state_once()
-    assert state.locked is True
-    assert state.blanked is True
-
-
-async def test_gnome_login1_failure_degrades_to_unlocked(fake_gdbus) -> None:
+async def test_gnome_login1_failure_degrades_to_unlocked(fake_bus) -> None:
     """login1 unreachable → the lock half stays false, never an error."""
-    fake_gdbus.scripted = {"GetActive": "(false,)"}
-    state = await fake_gdbus._session_state_once()
+    fake_bus.script(GetActive=False)
+    state = await fake_bus._session_state_once()
     assert state.locked is False
 
 
-async def test_gnome_screensaver_failure_survives(fake_gdbus) -> None:
+async def test_gnome_non_boolean_reply_is_an_error(fake_bus) -> None:
+    fake_bus.script(GetActive="yes")
+    with pytest.raises(RuntimeError):
+        await fake_bus._session_state_once()
+
+
+async def test_gnome_screensaver_failure_survives(fake_bus) -> None:
     """No org.gnome.ScreenSaver on the bus → the probe raises, but the
     *watcher* keeps polling (failure model of every other watcher here:
     log once, sleep through, keep going)."""
-    fake_gdbus.scripted = {"GetActive": "FAIL"}
+    fake_bus.script(GetActive="FAIL")
     with pytest.raises(RuntimeError):
-        await fake_gdbus._session_state_once()
-    gen = fake_gdbus.watch_session_state(interval_s=0.01)
+        await fake_bus._session_state_once()
+    gen = fake_bus.watch_session_state(interval_s=0.01)
     # The broken tick is swallowed (yields nothing); the first real
     # snapshot arrives when the bus starts answering.
-    fake_gdbus.scripted = {"LockedHint": "(false,)", "GetActive": "(true,)"}
+    fake_bus.script(GetActive=True, LockedHint=False)
     state = await gen.__anext__()
     assert state.blanked is True and state.locked is False
 
 
-async def test_watch_session_state_yields_transitions(fake_gdbus) -> None:
-    gen = fake_gdbus.watch_session_state(interval_s=0.01)
+async def test_watch_session_state_yields_transitions(fake_bus) -> None:
+    gen = fake_bus.watch_session_state(interval_s=0.01)
     first = await gen.__anext__()
     assert first == SessionState(locked=False, blanked=False)
     # Flip blanked on the bus (auto-lock off: blank, not locked)…
-    fake_gdbus.scripted = {"LockedHint": "(false,)", "GetActive": "(true,)"}
+    fake_bus.script(GetActive=True, LockedHint=False)
     transition = await gen.__anext__()
     assert transition.blanked is True and transition.locked is False
     # …and lock it later.
-    fake_gdbus.scripted = {"LockedHint": "(true,)", "GetActive": "(true,)"}
+    fake_bus.script(GetActive=True, LockedHint=True)
     transition = await gen.__anext__()
     assert transition.locked is True
 

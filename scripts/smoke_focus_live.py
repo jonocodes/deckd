@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Live-bus GNOME focus smoke test: the real ``GnomeShellFocusBackend``
-against the installed extension. The daemon-side tests mock ``gdbus``, so
-only this catches extension/bus drift (a method on the wrong object once
-made ``ListWindows`` silently return ``[]``). Skips and exits 0 when
-``org.deckd.Focus`` isn't on the session bus.
+against the installed extension. The daemon-side tests run against a fake
+extension, so only this catches extension drift (a method on the wrong
+object once made ``ListWindows`` silently return ``[]``). Skips and exits 0
+when ``org.deckd.Focus`` isn't on the session bus.
 """
 from __future__ import annotations
 
@@ -14,31 +14,26 @@ from deckd.platform import (
     GnomeShellFocusBackend,
     RaiseWindowFailed,
     WindowInfo,
-    _run,
 )
 
 BOGUS_WINDOW_ID = "deckd-smoke-bogus-window-id"
 
 
-async def _focus_name_owned() -> bool:
-    """A missing ``gdbus``, an unreachable bus and an uninstalled extension
+async def _focus_name_owned(backend: GnomeShellFocusBackend) -> bool:
+    """A missing dbus-fast, an unreachable bus and an uninstalled extension
     all collapse to the same "skip" answer."""
     try:
-        out = await _run(
-            "gdbus",
-            "call",
-            "--session",
-            "--dest",
+        (owned,) = await backend._session.call(
             "org.freedesktop.DBus",
-            "--object-path",
             "/org/freedesktop/DBus",
-            "--method",
-            "org.freedesktop.DBus.NameHasOwner",
-            GnomeShellFocusBackend.BUS_NAME,
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            "s",
+            (GnomeShellFocusBackend.BUS_NAME,),
         )
     except Exception:
         return False
-    return "true" in out
+    return owned is True
 
 
 async def _run_checks(backend: GnomeShellFocusBackend) -> list[str]:
@@ -66,6 +61,15 @@ async def _run_checks(backend: GnomeShellFocusBackend) -> list[str]:
         elif not win.window_id:
             failures.append(f"ListWindows[{i}] has an empty window_id ({win!r})")
 
+    pushes = await backend._probe_extension_pushes()
+    print(f"{GnomeShellFocusBackend.WINDOWS_SIGNAL} declared -> {pushes}")
+    if not pushes:
+        failures.append(
+            f"the installed extension doesn't declare {GnomeShellFocusBackend.WINDOWS_SIGNAL}, "
+            "so the daemon falls back to polling it; reinstall it "
+            "(`just install-focus-extension`) and log out/in"
+        )
+
     # A bogus id must be declined, not silently accepted.
     try:
         await backend.raise_window(BOGUS_WINDOW_ID)
@@ -81,7 +85,15 @@ async def _run_checks(backend: GnomeShellFocusBackend) -> list[str]:
 
 
 async def _main() -> int:
-    if not await _focus_name_owned():
+    backend = GnomeShellFocusBackend()
+    try:
+        return await _smoke(backend)
+    finally:
+        await backend.stop()
+
+
+async def _smoke(backend: GnomeShellFocusBackend) -> int:
+    if not await _focus_name_owned(backend):
         print(
             f"SKIP: {GnomeShellFocusBackend.BUS_NAME} is not owned on the session "
             "bus. Run on a GNOME session with the deckd-focus@local extension "
@@ -89,7 +101,6 @@ async def _main() -> int:
         )
         return 0
 
-    backend = GnomeShellFocusBackend()
     failures = await _run_checks(backend)
     if failures:
         for f in failures:
