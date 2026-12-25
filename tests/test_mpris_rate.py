@@ -108,7 +108,7 @@ def test_plan_rate_write(
 def _backend(bus: FakeDbusBus) -> DbusMprisBackend:
     backend = DbusMprisBackend()
     backend._bus = bus
-    backend._owned_names = ["vlc"]
+    backend._add_player("vlc")
     return backend
 
 
@@ -178,7 +178,7 @@ async def test_rate_command_falls_back_to_the_cached_range_when_the_probe_fails(
 
     bus.call = call  # type: ignore[method-assign]
     backend = _backend(bus)
-    backend._states["vlc"] = MediaState(
+    backend._players["vlc"].state = MediaState(
         available=True, rate=1.0, minimum_rate=0.01, maximum_rate=100.0
     )
 
@@ -228,7 +228,7 @@ async def test_rate_write_marks_the_position_for_reread() -> None:
     backend = _backend(bus)
 
     await backend.send_command("vlc", "rate", 2.0)
-    assert "vlc" in backend._position_dirty
+    assert backend._players["vlc"].position_dirty
 
 
 async def test_fake_backend_applies_a_clamped_rate() -> None:

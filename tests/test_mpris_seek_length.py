@@ -75,8 +75,7 @@ async def _backend(
     bus.set_owner(BUS, ":1.42")
     backend = DbusMprisBackend(clock=clock)
     backend._bus = bus
-    backend._owned_names = [ROW]
-    backend._owners = {ROW: ":1.42"}
+    backend._add_player(ROW, owner=":1.42")
     bus.add_message_handler(backend._on_message)
     assert await backend.read_state(ROW) is not None
     return backend, bus
@@ -296,9 +295,10 @@ async def test_a_player_that_leaves_forgets_the_carried_length() -> None:
     backend, bus = await _backend(PLAYING, clock)
     await _replay_firefox_seek(backend, bus, clock)
     await backend.read_state(ROW)
-    assert ROW in backend._track_lengths
-    backend._forget_row(ROW)
-    assert ROW not in backend._track_lengths
+    assert backend._carrying_length(ROW)
+    bus.emit_name_owner_changed(BUS, ":1.42", None)
+    bus.emit_name_owner_changed(BUS, None, ":1.43")
+    assert backend._players[ROW].track_length is None
 
 
 @requires_dbus
@@ -307,14 +307,13 @@ async def test_refresh_names_forgets_a_vanished_rows_seek_state() -> None:
     backend, bus = await _backend(PLAYING, clock)
     await _replay_firefox_seek(backend, bus, clock)
     await backend.read_state(ROW)
-    assert ROW in backend._track_lengths
-    assert ROW in backend._seeked_at
+    assert backend._players[ROW].track_length is not None
+    assert backend._players[ROW].seeked_at is not None
 
     backend.list_names = lambda: []
     await backend.refresh_names()
     assert backend.row_ids() == []
-    assert ROW not in backend._track_lengths
-    assert ROW not in backend._seeked_at
+    assert ROW not in backend._players
 
 
 def test_track_length_rule() -> None:
@@ -463,7 +462,7 @@ async def test_a_signalled_position_of_zero_while_carried_keeps_the_anchor() -> 
 
     clock.advance(2.0)
     bus.emit_properties_changed(BUS, PLAYER_INTERFACE, {"Position": 0})
-    state = backend._states[ROW]
+    state = backend._players[ROW].state
     assert state.duration == 3600.0
     assert position_at(state, clock.now) == pytest.approx(SEEKED_S + (clock.now - seeked_at))
 
@@ -475,7 +474,7 @@ async def test_a_full_read_of_zero_while_carried_keeps_the_anchor_and_length() -
     seeked_at = clock.now - 0.03
 
     clock.advance(2.0)
-    backend._needs_full_read.add(ROW)
+    backend._players[ROW].needs_full_read = True
     getalls = sum(1 for c in bus.calls if c["member"] == "GetAll")
     state = await backend.read_state(ROW)
     assert sum(1 for c in bus.calls if c["member"] == "GetAll") == getalls + 1
