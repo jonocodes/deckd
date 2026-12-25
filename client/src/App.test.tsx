@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClientMessage, MediaStateMessage, ServerChromeMedia, ServerDeck, ServerMediaError, ServerActionError, ServerState, ServerWidgetUpdate } from "./protocol";
+import type { ClientMessage, MediaStateMessage, ServerChromeMedia, ServerDeck, ServerMediaError, ServerActionError, ServerMessage, ServerState, ServerWidgetUpdate } from "./protocol";
 
 const send = vi.fn<(message: ClientMessage) => void>();
 let chromeMediaHandler: ((m: ServerChromeMedia) => void) | null = null;
@@ -21,26 +21,14 @@ let actionErrorHandler: ((m: ServerActionError) => void) | null = null;
 let mediaStateHandler: ((m: MediaStateMessage) => void) | null = null;
 let widgetUpdateHandler: ((m: ServerWidgetUpdate) => void) | null = null;
 vi.mock("./socket", () => ({
-  useDeckdSocket: (
-    deckCb: (m: ServerDeck) => void,
-    widgetUpdateCb: (m: ServerWidgetUpdate) => void,
-    mediaStateCb: ((m: MediaStateMessage) => void) | undefined,
-    chromeMediaCb: ((m: ServerChromeMedia) => void) | undefined,
-    _confirmRequestCb: unknown,
-    _runningWindowsCb: unknown,
-    sessionStateCb: ((m: ServerState) => void) | undefined,
-    mediaErrorCb: ((m: ServerMediaError) => void) | undefined,
-    _healthCb: unknown,
-    actionErrorCb: ((m: ServerActionError) => void) | undefined,
-    _options: unknown,
-  ) => {
-    onDeck.mockImplementation(deckCb);
-    widgetUpdateHandler = widgetUpdateCb;
-    mediaStateHandler = mediaStateCb ?? null;
-    chromeMediaHandler = chromeMediaCb ?? null;
-    sessionStateHandler = sessionStateCb ?? null;
-    mediaErrorHandler = mediaErrorCb ?? null;
-    actionErrorHandler = actionErrorCb ?? null;
+  useDeckdSocket: (onMessage: (m: ServerMessage) => void, _options: unknown) => {
+    onDeck.mockImplementation(onMessage);
+    widgetUpdateHandler = onMessage;
+    mediaStateHandler = onMessage;
+    chromeMediaHandler = onMessage;
+    sessionStateHandler = onMessage;
+    mediaErrorHandler = onMessage;
+    actionErrorHandler = onMessage;
     return {
       get status() {
         return mockStatus;
@@ -1068,6 +1056,23 @@ describe("App — session lock takeover", () => {
     const trackpadBtn = screen.getByRole("button", { name: /manual control/i });
     expect(windowsBtn.getAttribute("disabled")).toBe("");
     expect(trackpadBtn.getAttribute("disabled")).toBe("");
+  });
+
+  it("while locked, the trackpad and running-programs shortcuts do nothing but now playing still opens", () => {
+    render(<App />);
+    act(() => sessionStateHandler?.({ type: "state", locked: true, blanked: false }));
+    for (const key of ["1", "5"]) {
+      const event = new KeyboardEvent("keydown", { key, cancelable: true });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    fireEvent.pointerDown(screen.getByRole("button", { name: /manual control/i }));
+    expect(window.location.pathname).toBe("/");
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "2" });
+    expect(send).toHaveBeenCalledWith({ type: "select_view", view: "mpris" });
   });
 
   it("announces the lock and the unlock in the live region, and restores the grid", () => {

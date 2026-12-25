@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getDemoDeck, getDemoMediaStates, getDemoView, getDemoWidgetState, SHOWCASE_MEDIA_STATES } from "./demo";
+import { EMPTY_CLIENT_STATE, seedClientState } from "./client-state";
+import { getDemoDeck, getDemoMediaStates, getDemoMessages, getDemoView, getDemoWidgetState, SHOWCASE_MEDIA_STATES } from "./demo";
 
 const at = (search: string) => window.history.replaceState(null, "", `/${search}`);
 
@@ -41,5 +42,22 @@ describe("GIMP demo (homepage hero)", () => {
   it("other demos seed no app state", () => {
     at("?demo=gmail");
     expect(getDemoWidgetState()).toBeNull();
+  });
+});
+
+describe("demo frames (what the app seeds its state from)", () => {
+  afterEach(() => at(""));
+
+  it("outside demo mode there are none", () => {
+    expect(getDemoMessages()).toEqual([]);
+  });
+
+  it("?demo=gimp seeds the deck, its app state, players and meter readings", () => {
+    at("?demo=gimp");
+    const state = seedClientState(EMPTY_CLIENT_STATE, getDemoMessages(), 0);
+    expect(state.deck?.app).toBe("gimp");
+    expect(state.widgetFaces?.deck).toBe("gimp");
+    expect(Object.keys(state.mediaStates).length).toBeGreaterThan(0);
+    expect(state.meterReadings.cpu_percent?.stale).toBe(false);
   });
 });

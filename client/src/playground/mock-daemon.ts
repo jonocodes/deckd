@@ -1,5 +1,5 @@
-/* In-browser stand-in for the daemon: speaks the real wire protocol through
- * ``useDeckdSocket``'s callback surface, so everything downstream is the real UI.
+/* In-browser stand-in for the daemon: emits real ``ServerMessage``s into the
+ * same reducer the socket feeds, so everything downstream is the real UI.
  * Kept deterministic (fixed tick dt, no wall clock / RNG) so it can serve as a
  * test fixture. */
 import type {
@@ -8,19 +8,11 @@ import type {
   MediaState,
   ServerChromeMedia,
   ServerDeck,
-  ServerRunningWindows,
+  ServerMessage,
   ServerWidgetUpdate,
 } from "../protocol";
 
 type AppFrame = ServerDeck | MediaState | ServerWidgetUpdate | ServerChromeMedia;
-
-export type DaemonEmit = {
-  onDeck: (m: ServerDeck) => void;
-  onMediaState: (m: MediaState) => void;
-  onWidgetUpdate: (m: ServerWidgetUpdate) => void;
-  onChromeMedia?: (m: ServerChromeMedia) => void;
-  onRunningWindows?: (m: ServerRunningWindows) => void;
-};
 
 interface VirtualApp {
   readonly id: string;
@@ -259,7 +251,7 @@ export class MockDaemon {
   private order: string[];
   private timer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private emit: DaemonEmit) {
+  constructor(private emit: (msg: ServerMessage) => void) {
     this.apps = [new MusicApp(), new LightsApp(), new BrowserApp()];
     this.order = this.apps.map((a) => a.id);
   }
@@ -275,13 +267,13 @@ export class MockDaemon {
   }
 
   start(): void {
-    this.emitFrame(this.current.deck());
+    this.emit(this.current.deck());
     this.emitRunningWindows();
     // Seed every app's state, not just the focused one, so a background app
     // (the music player) is already live the moment you switch to it.
-    for (const app of this.apps) app.initialFrames().forEach((f) => this.emitFrame(f));
+    for (const app of this.apps) app.initialFrames().forEach((f) => this.emit(f));
     this.timer = setInterval(() => {
-      for (const app of this.apps) app.tick(TICK_DT).forEach((f) => this.emitFrame(f));
+      for (const app of this.apps) app.tick(TICK_DT).forEach((f) => this.emit(f));
     }, TICK_MS);
   }
 
@@ -298,19 +290,19 @@ export class MockDaemon {
       return;
     }
     if (msg.type === "clear_view") {
-      this.emitFrame(this.current.deck());
+      this.emit(this.current.deck());
       return;
     }
     // The client renders chrome views itself here; there is no view deck to push.
     if (msg.type === "select_view") return;
-    this.current.handle(msg).forEach((f) => this.emitFrame(f));
+    this.current.handle(msg).forEach((f) => this.emit(f));
   }
 
   private focus(id: string): void {
     if (!this.apps.some((a) => a.id === id)) return;
     this.order = [id, ...this.order.filter((x) => x !== id)];
-    this.emitFrame(this.current.deck());
-    this.current.initialFrames().forEach((f) => this.emitFrame(f));
+    this.emit(this.current.deck());
+    this.current.initialFrames().forEach((f) => this.emit(f));
     this.emitRunningWindows();
   }
 
@@ -319,23 +311,6 @@ export class MockDaemon {
       const app = this.byId(id);
       return { window_id: app.id, label: app.windowLabel, icon: app.icon };
     });
-    this.emit.onRunningWindows?.({ type: "running_windows", windows });
-  }
-
-  private emitFrame(frame: AppFrame): void {
-    switch (frame.type) {
-      case "deck":
-        this.emit.onDeck(frame);
-        break;
-      case "media_state":
-        this.emit.onMediaState(frame);
-        break;
-      case "widget_update":
-        this.emit.onWidgetUpdate(frame);
-        break;
-      case "chrome_media":
-        this.emit.onChromeMedia?.(frame);
-        break;
-    }
+    this.emit({ type: "running_windows", windows });
   }
 }

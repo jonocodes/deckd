@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ClientMessage,
-  ServerChromeMedia,
   ServerDeck,
+  ServerMessage,
   ServerRunningWindows,
 } from "./protocol";
 
@@ -14,17 +14,9 @@ const mockStatus: "connecting" | "open" | "closed" | "unauthorized" = "open";
 const authenticate = vi.fn();
 const deauthenticate = vi.fn();
 vi.mock("./socket", () => ({
-  useDeckdSocket: (
-    deckCb: (m: ServerDeck) => void,
-    _widgetUpdate: unknown,
-    _mediaState: unknown,
-    _chromeMediaCb: ((m: ServerChromeMedia) => void) | undefined,
-    _confirmRequest: unknown,
-    runningWindowsCb: ((m: ServerRunningWindows) => void) | undefined,
-    _options: unknown,
-  ) => {
-    onDeck.mockImplementation(deckCb);
-    runningWindowsHandler = runningWindowsCb ?? null;
+  useDeckdSocket: (onMessage: (m: ServerMessage) => void, _options: unknown) => {
+    onDeck.mockImplementation(onMessage);
+    runningWindowsHandler = onMessage;
     return {
       get status() {
         return mockStatus;

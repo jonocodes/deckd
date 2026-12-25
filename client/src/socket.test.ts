@@ -35,12 +35,6 @@ class FakeWebSocket {
 
 const noop = () => {};
 
-function hookArgs() {
-  // Stable identities: a fresh callback per render would re-run the hook's
-  // connect effect and spin up a feedback loop of sockets.
-  return [noop, noop, noop] as const;
-}
-
 describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
   beforeEach(() => {
     FakeWebSocket.instances = [];
@@ -60,7 +54,7 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
 
   it("counts a failed health gate as attempt 1", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("down"))));
-    const { result } = renderHook(() => useDeckdSocket(...hookArgs()));
+    const { result } = renderHook(() => useDeckdSocket(noop));
     await waitFor(() =>
       expect(result.current.lastError).toBe("daemon not reachable"),
     );
@@ -70,7 +64,7 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
   });
 
   it("resets attempt on open and records the last error on close", async () => {
-    const { result } = renderHook(() => useDeckdSocket(...hookArgs()));
+    const { result } = renderHook(() => useDeckdSocket(noop));
     await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
     act(() => FakeWebSocket.instances[0].open());
     expect(result.current.status).toBe("open");
@@ -83,7 +77,7 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
   });
 
   it("counts attempts as the retry loop runs", async () => {
-    const { result } = renderHook(() => useDeckdSocket(...hookArgs()));
+    const { result } = renderHook(() => useDeckdSocket(noop));
     await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
     act(() => FakeWebSocket.instances[0].open());
     act(() => FakeWebSocket.instances[0].fail(1006));
@@ -99,74 +93,102 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
     );
   });
 
-  it("routes a health frame to onHealth (issue #195)", async () => {
-    const onHealth = vi.fn();
-    renderHook(() =>
-      useDeckdSocket(noop, noop, noop, undefined, undefined, undefined, undefined, undefined, onHealth),
-    );
+  async function openWith(onMessage: (msg: unknown) => void) {
+    const hook = renderHook(({ cb }) => useDeckdSocket(cb), { initialProps: { cb: onMessage } });
     await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
     const ws = FakeWebSocket.instances[0];
     act(() => ws.open());
-    const frame = { type: "health", issues: [] };
-    act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
-    expect(onHealth).toHaveBeenCalledWith(frame);
+    return { ...hook, ws };
+  }
+
+  it("forwards every daemon frame to onMessage as sent", async () => {
+    const onMessage = vi.fn();
+    const { ws } = await openWith(onMessage);
+    const frames = [
+      { type: "deck", app: "gimp", widgets: [{ id: "a", kind: "button" }] },
+      { type: "running_windows", windows: [{ window_id: "w1", label: "Firefox" }] },
+      { type: "health", issues: [{ id: "x" }] },
+      {
+        type: "action_error",
+        id: "new-window",
+        reason: "permission_denied",
+        issue_id: "accessibility_missing",
+        message: "Key press blocked: deckd.app needs Accessibility permission.",
+      },
+      { type: "widget_state", deck: "gimp", widgets: [{ id: "paintbrush", face: 1, active: true }] },
+      { type: "error", reason: "screen_locked" },
+    ];
+    for (const frame of frames) act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
+    expect(onMessage.mock.calls.slice(-frames.length).map((c) => c[0])).toEqual(frames);
   });
 
-  it("routes an action_error frame to onActionError (issue #196)", async () => {
-    const onActionError = vi.fn();
-    renderHook(() =>
-      useDeckdSocket(
-        noop, noop, noop, undefined, undefined, undefined, undefined, undefined, undefined, onActionError,
-      ),
-    );
-    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
-    const ws = FakeWebSocket.instances[0];
-    act(() => ws.open());
-    const frame = {
-      type: "action_error",
-      id: "new-window",
-      reason: "permission_denied",
-      issue_id: "accessibility_missing",
-      message: "Key press blocked: deckd.app needs Accessibility permission.",
-    };
-    act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
-    expect(onActionError).toHaveBeenCalledWith(frame);
+  it("handles an unauthorized rejection itself instead of forwarding it", async () => {
+    const onMessage = vi.fn();
+    const { result, ws } = await openWith(onMessage);
+    onMessage.mockClear();
+    act(() => ws.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
+    expect(result.current.status).toBe("unauthorized");
+    expect(onMessage).not.toHaveBeenCalled();
   });
 
-  it("routes a widget_state frame to options.onWidgetState (ADR-0015)", async () => {
-    const onWidgetState = vi.fn();
-    renderHook(() =>
-      useDeckdSocket(
-        noop, noop, noop, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-        { onWidgetState },
-      ),
-    );
-    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
-    const ws = FakeWebSocket.instances[0];
-    act(() => ws.open());
-    const frame = { type: "widget_state", deck: "gimp", widgets: [{ id: "paintbrush", face: 1, active: true }] };
+  it("a new onMessage identity neither reconnects nor loses frames", async () => {
+    const first = vi.fn();
+    const { rerender, ws } = await openWith(first);
+    const second = vi.fn();
+    rerender({ cb: second });
+    expect(FakeWebSocket.instances.length).toBe(1);
+    const frame = { type: "chrome_media", available: true, playing: true, playing_count: 1 };
     act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
-    expect(onWidgetState).toHaveBeenCalledWith(frame);
+    expect(second).toHaveBeenCalledWith(frame);
+    expect(first).not.toHaveBeenCalledWith(frame);
   });
 
   it("a new connection resets health to empty before the daemon's replay", async () => {
     // A healthy daemon sends no ``health`` frame on connect, so an issue that
     // cleared while disconnected must not leave a stale banner.
-    const onHealth = vi.fn();
-    renderHook(() =>
-      useDeckdSocket(noop, noop, noop, undefined, undefined, undefined, undefined, undefined, onHealth),
-    );
-    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
-    const ws = FakeWebSocket.instances[0];
-    act(() => ws.open());
-    expect(onHealth).toHaveBeenLastCalledWith({ type: "health", issues: [] });
+    const onMessage = vi.fn();
+    const { ws } = await openWith(onMessage);
+    expect(onMessage).toHaveBeenLastCalledWith({ type: "health", issues: [] });
     const frame = { type: "health", issues: [{ id: "x" }] };
     act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
-    expect(onHealth).toHaveBeenLastCalledWith(frame);
+    expect(onMessage).toHaveBeenLastCalledWith(frame);
+  });
+
+  it("a rejected socket's late 4401 close doesn't hijack the connection authenticate() opened", async () => {
+    const { result, ws: rejected } = await openWith(noop);
+    act(() => rejected.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
+    expect(result.current.status).toBe("unauthorized");
+
+    act(() => result.current.authenticate("hunter2"));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(2));
+    act(() => rejected.fail(4401));
+    expect(result.current.status).toBe("connecting");
+
+    const current = FakeWebSocket.instances[1];
+    act(() => current.open());
+    expect(result.current.status).toBe("open");
+    expect(JSON.parse(current.sent[0])).toMatchObject({ type: "hello", password: "hunter2" });
+
+    // The daemon restarts: the new connection must still reconnect.
+    act(() => current.fail(1006));
+    expect(result.current.retrying).toBe(true);
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(3), { timeout: 2000 });
+  });
+
+  it("ignores frames from a socket that has been replaced", async () => {
+    const onMessage = vi.fn();
+    const { result, ws: old } = await openWith(onMessage);
+    act(() => result.current.retryNow());
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(2));
+    onMessage.mockClear();
+    act(() => old.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
+    act(() => old.onmessage?.({ data: JSON.stringify({ type: "health", issues: [] }) }));
+    expect(onMessage).not.toHaveBeenCalled();
+    expect(result.current.status).toBe("connecting");
   });
 
   it("cancel stops the retry loop; retry resumes it", async () => {
-    const { result } = renderHook(() => useDeckdSocket(...hookArgs()));
+    const { result } = renderHook(() => useDeckdSocket(noop));
     await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
     act(() => FakeWebSocket.instances[0].open());
     act(() => FakeWebSocket.instances[0].fail(1006));
@@ -204,7 +226,7 @@ describe("useDeckdSocket — liveness ping (issue #317)", () => {
   });
 
   async function openSocket() {
-    const hook = renderHook(() => useDeckdSocket(...hookArgs()));
+    const hook = renderHook(() => useDeckdSocket(noop));
     await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
     vi.useFakeTimers();
     const ws = FakeWebSocket.instances[0];

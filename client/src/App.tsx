@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { Lock as LockIcon, Moon as MoonIcon, Settings as SettingsIcon, Globe as GlobeIcon, Maximize as MaximizeIcon, Minimize as MinimizeIcon } from "lucide-react";
 import { LayoutGrid as LayoutGridIcon, Music as MusicIcon, PointerIcon } from "lucide-react";
-import { useDeckdSocket } from "./socket";
+import { useDeckdSocket, type ConnectionStatus } from "./socket";
 import { ButtonGrid } from "./ButtonGrid";
 import { JogStrip } from "./JogStrip";
 import { ManualControl } from "./ManualControl";
@@ -10,10 +11,10 @@ import { RunningWindowsList } from "./RunningWindowsList";
 import { Tooltip } from "./Tooltip";
 import { PasswordGate } from "./PasswordGate";
 import { Settings } from "./Settings";
-import { useMeterStore } from "./meter-store";
-import { facesForDeck, facesFromMessage } from "./widget-state";
-import type { WidgetFaces } from "./widget-state";
-import { useMediaStore } from "./media-store";
+import { usePersistReadings, loadPersistedReadings, visibleReadings } from "./meter-store";
+import { facesForDeck } from "./widget-state";
+import { visibleMediaStates } from "./media-store";
+import { clientReducer, EMPTY_CLIENT_STATE, seedClientState } from "./client-state";
 import {
   clampCellSize,
   useCellBand,
@@ -33,23 +34,12 @@ import {
 import type { CSSProperties } from "react";
 import { useWakeLock } from "./wake-lock";
 import { useFullscreen } from "./fullscreen";
-import { getDemoDeck, getDemoView, getDemoMediaStates, getDemoWidgetState, MEDIA_DEMO_STATES, METER_DEMO_SEEDS, EDITOR_DEMO_DECKS } from "./demo";
+import { getDemoDeck, getDemoView, getDemoMessages, EDITOR_DEMO_DECKS } from "./demo";
 import { usePlaygroundDaemon } from "./playground/usePlaygroundDaemon";
 import { PlaygroundAppSwitcher } from "./playground/PlaygroundAppSwitcher";
 import { Icon } from "./Icon";
 import type { JogHandle } from "./JogStrip";
-import type {
-  Icon as IconRef,
-  ServerChromeMedia,
-  ServerDeck,
-  HealthIssue,
-  ServerHealth,
-  ServerMediaError,
-  ServerActionError,
-  ServerRunningWindows,
-  ServerState,
-  WindowListEntry,
-} from "./protocol";
+import type { Icon as IconRef, ServerMessage } from "./protocol";
 import { EDITOR_VIEW_ID, MPRIS_VIEW_ID, WINDOWS_VIEW_ID } from "./protocol";
 import { isTypingTarget, onActivate } from "./a11y";
 import { Editor } from "./Editor";
@@ -59,11 +49,8 @@ import { ConnectionOverlay } from "./ConnectionOverlay";
 import { MediaErrorToast } from "./MediaErrorToast";
 import { ActionErrorToast } from "./ActionErrorToast";
 import { HealthBanner } from "./HealthBanner";
-import type { Widget, ConfirmRequestMessage, MediaCommandMessage, ServerWidgetState } from "./protocol";
-import { wireWindowsToServer } from "./protocol";
+import type { Widget, MediaCommandMessage } from "./protocol";
 import { pathForView, viewFromPath, type View } from "./view-routing";
-
-type SocketStatus = "connecting" | "open" | "closed" | "unauthorized";
 
 /** The daemon only book-keeps pad / jog ids, so these can't collide with deck widgets. */
 const CHROME_JOG_ID = "__chrome__";
@@ -71,7 +58,14 @@ const TRACKPAD_ID = "__trackpad__";
 
 const CHROME_JOG_HANDLE: JogHandle = { id: CHROME_JOG_ID };
 
-const STATUS_LABEL: Record<SocketStatus, string> = {
+/** Chrome views the daemon also tracks, so it can pin them across focus changes. */
+const DAEMON_VIEW_IDS: Partial<Record<View, string>> = {
+  nowplaying: MPRIS_VIEW_ID,
+  editor: EDITOR_VIEW_ID,
+  windows: WINDOWS_VIEW_ID,
+};
+
+const STATUS_LABEL: Record<ConnectionStatus, string> = {
   open: "live",
   connecting: "reconnecting",
   closed: "disconnected",
@@ -89,12 +83,11 @@ const HOSTNAME = (() => {
 })();
 
 export function App() {
-  const demoDeck = getDemoDeck();
+  const isDemo = getDemoDeck() !== null;
   const isPlayground = useMemo(
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("playground"),
     [],
   );
-  const [deck, setDeck] = useState<ServerDeck | null>(demoDeck);
   const [view, setView] = useState<View>(() => {
     const demoView = getDemoView();
     return demoView === "deck" ? viewFromPath(window.location.pathname) : demoView;
@@ -122,14 +115,31 @@ export function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-  const onDeck = useCallback((m: ServerDeck) => setDeck(m), []);
-  // Keyed by deck so a late frame for the deck we just left never restyles the new one.
-  const [widgetFaces, setWidgetFaces] = useState<WidgetFaces | null>(() => {
-    const seeded = getDemoWidgetState();
-    return seeded ? facesFromMessage(seeded) : null;
-  });
-  const onWidgetState = useCallback((m: ServerWidgetState) => setWidgetFaces(facesFromMessage(m)), []);
-  // So the meter store can drop readings that are no longer on screen.
+  // Demo mode has no socket, so it starts from the frames a daemon would have pushed.
+  const [client, dispatch] = useReducer(clientReducer, undefined, () =>
+    seedClientState(
+      { ...EMPTY_CLIENT_STATE, meterReadings: loadPersistedReadings() },
+      getDemoMessages(),
+      performance.now(),
+    ),
+  );
+  const {
+    deck,
+    widgetFaces,
+    chromeMedia,
+    runningWindows,
+    session: sessionState,
+    mediaError,
+    actionError,
+    healthIssues,
+    pendingConfirm,
+  } = client;
+  const onMessage = useCallback(
+    (msg: ServerMessage) => dispatch({ type: "received", msg, at: performance.now() }),
+    [],
+  );
+  usePersistReadings(client.meterReadings);
+  // So meter cells drop readings that are no longer on screen.
   const activeMeterSources = useMemo(() => {
     const sources = new Set<string>();
     if (deck) {
@@ -143,7 +153,10 @@ export function App() {
     }
     return sources;
   }, [deck]);
-  const meter = useMeterStore(activeMeterSources);
+  const meterReadings = useMemo(
+    () => visibleReadings(client.meterReadings, activeMeterSources),
+    [client.meterReadings, activeMeterSources],
+  );
   const activeMediaIds = useMemo(() => new Set((deck?.widgets ?? []).filter((w) => w.kind === "media").map((w) => w.id)), [deck]);
   // The daemon enumerates now-playing rows (``mpris.<suffix>``) at runtime, so match by prefix.
   const activeMediaPrefixes = useMemo(
@@ -157,83 +170,25 @@ export function App() {
       ) ?? null,
     [deck],
   );
-  const media = useMediaStore(activeMediaIds, activeMediaPrefixes);
-  // Depend on the stable ``meter.onUpdate``, never ``meter``: its fresh identity each render would reconnect the socket in a loop.
-  const pushReading = meter.onUpdate;
-  const onWidgetUpdate = pushReading;
-  const onMediaState = media.onUpdate;
-  const [chromeMedia, setChromeMedia] = useState<ServerChromeMedia | null>(null);
-  const onChromeMedia = useCallback((m: ServerChromeMedia) => setChromeMedia(m), []);
+  const mediaStates = useMemo(
+    () => visibleMediaStates(client.mediaStates, activeMediaIds, activeMediaPrefixes),
+    [client.mediaStates, activeMediaIds, activeMediaPrefixes],
+  );
   // macOS has no session bus. No frame yet, or a daemon without the field, reads as supported.
   const mediaUnsupported = chromeMedia?.supported === false;
-  const [runningWindows, setRunningWindows] = useState<WindowListEntry[] | undefined>(undefined);
-  const onRunningWindows = useCallback((m: ServerRunningWindows) => setRunningWindows(m.windows), []);
-  const [sessionState, setSessionState] = useState<ServerState | null>(null);
-  const onSessionState = useCallback((m: ServerState) => setSessionState(m), []);
-  const [mediaError, setMediaError] = useState<ServerMediaError | null>(null);
   // ``media_error`` doesn't echo the command, so remember the last one per id for Retry.
   const lastMediaCommandRef = useRef<
     Record<string, { command: MediaCommandMessage["command"]; value?: number }>
   >({});
-  // Both toasts sit in the same spot, so the newer failure replaces the older one.
-  const [actionError, setActionError] = useState<ServerActionError | null>(null);
-  const onMediaError = useCallback((m: ServerMediaError) => {
-    setActionError(null);
-    setMediaError(m);
-  }, []);
-  const onActionError = useCallback((m: ServerActionError) => {
-    setMediaError(null);
-    setActionError(m);
-  }, []);
-  const [healthIssues, setHealthIssues] = useState<HealthIssue[]>([]);
-  const onHealth = useCallback((m: ServerHealth) => setHealthIssues(m.issues), []);
   // Held here, not in the banner, so a lock takeover (which unmounts it) doesn't bring them back.
   const [dismissedHealth, setDismissedHealth] = useState<ReadonlySet<string>>(() => new Set());
   const dismissHealth = useCallback(
     (id: string) => setDismissedHealth((prev) => new Set(prev).add(id)),
     [],
   );
-  // Demo mode has no socket, so seed the stores with fixture readings.
-  const isDemo = demoDeck !== null;
-  useEffect(() => {
-    if (!isDemo) return;
-    for (const state of MEDIA_DEMO_STATES) onMediaState(state);
-    for (const state of getDemoMediaStates()) onMediaState(state);
-    for (const [source, seed] of Object.entries(METER_DEMO_SEEDS)) {
-      onWidgetUpdate({ type: "widget_update", id: source, source, value: seed.value, unit: seed.unit });
-    }
-  }, [isDemo, onMediaState, onWidgetUpdate]);
-  const [pendingConfirm, setPendingConfirm] = useState<
-    { confirmId: string; widgetId: string } | null
-  >(null);
-  const onConfirmRequest = useCallback(
-    (m: ConfirmRequestMessage) =>
-      setPendingConfirm({ confirmId: m.confirm_id, widgetId: m.widget_id }),
-    [],
-  );
   // Both hooks always run (rules of hooks); only the enabled one connects.
-  const realSocket = useDeckdSocket(
-    onDeck,
-    onWidgetUpdate,
-    onMediaState,
-    onChromeMedia,
-    onConfirmRequest,
-    onRunningWindows,
-    onSessionState,
-    onMediaError,
-    onHealth,
-    onActionError,
-    { enabled: !demoDeck && !isPlayground, onWidgetState },
-  );
-  const playgroundSocket = usePlaygroundDaemon(
-    onDeck,
-    onWidgetUpdate,
-    onMediaState,
-    onChromeMedia,
-    onConfirmRequest,
-    onRunningWindows,
-    { enabled: isPlayground },
-  );
+  const realSocket = useDeckdSocket(onMessage, { enabled: !isDemo && !isPlayground });
+  const playgroundSocket = usePlaygroundDaemon(onMessage, { enabled: isPlayground });
   const {
     status,
     send,
@@ -247,10 +202,9 @@ export function App() {
     cancelReconnect,
     retryNow,
   } = isPlayground ? playgroundSocket : realSocket;
-  const markMetersStale = meter.markAllStale;
   useEffect(() => {
-    if (status !== "open") markMetersStale();
-  }, [status, markMetersStale]);
+    if (status !== "open") dispatch({ type: "connection_lost" });
+  }, [status]);
   // Blanked-but-unlocked keeps presses enabled so the first tap wakes the machine.
   const screenLocked = sessionState?.locked ?? false;
   const screenBlanked = !screenLocked && (sessionState?.blanked ?? false);
@@ -268,9 +222,9 @@ export function App() {
   const onConfirmResponse = useCallback(
     (confirmId: string, decision: "confirm" | "cancel") => {
       send({ type: "confirm_response", confirm_id: confirmId, decision });
-      setPendingConfirm(null);
+      dispatch({ type: "dismiss_confirm" });
     },
-    [send, setPendingConfirm],
+    [send],
   );
   const onConfirm = useCallback(
     (confirmId: string) => onConfirmResponse(confirmId, "confirm"),
@@ -332,7 +286,7 @@ export function App() {
   // Clear the toast first so the retry is visibly a fresh attempt.
   const retryMedia = useCallback(() => {
     const failed = mediaError;
-    setMediaError(null);
+    dispatch({ type: "dismiss_media_error" });
     if (!failed) return;
     const last = lastMediaCommandRef.current[failed.id];
     if (!last) return;
@@ -342,50 +296,12 @@ export function App() {
         : { type: "media_command", id: failed.id, command: last.command, value: last.value },
     );
   }, [mediaError, send]);
-  // Opening another chrome view deliberately doesn't ``clear_view``, so the
-  // daemon keeps this view pinned across a brief settings detour.
-  const toggleNowPlaying = useCallback(() => {
-    if (view === "nowplaying") {
-      navigate("deck");
-      send({ type: "clear_view" });
-    } else {
-      navigate("nowplaying");
-      send({ type: "select_view", view: MPRIS_VIEW_ID });
-    }
-  }, [navigate, view, send]);
-  const toggleEditor = useCallback(() => {
-    if (view === "editor") {
-      navigate("deck");
-      send({ type: "clear_view" });
-    } else {
-      navigate("editor");
-      send({ type: "select_view", view: EDITOR_VIEW_ID });
-    }
-  }, [navigate, view, send]);
-  const toggleWindows = useCallback(() => {
-    if (view === "windows") {
-      navigate("deck");
-      send({ type: "clear_view" });
-    } else {
-      navigate("windows");
-      send({ type: "select_view", view: WINDOWS_VIEW_ID });
-    }
-  }, [navigate, view, send]);
   // Shared by the running-programs rows and the Playground app switcher.
   const raiseWindow = useCallback(
     (windowId: string) => send({ type: "raise_window", window_id: windowId }),
     [send],
   );
-  const openTrackpad = useCallback(
-    () => navigate(view === "trackpad" ? "deck" : "trackpad"),
-    [navigate, view],
-  );
-  const openSettings = useCallback(
-    () => navigate(view === "settings" ? "deck" : "settings"),
-    [navigate, view],
-  );
 
-  const lastChromeFocus = useRef<HTMLElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const trackpadBtnRef = useRef<HTMLButtonElement | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -394,6 +310,46 @@ export function App() {
   const windowsBtnRef = useRef<HTMLButtonElement | null>(null);
   // A window-level Escape targets the body, so remember which button opened the view.
   const viewOriginRef = useRef<HTMLElement | null>(null);
+
+  const closeView = useCallback(() => {
+    navigate("deck");
+    if (DAEMON_VIEW_IDS[view]) send({ type: "clear_view" });
+  }, [navigate, view, send]);
+  // Opening another chrome view deliberately doesn't ``clear_view``, so the
+  // daemon keeps this view pinned across a brief settings detour.
+  const toggleView = useCallback(
+    (target: View) => {
+      if (view === target) {
+        closeView();
+        return;
+      }
+      navigate(target);
+      const daemonView = DAEMON_VIEW_IDS[target];
+      if (daemonView) send({ type: "select_view", view: daemonView });
+    },
+    [closeView, navigate, view, send],
+  );
+  const toggleViewFrom = useCallback(
+    (origin: RefObject<HTMLElement | null>, target: View) => {
+      viewOriginRef.current = origin.current;
+      toggleView(target);
+    },
+    [toggleView],
+  );
+  // ``lockGated``: the view drives the focused window, so it can't open while locked.
+  const chromeButtonHandlers = (origin: RefObject<HTMLElement | null>, target: View, lockGated = false) => {
+    const open = () => {
+      if (lockGated && screenLocked) return;
+      toggleViewFrom(origin, target);
+    };
+    return { onPointerDown: open, onKeyDown: onActivate(open) };
+  };
+  // Leaves whatever view is pinned, chrome or not, for the focused app's deck.
+  const returnToFocusedApp = () => {
+    navigate("deck");
+    send({ type: "clear_view" });
+  };
+
   // A view opened on load or by touch shouldn't paint a focus ring on its first control.
   const keyboardInputRef = useRef(false);
   useEffect(() => {
@@ -414,9 +370,8 @@ export function App() {
 
   useEffect(() => {
     if (view === "deck") {
-      const target = viewOriginRef.current ?? lastChromeFocus.current;
+      const target = viewOriginRef.current;
       viewOriginRef.current = null;
-      lastChromeFocus.current = null;
       // Deferred: on the first paint after a view switch the button isn't in the DOM yet.
       const id = window.setTimeout(() => {
         moveFocus(target);
@@ -450,50 +405,33 @@ export function App() {
 
   useEffect(() => {
     if (status === "unauthorized") return;
+    const shortcuts: Record<string, { target: View; origin: RefObject<HTMLElement | null>; lockGated?: boolean }> = {
+      "1": { target: "trackpad", origin: trackpadBtnRef, lockGated: true },
+      "2": { target: "nowplaying", origin: mediaBtnRef },
+      "3": { target: "settings", origin: settingsBtnRef },
+      // The editor button lives inside Settings, so focus returns to the settings button.
+      "4": { target: "editor", origin: settingsBtnRef },
+      "5": { target: "windows", origin: windowsBtnRef, lockGated: true },
+    };
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       // The trackpad IME needs the character keys.
       if (target && isTypingTarget(target)) return;
       if (e.key === "Escape" && view !== "deck") {
         e.preventDefault();
-        navigate("deck");
-        if (view === "nowplaying" || view === "editor" || view === "windows") send({ type: "clear_view" });
+        closeView();
         return;
       }
       if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const shortcut = shortcuts[e.key];
       // While locked, these views are gated; don't invite the user into a dead view.
-      if (screenLocked && (e.key === "1" || e.key === "5")) return;
-      if (e.key === "1") {
-        e.preventDefault();
-        viewOriginRef.current = trackpadBtnRef.current;
-        lastChromeFocus.current = trackpadBtnRef.current;
-        openTrackpad();
-      } else if (e.key === "2") {
-        e.preventDefault();
-        viewOriginRef.current = mediaBtnRef.current;
-        lastChromeFocus.current = mediaBtnRef.current;
-        toggleNowPlaying();
-      } else if (e.key === "3") {
-        e.preventDefault();
-        viewOriginRef.current = settingsBtnRef.current;
-        lastChromeFocus.current = settingsBtnRef.current;
-        openSettings();
-      } else if (e.key === "4") {
-        e.preventDefault();
-        // The editor button lives inside Settings, so focus returns to the settings button.
-        viewOriginRef.current = settingsBtnRef.current;
-        lastChromeFocus.current = settingsBtnRef.current;
-        toggleEditor();
-      } else if (e.key === "5") {
-        e.preventDefault();
-        viewOriginRef.current = windowsBtnRef.current;
-        lastChromeFocus.current = windowsBtnRef.current;
-        toggleWindows();
-      }
+      if (!shortcut || (shortcut.lockGated && screenLocked)) return;
+      e.preventDefault();
+      toggleViewFrom(shortcut.origin, shortcut.target);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, view, openTrackpad, openSettings, toggleNowPlaying, toggleEditor, toggleWindows, send, status, screenLocked]);
+  }, [view, closeView, toggleViewFrom, status, screenLocked]);
 
   const jogstripEnabled = deck?.jogstrip_enabled ?? true;
   const statusLabel = STATUS_LABEL[status];
@@ -617,7 +555,7 @@ export function App() {
   const showConnectionOverlay =
     !screenLocked && (retrying || status === "closed" || !!lastError);
   // The mock's running-windows frame is MRU-ordered, so its front is the focused app.
-  const playgroundApps = isPlayground ? wireWindowsToServer(runningWindows) : undefined;
+  const playgroundApps = isPlayground ? runningWindows : undefined;
 
   return (
     <>
@@ -698,7 +636,7 @@ export function App() {
               ) : nowPlayingWidget ? (
                 <NowPlayingCell
                   widget={nowPlayingWidget}
-                  states={media.states}
+                  states={mediaStates}
                   onCommand={nowPlayingCommand}
                   onValueCommand={mediaCommand}
                 />
@@ -748,7 +686,7 @@ export function App() {
               showKeyHints={showKeyHints.enabled}
               onShowKeyHintsChange={showKeyHints.setEnabled}
               onOpenHelp={() => navigate("help")}
-              onOpenEditor={toggleEditor}
+              onOpenEditor={() => toggleView("editor")}
             />
           ) : view === "help" ? (
             <ReflowHelp
@@ -770,13 +708,12 @@ export function App() {
             />
           ) : view === "windows" ? (
             <RunningWindowsList
-              windows={wireWindowsToServer(runningWindows)}
+              windows={runningWindows}
               lockedHost={screenLocked ? HOSTNAME : null}
               onRowTap={(windowId) => {
                 // The daemon raises fire-and-forget, so don't wait before closing.
                 raiseWindow(windowId);
-                navigate("deck");
-                send({ type: "clear_view" });
+                returnToFocusedApp();
               }}
             />
           ) : deck?.error ? (
@@ -800,11 +737,8 @@ export function App() {
               <pre className="deck-error-body">{deck.error}</pre>
               <button
                 className="deck-error-return"
-                onClick={() => {
-                  // Reachable while a chrome view is pinned, so clear it too.
-                  navigate("deck");
-                  send({ type: "clear_view" });
-                }}
+                // Reachable while a chrome view is pinned, so clear it too.
+                onClick={returnToFocusedApp}
               >
                 Return to focused app
               </button>
@@ -820,8 +754,8 @@ export function App() {
               onJogEnd={jogEnd}
               scrollScale={scroll.scale}
               scrollInvert={scroll.invert}
-              meterReadings={meter.readings ?? undefined}
-              mediaStates={media.states}
+              meterReadings={meterReadings}
+              mediaStates={mediaStates}
               onMediaCommand={mediaCommand}
               labelScale={labelScale.scale}
               showKeyHints={showKeyHints.enabled}
@@ -873,18 +807,7 @@ export function App() {
               aria-label="manual control"
               aria-pressed={view === "trackpad"}
               disabled={screenLocked}
-              onPointerDown={() => {
-                if (screenLocked) return;
-                viewOriginRef.current = trackpadBtnRef.current;
-                lastChromeFocus.current = trackpadBtnRef.current;
-                openTrackpad();
-              }}
-              onKeyDown={onActivate(() => {
-                if (screenLocked) return;
-                viewOriginRef.current = trackpadBtnRef.current;
-                lastChromeFocus.current = trackpadBtnRef.current;
-                openTrackpad();
-              })}
+              {...chromeButtonHandlers(trackpadBtnRef, "trackpad", true)}
             >
               <PointerIcon size={18} />
             </button>
@@ -896,16 +819,7 @@ export function App() {
               className={`chrome-btn${view === "nowplaying" ? " chrome-btn-active" : ""}${chromeMedia?.playing ? " chrome-btn-playing" : ""}`}
               aria-label="now playing"
               aria-pressed={view === "nowplaying"}
-              onPointerDown={() => {
-                viewOriginRef.current = mediaBtnRef.current;
-                lastChromeFocus.current = mediaBtnRef.current;
-                toggleNowPlaying();
-              }}
-              onKeyDown={onActivate(() => {
-                viewOriginRef.current = mediaBtnRef.current;
-                lastChromeFocus.current = mediaBtnRef.current;
-                toggleNowPlaying();
-              })}
+              {...chromeButtonHandlers(mediaBtnRef, "nowplaying")}
             >
               <MusicIcon size={18} />
               {/* So playback state isn't conveyed by the dot's colour alone. */}
@@ -922,18 +836,7 @@ export function App() {
               aria-label={screenLocked ? "running programs (locked)" : "running programs"}
               aria-pressed={view === "windows"}
               disabled={screenLocked}
-              onPointerDown={() => {
-                if (screenLocked) return;
-                viewOriginRef.current = windowsBtnRef.current;
-                lastChromeFocus.current = windowsBtnRef.current;
-                toggleWindows();
-              }}
-              onKeyDown={onActivate(() => {
-                if (screenLocked) return;
-                viewOriginRef.current = windowsBtnRef.current;
-                lastChromeFocus.current = windowsBtnRef.current;
-                toggleWindows();
-              })}
+              {...chromeButtonHandlers(windowsBtnRef, "windows", true)}
             >
               <LayoutGridIcon size={18} />
             </button>
@@ -955,16 +858,7 @@ export function App() {
             className={`chrome-btn${view === "settings" || view === "help" ? " chrome-btn-active" : ""}`}
             aria-label="settings"
             aria-pressed={view === "settings" || view === "help"}
-            onPointerDown={() => {
-              viewOriginRef.current = settingsBtnRef.current;
-              lastChromeFocus.current = settingsBtnRef.current;
-              openSettings();
-            }}
-            onKeyDown={onActivate(() => {
-              viewOriginRef.current = settingsBtnRef.current;
-              lastChromeFocus.current = settingsBtnRef.current;
-              openSettings();
-            })}
+            {...chromeButtonHandlers(settingsBtnRef, "settings")}
           >
             <SettingsIcon size={18} />
           </button>
@@ -987,14 +881,14 @@ export function App() {
           message={mediaError.message}
           retryable={mediaError.retryable ?? true}
           onRetry={retryMedia}
-          onDismiss={() => setMediaError(null)}
+          onDismiss={() => dispatch({ type: "dismiss_media_error" })}
         />
       ) : null}
       {/* The health banner has the fix steps; this says what just happened. */}
       {actionError ? (
         <ActionErrorToast
           message={actionError.message}
-          onDismiss={() => setActionError(null)}
+          onDismiss={() => dispatch({ type: "dismiss_action_error" })}
         />
       ) : null}
     </>
