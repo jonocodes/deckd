@@ -154,6 +154,39 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
     expect(onMessage).toHaveBeenLastCalledWith(frame);
   });
 
+  it("a rejected socket's late 4401 close doesn't hijack the connection authenticate() opened", async () => {
+    const { result, ws: rejected } = await openWith(noop);
+    act(() => rejected.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
+    expect(result.current.status).toBe("unauthorized");
+
+    act(() => result.current.authenticate("hunter2"));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(2));
+    act(() => rejected.fail(4401));
+    expect(result.current.status).toBe("connecting");
+
+    const current = FakeWebSocket.instances[1];
+    act(() => current.open());
+    expect(result.current.status).toBe("open");
+    expect(JSON.parse(current.sent[0])).toMatchObject({ type: "hello", password: "hunter2" });
+
+    // The daemon restarts: the new connection must still reconnect.
+    act(() => current.fail(1006));
+    expect(result.current.retrying).toBe(true);
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(3), { timeout: 2000 });
+  });
+
+  it("ignores frames from a socket that has been replaced", async () => {
+    const onMessage = vi.fn();
+    const { result, ws: old } = await openWith(onMessage);
+    act(() => result.current.retryNow());
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBe(2));
+    onMessage.mockClear();
+    act(() => old.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
+    act(() => old.onmessage?.({ data: JSON.stringify({ type: "health", issues: [] }) }));
+    expect(onMessage).not.toHaveBeenCalled();
+    expect(result.current.status).toBe("connecting");
+  });
+
   it("cancel stops the retry loop; retry resumes it", async () => {
     const { result } = renderHook(() => useDeckdSocket(noop));
     await waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));

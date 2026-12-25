@@ -139,8 +139,12 @@ export function useDeckdSocket(
       }
       wsRef.current = ws;
       setStatus("connecting");
+      // A replaced socket's events keep arriving (the daemon's 4401 close trails
+      // its rejection by WS_AUTH_REJECT_GRACE_S) and must not touch the live one's state.
+      const superseded = () => stopped || wsRef.current !== ws;
 
       ws.onopen = () => {
+        if (superseded()) return;
         // A healthy daemon sends no ``health`` frame on connect, so without this
         // an issue that cleared while we were away would leave a stale banner.
         onMessageRef.current({ type: "health", issues: [] });
@@ -163,6 +167,7 @@ export function useDeckdSocket(
       };
 
       ws.onmessage = (ev) => {
+        if (superseded()) return;
         window.clearTimeout(pongDeadline);
         pongDeadline = undefined;
         try {
@@ -180,6 +185,7 @@ export function useDeckdSocket(
       };
 
       ws.onclose = (ev) => {
+        if (superseded()) return;
         stopLiveness();
         // Browsers can drop the rejection frame when the daemon closes right
         // after sending it; the close code survives that race.
@@ -188,7 +194,7 @@ export function useDeckdSocket(
           setStatus("unauthorized");
           return;
         }
-        if (stopped || unauthorizedRef.current || cancelledRef.current) {
+        if (unauthorizedRef.current || cancelledRef.current) {
           if (!unauthorizedRef.current) setStatus("closed");
           return;
         }
