@@ -1026,7 +1026,7 @@ class MacKeySink(KeySink):
             log.warning(
                 "[mac key] PyObjC Quartz not available; "
                 "trackpad pointer / clicks will log only "
-                "(install with: pip install pyobjc-framework-Quartz)"
+                "(install the macos extra: just setup-macos)"
             )
         else:
             _log_input_monitoring_hint("[mac key]")
@@ -1162,7 +1162,7 @@ class MacScrollSink(ScrollSink):
             log.warning(
                 "[mac scroll] PyObjC Quartz not available; "
                 "jogstrip will log only "
-                "(install with: pip install pyobjc-framework-Quartz)"
+                "(install the macos extra: just setup-macos)"
             )
         self._wheel_remainder = 0
 

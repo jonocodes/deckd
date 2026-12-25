@@ -336,7 +336,7 @@ const INSTALL = {
     <li>Pick <b>Allow LAN access</b> from the menu-bar icon and open <code>http://&lt;your-mac&gt;.local:8765</code> on your phone. The password is in <code>~/.config/deckd/password</code>.</li></ol>
     <p class="note">After an upgrade, macOS treats deckd as a new app, so grant Accessibility again (<a href="https://github.com/jonocodes/deckd/blob/main/docs/GUIDE.md#upgrading">how</a>). Now playing and D-Bus actions are Linux-only for now.</p>`,
   "From source": `<pre>git clone https://github.com/jonocodes/deckd && cd deckd
-uv venv --python 3.11 && uv pip install -e ".[uinput,dbus]"
+uv sync --locked --extra uinput --extra dbus
 (cd client && npm install) && just build-client
 just run-daemon</pre><p class="note">Python 3.11+, Node 18+. Per-platform setup is in the <a href="https://github.com/jonocodes/deckd/blob/main/docs/GUIDE.md#install-and-run">guide</a>.</p>`,
   Nix: `<pre>nix run github:jonocodes/deckd -- --bind 0.0.0.0</pre><p class="note">NixOS and home-manager modules are in the flake — see the <a href="https://github.com/jonocodes/deckd/blob/main/docs/GUIDE.md#nix-flake-nixos-and-home-manager">guide</a>.</p>`,

@@ -14,12 +14,14 @@ on:
       - "docs/PLATFORM-PARITY.md"
       - "packaging/macos/**"
       - "pyproject.toml"
+      - "scripts/sync_python.sh"
       - "tests/conftest.py"
       - "tests/fixtures/**"
       - "tests/test_health_issues.py"
       - "tests/test_macos_signing.py"
       - "tests/test_platform_macos.py"
       - "tests/test_platform_parity.py"
+      - "uv.lock"
   workflow_dispatch:
 
 concurrency:
@@ -42,7 +44,12 @@ jobs:
         with:
           python-version: "3.11"
 
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@v10
+
+      - name: Install Python deps (uv.lock)
+        run: |
+          scripts/sync_python.sh dev
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: "[macOS] platform-parity + macOS backend + health issues + signing"
         run: pytest -v tests/test_platform_parity.py tests/test_platform_macos.py tests/test_health_issues.py tests/test_macos_signing.py

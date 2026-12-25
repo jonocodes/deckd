@@ -18,6 +18,10 @@ The code is the description of what deckd does. Comments and docs carry only wha
 - **Docs cover what the code can't**: why, architecture, install and configuration, user-facing behaviour, decisions ([ADRs](docs/adr/README.md)) and domain language ([CONTEXT.md](CONTEXT.md)). For flags, endpoints, message shapes and implementation, point at the code (`deckd --help`, `just --list`, `daemon/deckd/protocol.py`).
 - **One doc owns each topic**, and the others link to it. When a doc has to name a code fact (a metric, an endpoint, a recipe, an env var), `tests/test_docs_drift.py` checks that it still exists.
 
+## Dependencies
+
+Python dependencies are pinned in `uv.lock`, and every install path (`just setup`, CI, the release builds) goes through `scripts/sync_python.sh`, which syncs with `--locked`. To add or bump one, edit `pyproject.toml`, run `uv lock`, and commit both. A stale lock fails setup and CI instead of quietly resolving newer versions. Client dependencies are pinned in `client/package-lock.json`.
+
 ## What a good PR includes
 
 - A link to the issue it closes or addresses.

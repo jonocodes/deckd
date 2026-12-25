@@ -190,7 +190,7 @@ EOF
 # so call `flox activate -d` directly and dump the result. Crucially flox
 # leaves $PWD alone, so the manifest's `$PWD/.venv` profile hook still picks
 # up this worktree's own venv: shared toolchain, isolated venv, which is what
-# an editable `pip install -e .` needs (it bakes in an absolute path).
+# an editable install needs (it bakes in an absolute path).
 write_envrc() {
     local root="$1" primary="$2"
     cat > "$root/.envrc" <<EOF

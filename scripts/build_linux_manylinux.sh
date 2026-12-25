@@ -21,21 +21,19 @@ fi
 [ -f client/dist/index.html ] \
     || { echo "error: client/dist is missing; build the client first" >&2; exit 1; }
 
-# The checkout is a bind mount owned by another uid; let git (used by pip's
-# editable install) read it.
+# The checkout is a bind mount owned by another uid; let git (used by
+# setuptools-scm during the editable install) read it.
 git config --global --add safe.directory "$PWD" 2>/dev/null || true
 
 bootstrap=/opt/python/cp311-cp311/bin
 "$bootstrap/pip" install -q --root-user-action=ignore uv rust-just
 export PATH="$bootstrap:$PATH"
 
-venv=/tmp/deckd-build-venv
+export UV_PROJECT_ENVIRONMENT=/tmp/deckd-build-venv
 uv python install 3.11
-# --seed: scripts/install_evdev_source.sh (aarch64) drives pip directly.
-uv venv -q --seed -p 3.11 "$venv"
+scripts/sync_python.sh uinput dbus packaging
 # shellcheck disable=SC1091
-. "$venv/bin/activate"
-uv pip install -q -e ".[uinput,dbus,packaging]"
+. "$UV_PROJECT_ENVIRONMENT/bin/activate"
 
 # Pre-seed the appimagetool the AppImage recipe would fetch, with its AppImage
 # magic bytes ("AI\x02" at offset 8) zeroed. A host with an AppImage binfmt

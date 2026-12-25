@@ -122,9 +122,7 @@ A Python daemon on the desktop watches the focused app (through a GNOME Shell ex
 **From a checkout:** deckd needs Python 3.11+ and Node 22+ (CI and the flox environment use Node 24 LTS). CI tests the 3.11 floor and the 3.12 interpreter the Nix package ships. In brief:
 
 ```sh
-uv venv --python 3.11
-uv pip install -e ".[dev,uinput,dbus]"
-cd client && npm install && cd ..
+just setup             # Python deps from uv.lock, plus the client's npm deps
 just build-client
 just run-daemon        # serves the client at http://127.0.0.1:8865
 ```

@@ -1,12 +1,15 @@
 [project]
 dependencies = [
   "aiohttp>=3.9",
-  "pyyaml>=6.0", # Comment-preserving YAML round-trip for the deck write API (issues  # #84 / #85 / #99): the editor reconciles a client snapshot onto a
+  "pyyaml>=6.0",
+  # Comment-preserving YAML round-trip for the deck write API (issues
+  # #84 / #85 / #99): the editor reconciles a client snapshot onto a
   # fresh on-disk re-read so a hand-authored deck's comments and key
   # order survive a one-field save. PyYAML stays for the load path.
   "ruamel.yaml>=0.18",
   "pydantic>=2.6",
-  "watchfiles>=1.0", # psutil backs the daemon's cross-platform sensor sources
+  "watchfiles>=1.0",
+  # psutil backs the daemon's cross-platform sensor sources
   # (CPU utilization, memory used, CPU frequency, battery).
   # One pure-Python dep that works on Linux + macOS Intel + Apple
   # Silicon without per-OS install steps. Wheel-only on every
@@ -36,7 +39,9 @@ dev = [
   # `just version` reads the version live from git (ADR-0013).
   "setuptools-scm>=8",
   "pytest>=8",
-  "pytest-asyncio>=0.23", # Step 1 of the verification ladder (`just test-all`). Declared so the  # typecheck is reproducible from a fresh `just setup` on either platform
+  "pytest-asyncio>=0.23",
+  # Step 1 of the verification ladder (`just test-all`). Declared so the
+  # typecheck is reproducible from a fresh `just setup` on either platform
   # rather than depending on an ad-hoc global install.
   "pyright>=1.1.400",
 ]
@@ -56,9 +61,8 @@ packaging = [
 uinput = [
   # x86_64 gets the prebuilt evdev-binary wheel. Other arches (notably
   # aarch64) have no evdev-binary wheel, so fall back to the sdist `evdev`,
-  # which builds from source -- needs a C compiler + kernel headers. On a
-  # stock distro `pip install .[uinput]` handles that; on Nix/flox use
-  # scripts/install_evdev_source.sh (it locates and passes the header paths).
+  # which builds from source -- needs a C compiler + kernel headers.
+  # scripts/sync_python.sh points the build at the headers on Nix/flox.
   "evdev-binary>=1.9; platform_machine == 'x86_64'",
   "evdev>=1.9; platform_machine != 'x86_64'",
 ]
@@ -93,6 +97,12 @@ describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match",
 include = ["deckd*"]
 where = ["daemon"]
 
+[tool.uv]
+# uv rebuilds the editable install only when a cache key changes. The version
+# comes from git (setuptools-scm), so a new commit or tag must count too, or
+# deckd.__version__ goes stale.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
@@ -104,7 +114,7 @@ testpaths = ["tests"]
 # `just test-all`. Without this, pyright falls back to stdlib-only
 # and every import is a false-positive error.
 #
-# This names the plain-`uv venv` layout. A flox checkout has no ./.venv
+# This names the `uv sync` layout. A flox checkout has no ./.venv
 # (flox owns the env under $FLOX_ENV_CACHE/python, and `just setup` skips
 # venv creation there) — pyright then falls back to the interpreter
 # `just test-all` passes via `--pythonpath "$(command -v python)"`.

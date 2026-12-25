@@ -23,11 +23,15 @@ jobs:
         with:
           node-version: "24"
 
+      - uses: astral-sh/setup-uv@v10
+
       # Match `just setup-linux` so pyright resolves the optional-backend
-      # imports (dbus_fast, evdev); with only .[dev] they read as
+      # imports (dbus_fast, evdev); with only the dev extra they read as
       # reportMissingImports.
-      - name: Install Python deps
-        run: pip install -e ".[dev,uinput,dbus]"
+      - name: Install Python deps (uv.lock)
+        run: |
+          scripts/sync_python.sh dev uinput dbus
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       # `npm ci` so the runner installs the exact lockfile versions.
       - name: Install client deps
@@ -38,9 +42,7 @@ jobs:
       # and numbering) so a CI failure reproduces locally; named steps make a
       # failure point at its subsystem. The macOS / Nix / 3.12 jobs are CI-only.
       - name: "[1/8] pyright daemon (Python typecheck)"
-        run: |
-          pip install pyright
-          pyright --pythonpath "$(command -v python)" daemon
+        run: pyright --pythonpath "$(command -v python)" daemon
 
       - name: "[2/8] pytest (Python unit + integration)"
         run: pytest
@@ -104,9 +106,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: astral-sh/setup-uv@v10
+
       # Match the main job's extras so optional-backend imports resolve.
-      - name: Install Python deps
-        run: pip install -e ".[dev,uinput,dbus]"
+      - name: Install Python deps (uv.lock)
+        env:
+          UV_PYTHON: "3.12"
+        run: |
+          scripts/sync_python.sh dev uinput dbus
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: "[py3.12] pytest (Python unit + integration)"
         run: pytest

@@ -23,9 +23,8 @@ You need Python 3.11+ and Node 22+ (CI and the flox environment use Node 24 LTS)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
-# 2. Create the venv and install deps
-uv venv --python 3.11
-uv pip install -e ".[dev,uinput,dbus]"   # aarch64: source-builds python-evdev — see note below
+# 2. Install the Python deps pinned in uv.lock into ./.venv
+uv sync --locked --extra dev --extra uinput --extra dbus   # aarch64: source-builds python-evdev — see note below
 
 # 3. Install JS client deps (once)
 cd client && npm install && cd ..
