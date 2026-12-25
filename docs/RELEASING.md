@@ -41,6 +41,15 @@ making a release. Pull requests that touch packaging run the build and tests
 too (never publish), so a packaging break shows on the PR rather than at
 release time.
 
+### Release notes
+
+Each release starts from GitHub's generated notes, grouped by
+[`.github/release.yml`](../.github/release.yml), and is then edited by hand
+into highlights. Label a PR `breaking-change` when it changes something users
+or their scripts rely on. It then appears under **Breaking changes** at the top
+of the generated notes, so it can't slip out of the highlights. Say what
+breaks and what to do about it.
+
 ## macOS app (DMG)
 
 Build **on a Mac** (a `.app` needs Apple tooling):
