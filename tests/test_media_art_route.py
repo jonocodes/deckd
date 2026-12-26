@@ -51,7 +51,8 @@ async def art_client(request) -> AsyncIterator[TestClient]:
         scroll=ScrollController(FakeScrollSink()),
         media_manager=request.param,
     )
-    server._current_deck = _media_deck()
+    deck = _media_deck()
+    server.focus.override(deck.id, deck)
     client = TestClient(TestServer(server.app))
     await client.start_server()
     yield client

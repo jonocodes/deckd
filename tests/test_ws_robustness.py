@@ -72,7 +72,7 @@ async def test_handler_exception_answers_error_and_keeps_socket(
     async def boom(*_args, **_kwargs):
         raise RuntimeError("handler bug")
 
-    monkeypatch.setattr(srv.server, "_dispatch_press", boom)
+    monkeypatch.setattr(srv.server.presses, "press", boom)
     async with websockets.connect(srv.ws_url) as ws:
         await _recv_until(ws, lambda m: m.get("type") == "deck")
         await ws.send(json.dumps({"type": "press", "id": "open-url"}))

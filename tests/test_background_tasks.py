@@ -63,7 +63,7 @@ async def test_server_fire_and_forget_failure_is_logged(caplog) -> None:
     async def broken_broadcast(_msg) -> None:
         raise RuntimeError("broadcast bug")
 
-    server._broadcast_message = broken_broadcast  # type: ignore[method-assign]
+    server.sessions.broadcast = broken_broadcast  # type: ignore[method-assign]
     with caplog.at_level(logging.ERROR, logger="deckd.server"):
         await server._on_session_state(SimpleNamespace(locked=True, blanked=False))
         assert len(server._tasks) >= 1
@@ -131,10 +131,10 @@ async def test_sensor_pump_survives_an_unexpected_error(tmp_path: Path, monkeypa
     (tmp_path / "default.yaml").write_text(METER_DECK)
     server, *_ = make_test_server(decks_dir=tmp_path)
     source = _CpuSource()
-    server.sensors = SensorManager([source])
-    server._sync_sensor_subscriptions()
-    monkeypatch.setattr(server, "SENSOR_PUMP_INTERVAL_S", 0.01)
-    real = server._meters_for_source
+    server.meters.sensors = SensorManager([source])
+    server.meters.sync()
+    monkeypatch.setattr(server.meters, "INTERVAL_S", 0.01)
+    real = server.meters._widgets_for_source
     calls = {"n": 0}
 
     def flaky(deck, source):
@@ -143,7 +143,7 @@ async def test_sensor_pump_survives_an_unexpected_error(tmp_path: Path, monkeypa
             raise RuntimeError("sensor bug")
         return real(deck, source)
 
-    monkeypatch.setattr(server, "_meters_for_source", flaky)
+    monkeypatch.setattr(server.meters, "_widgets_for_source", flaky)
     ts = TestServer(server.app, host="127.0.0.1")
     await ts.start_server()
     pump = server.start_sensor_pump()

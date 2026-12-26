@@ -204,7 +204,7 @@ async def test_unknown_event_is_ignored_by_other_clients(srv_with_focus) -> None
 async def test_session_trace_id_is_set_on_connect(srv: ServerHandle) -> None:
     async with websockets.connect(srv.ws_url) as ws:
         await _first_frame(ws)
-        sessions = list(srv.server._sessions)
+        sessions = list(srv.server.sessions)
         assert len(sessions) == 1
         assert sessions[0].trace_id
         assert len(sessions[0].trace_id) == 12
@@ -218,7 +218,7 @@ async def test_session_trace_id_respects_hello_field(srv: ServerHandle) -> None:
         await ws.send(json.dumps({"type": "hello", "client": "test", "trace": "abc"}))
         # Let the dispatcher handle the hello.
         await asyncio.sleep(0.05)
-        sessions = list(srv.server._sessions)
+        sessions = list(srv.server.sessions)
         assert sessions[0].trace_id == "abc"
 
 

@@ -128,7 +128,7 @@ async def test_try_and_keys_need_the_password(tmp_path: Path) -> None:
 
 async def test_try_is_refused_while_the_session_is_locked(tmp_path: Path) -> None:
     server, ts, keys = await _serve(tmp_path)
-    server._session_locked = True
+    server.screen.locked = True
     try:
         async with aiohttp.ClientSession() as http:
             async with http.post(

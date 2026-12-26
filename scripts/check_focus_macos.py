@@ -37,7 +37,7 @@ async def _probe(port: int, decks_dir: Path) -> int:
     store: DeckStore = load_decks(decks_dir, overlay)
     resolved = resolve_deck(store, app)
 
-    # Reproduce the auto-ignore check exactly as Server._is_deckd_window does.
+    # Reproduce the auto-ignore check exactly as deckd.focus.is_deckd_window does.
     title = (app.title or "").strip()
     port_match = bool(port) and str(port) in title
     exact_match = title.lower() == "deckd"

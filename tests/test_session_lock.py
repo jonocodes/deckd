@@ -176,7 +176,7 @@ async def _ws_session(srv):
 
 async def test_state_snapshot_on_connect() -> None:
     async with _boot_server() as (server, port):
-        server._session_locked = True
+        server.screen.locked = True
         async with _connect(port) as (_, deck, state):
             pass
         assert deck["type"] == "deck"
@@ -207,7 +207,7 @@ async def _recv(ws, timeout: float = 2.0) -> dict:
 
 async def test_press_refused_while_locked(srv) -> None:
     async with _ws_session(srv) as (ws, _):
-        srv.server._session_locked = True
+        srv.server.screen.locked = True
         await ws.send(json.dumps({"type": "press", "id": "open-url"}))
         reply = await _recv(ws)
         await asyncio.sleep(ORNAMENT_WAIT)
@@ -223,8 +223,8 @@ async def test_press_allowed_while_unlocked(srv) -> None:
 
 
 async def test_allow_while_locked_opt_out(srv) -> None:
-    srv.server._allow_while_locked = True
-    srv.server._session_locked = True
+    srv.server.screen.allow_while_locked = True
+    srv.server.screen.locked = True
     async with _ws_session(srv) as (ws, _):
         await ws.send(json.dumps({"type": "press", "id": "open-url"}))
         await asyncio.sleep(ORNAMENT_WAIT)
@@ -233,7 +233,7 @@ async def test_allow_while_locked_opt_out(srv) -> None:
 
 async def test_key_type_gated_while_locked(srv) -> None:
     async with _ws_session(srv) as (ws, _):
-        srv.server._session_locked = True
+        srv.server.screen.locked = True
         await ws.send(json.dumps({"type": "key", "combo": "ctrl+l"}))
         reply = await _recv(ws)
         await ws.send(json.dumps({"type": "type", "text": "hi"}))
@@ -255,7 +255,7 @@ async def test_key_type_runs_while_unlocked(srv) -> None:
 
 async def test_raise_window_gated_while_locked(srv) -> None:
     async with _ws_session(srv) as (ws, _):
-        srv.server._session_locked = True
+        srv.server.screen.locked = True
         await ws.send(json.dumps({"type": "raise_window", "window_id": "42"}))
         reply = await _recv(ws)
         await asyncio.sleep(ORNAMENT_WAIT)
@@ -264,7 +264,7 @@ async def test_raise_window_gated_while_locked(srv) -> None:
 
 async def test_press_refusal_recorded_in_recent_actions(srv) -> None:
     async with _ws_session(srv) as (ws, _):
-        srv.server._session_locked = True
+        srv.server.screen.locked = True
         await ws.send(json.dumps({"type": "press", "id": "open-url"}))
         await _recv(ws)
         await asyncio.sleep(ORNAMENT_WAIT)

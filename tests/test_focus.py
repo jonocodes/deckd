@@ -378,8 +378,7 @@ async def test_reload_falls_back_to_default_when_current_app_removed(
     await test_server.start_server()
     port = test_server.port
     try:
-        server._current_app_id = "firefox"  # type: ignore[attr-defined]
-        server._current_deck = server.decks["firefox"]  # type: ignore[attr-defined]
+        server.focus.override("firefox", server.decks["firefox"])
 
         (focus_decks_dir / "firefox.yaml").unlink()
 
@@ -628,5 +627,5 @@ async def test_deckd_window_focus_does_not_carry_is_default(
             await focus.push(_deckd_window_app(srv))
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.recv(), timeout=0.3)
-            assert srv.server._current_is_default is True  # type: ignore[attr-defined]
+            assert srv.server.focus.is_default is True
             assert srv.server.current_app_id == "default"
