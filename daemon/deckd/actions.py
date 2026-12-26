@@ -496,25 +496,19 @@ def _detect_clipboard_tools() -> tuple[str | None, str | None]:
     return (copy_tool, paste_tool)
 
 
-def _text_needs_paste_fallback(text: str, forced_mode: str | None) -> bool:
-    if forced_mode == "simulate":
-        return False
-    if forced_mode == "paste":
-        return True
-    from .input import text_to_combos
+def _text_needs_paste_fallback(text: str, forced_mode: str | None, sink: "KeySink | None") -> bool:
+    if forced_mode is not None:
+        return forced_mode == "paste"
+    from .input import untypeable
 
-    expected = len(text)
-    combos = text_to_combos(text)
-    if len(combos) < expected:
-        return True
-    return False
+    return bool(sink.untypeable(text) if sink is not None else untypeable(text))
 
 
 async def _dispatch_text(text: str, action: Action, ctx: ActionContext) -> None:
     mode = action.text_mode or "simulate"
-    needs_fallback = _text_needs_paste_fallback(text, action.text_mode)
+    needs_fallback = _text_needs_paste_fallback(text, action.text_mode, ctx.key_sink)
     if needs_fallback and mode == "simulate":
-        log.warning("[text] string contains characters not mappable to keycodes; "
+        log.warning("[text] the keyboard layout can't type every character; "
                      "falling back to paste mode")
         mode = "paste"
 
@@ -525,16 +519,12 @@ async def _dispatch_text(text: str, action: Action, ctx: ActionContext) -> None:
 
 
 async def _text_simulate(text: str, ctx: ActionContext) -> None:
-    from .input import text_to_combos
-
-    combos = text_to_combos(text)
     sink = ctx.key_sink
     if sink is None:
         log.info("[text log] text=%r (no sink wired)", text)
         return
-    for combo in combos:
-        sink.emit_key(combo)
-    log.info("[text simulate] %d chars", len(combos))
+    sink.type_text(text)
+    log.info("[text simulate] %d chars", len(text))
 
 
 async def _text_paste(text: str, ctx: ActionContext, restore_clipboard: bool,

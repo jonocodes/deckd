@@ -26,7 +26,6 @@ from .input import (
     ScrollController,
     key_names,
     parse_key_combo,
-    text_to_combos,
     unknown_key_tokens,
 )
 from .decks import (
@@ -2448,8 +2447,7 @@ class Server:
                 return
             if self.key_sink is not None:
                 try:
-                    for combo in text_to_combos(tmsg.text):
-                        self.key_sink.emit_key(combo)
+                    self.key_sink.type_text(tmsg.text)
                 except PermissionDenied as exc:
                     # No command_text: typed text stays out of the ring.
                     await self._report_permission_denied(

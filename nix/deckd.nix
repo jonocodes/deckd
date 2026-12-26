@@ -9,6 +9,7 @@
   makeWrapper,
   glib,
   xdotool,
+  libxkbcommon,
   # The flake passes its own (ADR-0013); a bare callPackage is unversioned.
   version ? "0+unknown",
 }:
@@ -98,6 +99,7 @@ python.pkgs.buildPythonApplication {
     # modules pass a writable --decks-dir for live editing.
     wrapProgram $out/bin/deckd \
       --prefix PATH : ${lib.makeBinPath [ glib xdotool ]} \
+      --set-default DECKD_LIBXKBCOMMON ${libxkbcommon}/lib/libxkbcommon.so.0 \
       --add-flags "--client-dist $out/share/deckd/client" \
       --add-flags "--decks-dir $out/share/deckd/decks"
   '';

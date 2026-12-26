@@ -1,5 +1,7 @@
 # Key strings in config map to physical evdev keycodes, not characters
 
+> **Superseded by [ADR-0017](0017-keys-follow-the-keyboard-layout.md)**: its premise, that applications bind shortcuts to physical key positions, is false for GTK, Qt and browsers. Keys and text now resolve through the desktop's layout.
+
 Config key strings (e.g. `ctrl+t`) are parsed as physical evdev key names (`KEY_LEFTCTRL` + `KEY_T`), with no keymap translation. This works correctly for almost all shortcuts because applications bind shortcuts to physical key positions, not to characters.
 
 ## Consequence

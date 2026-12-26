@@ -773,3 +773,62 @@ async def test_raise_app_pumps_the_main_run_loop_only_on_the_main_thread(
 
     await MacFocusBackend().raise_app("thunderbird")
     assert appkit.pumps == [("kCFRunLoopDefaultMode", "distantPast")] * pumps
+
+
+class _FakeKeyboardQuartz:
+    kCGHIDEventTap = 0
+
+    def __init__(self) -> None:
+        self.posted: list[tuple[bool, int, str, int]] = []
+
+    def CGEventCreateKeyboardEvent(self, _src, keycode, down):
+        return {"down": down, "keycode": keycode}
+
+    def CGEventSetFlags(self, event, flags) -> None:
+        event["flags"] = flags
+
+    def CGEventKeyboardSetUnicodeString(self, event, length, text) -> None:
+        event["length"], event["text"] = length, text
+
+    def CGEventPost(self, _tap, event) -> None:
+        self.posted.append((event["down"], event["length"], event["text"], event["flags"]))
+
+
+def _typing_sink(monkeypatch: pytest.MonkeyPatch, *, trusted: bool | None = True):
+    import deckd.platform_macos as mac
+
+    monkeypatch.setattr(mac, "_ax_trusted", lambda: trusted)
+    sink = mac.MacKeySink.__new__(mac.MacKeySink)
+    quartz = _FakeKeyboardQuartz()
+    sink._Q, sink._has_quartz = quartz, True
+    return sink, quartz.posted
+
+
+def test_mac_types_each_character_as_its_unicode_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Mac's layout never sees a keycode, so ``@`` stays ``@`` on a German Mac."""
+    sink, posted = _typing_sink(monkeypatch)
+    sink.type_text("@é🎉")
+    assert posted == [
+        (True, 1, "@", 0), (False, 1, "@", 0),
+        (True, 1, "é", 0), (False, 1, "é", 0),
+        (True, 2, "🎉", 0), (False, 2, "🎉", 0),
+    ]
+
+
+def test_mac_can_type_anything_printable(monkeypatch: pytest.MonkeyPatch) -> None:
+    sink, _ = _typing_sink(monkeypatch)
+    assert sink.untypeable("ß€🎉 x") == ""
+    assert sink.untypeable("a\nb") == "\n"
+
+
+def test_mac_typing_without_accessibility_is_refused_not_silently_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from deckd.input import PermissionDenied
+    from deckd.platform_macos import ACCESSIBILITY_MISSING
+
+    sink, posted = _typing_sink(monkeypatch, trusted=False)
+    with pytest.raises(PermissionDenied) as exc:
+        sink.type_text("hi")
+    assert exc.value.issue_id == ACCESSIBILITY_MISSING
+    assert posted == []

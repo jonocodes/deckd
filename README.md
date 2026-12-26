@@ -80,7 +80,7 @@ Pre-alpha, but usable day-to-day. Here's what deckd can do today and what's stil
 
 **Known limitations**
 
-- **Typing is US-layout ASCII.** Manual control and `text:` map characters to US keyboard keycodes; a desktop on another layout gets different characters, and accented characters, CJK and emoji are dropped (`text:` can paste them instead).
+- **Linux typing is limited to what the keyboard layout can type.** Keys and text follow the desktop's layout ([Keyboard layouts](docs/GUIDE.md#keyboard-layouts)), but a character it has no key for (emoji, or `é` on a US layout) is pasted by `text:` and dropped by manual control. macOS types any character.
 - **Web-app decks are a heuristic** — matched on the browser's window title, never the URL ([details](docs/GUIDE.md#web-app-decks)).
 - **Now playing is Linux-only.** macOS has no MPRIS; a native equivalent is [#56](https://github.com/jonocodes/deckd/issues/56).
 - **X11 can't list or raise windows**, so the running programs list and `raise:` don't work there; KDE doesn't report screen lock yet. See [platform parity](docs/PLATFORM-PARITY.md).

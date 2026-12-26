@@ -346,6 +346,7 @@ async def build_diag_snapshot(
     input_block: dict[str, Any] = {
         "sink": sink_name,
         "uinput_devnode": _uinput_devnode(key_sink),
+        "keyboard_layout": _keyboard_layout(),
     }
 
     store = getattr(server, "decks", None)
@@ -613,6 +614,13 @@ def _app_info_to_dict(app: "AppInfo | None") -> dict[str, Any] | None:
         "title": app.title,
         "pid": app.pid,
     }
+
+
+def _keyboard_layout() -> dict[str, str | None] | None:
+    from .input import keymap_provider
+
+    describe = getattr(keymap_provider(), "describe", None)
+    return describe() if describe is not None else None
 
 
 def _uinput_devnode(sink: Any) -> str | None:
