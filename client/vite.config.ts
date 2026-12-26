@@ -59,7 +59,7 @@ export default defineConfig({
     // lift the size warning above them so it stays meaningful signal rather
     // than a permanent false alarm.
     chunkSizeWarningLimit: 6000,
-    rollupOptions: {
+    rolldownOptions: {
       // Multi-page build: ship ``index.html`` (the live client) and
       // ``gallery.html`` (the responsive dev gallery) as separate Vite
       // entries so the deploy serves both. Without explicit inputs Vite
@@ -72,20 +72,16 @@ export default defineConfig({
         ? {}
         : { input: ["index.html", "gallery.html", "screenshots.html", "help.html"] }),
       output: {
-        manualChunks(id) {
-          if (id.includes("node_modules/simple-icons")) return "simple-icons";
-          // React in its own chunk, so an entry that renders no icons doesn't
-          // get the whole glyph set pulled in beside it. Without this the
-          // standalone help page (help.html) preloads lucide simply because
-          // React happened to land in the same chunk.
-          if (
-            id.includes("node_modules/react/") ||
-            id.includes("node_modules/react-dom/") ||
-            id.includes("node_modules/scheduler/")
-          ) {
-            return "react";
-          }
-          if (id.includes("node_modules/lucide-react")) return "lucide";
+        codeSplitting: {
+          // React in its own chunk, so an entry that renders no icons (the
+          // standalone help.html) doesn't preload the glyph set. A group also
+          // captures its modules' dependencies, and lucide-react imports
+          // React, so react outranks lucide.
+          groups: [
+            { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 3 },
+            { name: "simple-icons", test: /node_modules[\\/]simple-icons[\\/]/, priority: 2 },
+            { name: "lucide", test: /node_modules[\\/]lucide-react[\\/]/, priority: 1 },
+          ],
         },
       },
     },
