@@ -46,7 +46,7 @@ function spanOf(w: Widget): [number, number] {
   return [Math.max(1, cw), Math.max(1, ch)];
 }
 
-function useMeasuredSize(): [React.RefObject<HTMLDivElement>, { width: number; height: number }] {
+function useMeasuredSize(): [React.RefObject<HTMLDivElement | null>, { width: number; height: number }] {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
