@@ -459,18 +459,16 @@ async def test_saving_repairs_a_raise_key_an_older_client_wrote(tmp_path: Path) 
         await ts.close()
 
 
-async def test_put_save_400_when_the_merged_file_would_not_load(tmp_path: Path) -> None:
-    """A valid snapshot can still merge into an invalid file (a YAML merge
-    key re-supplies fields the snapshot dropped); the save is refused and
-    the live file is left alone."""
+async def test_put_save_over_a_merge_key_reads_back_as_sent(tmp_path: Path) -> None:
+    """The snapshot drops fields ``<<: *base`` supplies to ``b``; the save
+    must not let the merge hand them back."""
     server, ts = await _serve(tmp_path)
-    on_disk = (
+    (tmp_path / "firefox.yaml").write_text(
         "match:\n  - firefox\n"
         "widgets:\n"
         "  - &base\n    id: a\n    kind: button\n    label: A\n"
         "  - <<: *base\n    id: b\n"
     )
-    (tmp_path / "firefox.yaml").write_text(on_disk)
     server.reload_decks()
     try:
         async with aiohttp.ClientSession() as http:
@@ -484,15 +482,49 @@ async def test_put_save_400_when_the_merged_file_would_not_load(tmp_path: Path) 
                     ],
                 },
             ) as r:
+                assert r.status == 200, await r.text()
+                body = await r.json()
+        assert body["deck"]["widgets"][1]["kind"] == "blank"
+        assert body["deck"]["widgets"][1]["label"] is None
+        assert "  - &base\n    id: a\n" in (tmp_path / "firefox.yaml").read_text()
+    finally:
+        await ts.close()
+        await server.scroll.close()
+
+
+async def test_put_save_400_when_the_written_file_would_not_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saves are validated as written, so a write that wouldn't load comes
+    back as the same 400 a bad snapshot gets."""
+    from pydantic import ValidationError
+
+    import deckd.server
+    from deckd.decks import Deck, DeckLoadError
+
+    def refuse(path: Path, snapshot: dict) -> Deck:
+        try:
+            Deck.model_validate({"widgets": [{"id": "b", "kind": "blank", "label": "B"}]})
+        except ValidationError as exc:
+            raise DeckLoadError(str(exc)) from exc
+        raise AssertionError("expected a validation error")
+
+    monkeypatch.setattr(deckd.server, "reconcile_and_write_deck", refuse)
+    server, ts = await _serve(tmp_path)
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.put(
+                f"http://127.0.0.1:{ts.port}/decks/firefox", json=_firefox_snapshot()
+            ) as r:
                 assert r.status == 400, await r.text()
                 body = await r.json()
         assert body["ok"] is False
         assert body["error"] == "validation failed"
         detail = body["details"][0]
         assert set(detail.keys()) == {"loc", "msg", "type"}
-        assert detail["loc"][:2] == ["widgets", 1]
+        assert detail["loc"][:2] == ["widgets", 0]
         assert "blank widgets take only 'size'" in detail["msg"]
-        assert (tmp_path / "firefox.yaml").read_text() == on_disk
+        assert (tmp_path / "firefox.yaml").read_text() == _firefox_yaml()
     finally:
         await ts.close()
         await server.scroll.close()
