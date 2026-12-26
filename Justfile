@@ -294,6 +294,12 @@ smoke:
 check-uinput:
     python -u scripts/check_uinput.py
 
+# Linux with sudo only: it starts a root Xorg, so use CI or a throwaway VM.
+# CI's layout-e2e job runs `just layout-e2e --apt`.
+[doc("Inject real keys through uinput into X on German, French and US layouts and check what arrives")]
+layout-e2e *args:
+    scripts/layout_e2e.sh {{args}}
+
 [doc("Install and enable the GNOME Shell focus extension")]
 install-focus-extension:
     #!/usr/bin/env bash
