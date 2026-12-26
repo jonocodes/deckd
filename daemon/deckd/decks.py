@@ -728,61 +728,105 @@ def _to_commented(value: Any) -> Any:
 _WIDGET_ID_KEY = "id"
 
 
-def _reconcile_map(existing: Any, snapshot: dict) -> Any:
-    """The snapshot is the complete desired state, so keys it lacks are
-    dropped."""
+def _merge_sources(node: Any) -> list[Any]:
+    from ruamel.yaml.comments import merge_attrib
+
+    return list(getattr(node, merge_attrib, None) or [])
+
+
+def _effective_items(node: Any) -> dict[Any, Any]:
+    """What a YAML loader sees: own keys, then each ``<<`` source's in turn.
+    Computed afresh because ruamel's flattened view goes stale when an
+    anchor is edited."""
+    items = dict(node.non_merged_items())
+    for source in _merge_sources(node):
+        for key, value in _effective_items(source).items():
+            items.setdefault(key, value)
+    return items
+
+
+def _plain(node: Any) -> Any:
     from ruamel.yaml.comments import CommentedMap
 
-    if not isinstance(existing, CommentedMap):
+    if isinstance(node, CommentedMap):
+        return {key: _plain(value) for key, value in _effective_items(node).items()}
+    if isinstance(node, list):
+        return [_plain(item) for item in node]
+    return node
+
+
+def _aliased_nodes(root: Any) -> set[int]:
+    """Containers reached through more than one own key (``*alias``), which
+    an edit must replace rather than mutate."""
+    from ruamel.yaml.comments import CommentedMap
+
+    seen: set[int] = set()
+    aliased: set[int] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, CommentedMap):
+            children = [value for _, value in node.non_merged_items()]
+        elif isinstance(node, list):
+            children = list(node)
+        else:
+            return
+        if id(node) in seen:
+            aliased.add(id(node))
+            return
+        seen.add(id(node))
+        for child in children:
+            walk(child)
+
+    walk(root)
+    return aliased
+
+
+def _drop_key(node: Any, key: Any) -> None:
+    # ruamel 0.19 refreshes merge users on delete by indexing each source as
+    # a (pos, map) tuple and raises KeyError; _settle_merges does that job.
+    refs, node._ref = node._ref, []
+    try:
+        del node[key]
+    finally:
+        node._ref = refs
+
+
+def _reconcile_map(existing: Any, snapshot: dict, aliased: set[int]) -> Any:
+    """The snapshot is the complete desired state, so keys it lacks are
+    dropped. Keys a ``<<`` merge supplies are left to :func:`_settle_merges`."""
+    from ruamel.yaml.comments import CommentedMap
+
+    if not isinstance(existing, CommentedMap) or (
+        id(existing) in aliased and _plain(existing) != snapshot
+    ):
         out = CommentedMap()
     else:
         out = existing
-    snap_keys = list(snapshot.keys())
-    for key in list(out.keys()):
+    own = dict(out.non_merged_items())
+    for key in own:
         if key not in snapshot:
-            del out[key]
-    for key in snap_keys:
-        snap_value = snapshot[key]
-        existing = out.get(key)
+            _drop_key(out, key)
+    inherited = _effective_items(out).keys() - own.keys() if _merge_sources(out) else set()
+    for key, snap_value in snapshot.items():
+        if key not in own:
+            if key not in inherited:
+                out[key] = _to_commented(snap_value)
+            continue
+        current = own[key]
         # Reassigning even an equal value can drop the comment ruamel
         # attached to that key, so leave unchanged values alone.
-        if key == "widgets":
-            if existing is None or _widgets_changed(existing, snap_value):
-                out[key] = _reconcile_widgets(existing, snap_value)
+        if _plain(current) == snap_value:
             continue
-        if isinstance(snap_value, dict):
-            if not isinstance(existing, CommentedMap) or _plain_dict_changed(existing, snap_value):
-                out[key] = _reconcile_map(existing if isinstance(existing, CommentedMap) else None, snap_value)
-        elif isinstance(snap_value, list):
-            if existing != snap_value:
-                out[key] = _to_commented(snap_value)
+        if key == "widgets" and isinstance(snap_value, list):
+            out[key] = _reconcile_widgets(current, snap_value, aliased)
+        elif isinstance(snap_value, dict):
+            out[key] = _reconcile_map(current, snap_value, aliased)
         else:
-            if existing != snap_value:
-                out[key] = _scalar_for_disk(snap_value)
+            out[key] = _to_commented(snap_value)
     return out
 
 
-def _plain_dict_changed(existing: Any, snap: dict) -> bool:
-    try:
-        return dict(existing) != snap
-    except Exception:
-        return True
-
-
-def _widgets_changed(existing: Any, snap_widgets: list[dict]) -> bool:
-    try:
-        existing_list = list(existing)
-    except TypeError:
-        return True
-    if len(existing_list) != len(snap_widgets):
-        return True
-    for ex, snap in zip(existing_list, snap_widgets):
-        if dict(ex) != snap:
-            return True
-    return False
-
-
-def _reconcile_widgets(existing: Any, snapshot_widgets: list[dict]) -> Any:
+def _reconcile_widgets(existing: Any, snapshot_widgets: list[dict], aliased: set[int]) -> Any:
     """Matched by ``id`` so a widget's comments follow it through edits and
     reorders (ruamel attaches them to the item node)."""
     from ruamel.yaml.comments import CommentedMap, CommentedSeq
@@ -798,8 +842,65 @@ def _reconcile_widgets(existing: Any, snapshot_widgets: list[dict]) -> Any:
     for snap_widget in snapshot_widgets:
         wid = snap_widget.get(_WIDGET_ID_KEY)
         prior = existing_by_id.pop(wid, None) if wid is not None else None
-        out.append(_reconcile_map(prior, snap_widget))
+        out.append(_reconcile_map(prior, snap_widget, aliased))
     return out
+
+
+def _settle_merges(node: Any, snapshot: Any, seen: set[int]) -> bool:
+    """Make every ``<<`` user read back as its snapshot, once all anchors
+    hold their final content. ``seen`` collects containers in document
+    order. Returns whether anything changed; a change to one user can alter
+    what a user of *it* inherits, so callers repeat."""
+    from ruamel.yaml.comments import CommentedMap
+
+    if not isinstance(node, (CommentedMap, list)) or id(node) in seen:
+        return False
+    seen.add(id(node))
+    changed = False
+    if isinstance(node, CommentedMap) and isinstance(snapshot, dict):
+        if _merge_sources(node):
+            changed = _settle_merge(node, snapshot, seen)
+        for key, value in list(node.non_merged_items()):
+            if key in snapshot:
+                changed = _settle_merges(value, snapshot[key], seen) or changed
+    elif isinstance(node, list) and isinstance(snapshot, list):
+        for item, snap_item in zip(node, snapshot):
+            changed = _settle_merges(item, snap_item, seen) or changed
+    return changed
+
+
+def _settle_merge(node: Any, snapshot: dict, seen: set[int]) -> bool:
+    """An inherited value the snapshot changes becomes an own override.
+
+    This mapping alone stops inheriting, its needed values written inline
+    where ``<<`` stood, when the snapshot drops an inherited key (an explicit
+    ``null`` fails fields like ``kind`` or ``confirm``) or when an edit moved
+    it ahead of its anchor or deleted the anchor's owner, since an alias
+    can't precede its anchor. The anchor and its other users stay as they
+    were."""
+    from ruamel.yaml.comments import merge_attrib
+
+    own = list(node.non_merged_items())
+    own_keys = {key for key, _ in own}
+    inherited = {k: v for k, v in _effective_items(node).items() if k not in own_keys}
+    sources = _merge_sources(node)
+    if all(key in snapshot for key in inherited) and all(id(s) in seen for s in sources):
+        changed = False
+        for key, value in inherited.items():
+            if _plain(value) != snapshot[key]:
+                node[key] = _to_commented(snapshot[key])
+                changed = True
+        return changed
+    for source in sources:
+        if source.anchor.value:
+            source.anchor.always_dump = True
+    merge_pos = getattr(node, merge_attrib).merge_pos or 0
+    inline = [(key, _to_commented(snapshot[key])) for key in inherited if key in snapshot]
+    delattr(node, merge_attrib)
+    node.clear()
+    for key, value in own[:merge_pos] + inline + own[merge_pos:]:
+        node[key] = value
+    return True
 
 
 def reconcile_and_write_deck(path: Path, snapshot: dict) -> Deck:
@@ -807,9 +908,8 @@ def reconcile_and_write_deck(path: Path, snapshot: dict) -> Deck:
     event, never a half-written file. Returns the deck as :func:`load_deck`
     will read it back.
 
-    Raises :class:`DeckLoadError`, leaving the file alone, when the merged
-    document wouldn't load: a valid snapshot can still merge into an invalid
-    file, e.g. when a YAML merge key re-supplies a field the snapshot dropped.
+    Raises :class:`DeckLoadError`, leaving the file alone, when the written
+    document wouldn't load.
     """
     from ruamel.yaml.comments import CommentedMap
 
@@ -822,7 +922,10 @@ def reconcile_and_write_deck(path: Path, snapshot: dict) -> Deck:
     else:
         loaded = CommentedMap()
 
-    writeable = _reconcile_map(loaded, _snapshot_for_disk(snapshot))
+    on_disk = _snapshot_for_disk(snapshot)
+    writeable = _reconcile_map(loaded, on_disk, _aliased_nodes(loaded))
+    while _settle_merges(writeable, on_disk, set()):
+        pass
     buf = io.StringIO()
     y.dump(writeable, buf)
     text = buf.getvalue()

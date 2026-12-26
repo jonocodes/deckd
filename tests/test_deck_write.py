@@ -360,7 +360,7 @@ def test_write_quotes_strings_the_loader_would_read_as_another_type(
 
 
 _MERGE_KEY_DECK = (
-    "# hand-written: b inherits a's fields\n"
+    "# hand-written: b and c inherit a's fields\n"
     "match:\n  - app\n"
     "widgets:\n"
     "  - &base\n"
@@ -371,29 +371,156 @@ _MERGE_KEY_DECK = (
     "      key: a\n"
     "  - <<: *base\n"
     "    id: b\n"
-    "    label: B\n"
+    "  - <<: *base\n"
+    "    id: c\n"
+)
+_ANCHOR_BLOCK = (
+    "  - &base\n"
+    "    id: a\n"
+    "    kind: button\n"
+    "    label: A\n"
+    "    action:\n"
+    "      key: a\n"
 )
 
 
-def _merge_key_snapshot_blanking_b() -> dict:
-    # Valid on its own, but on disk ``<<: *base`` would hand ``b`` back the
-    # label and action a ``blank`` may not have.
-    return _deck_dict(
+def _merged(wid: str, **fields: object) -> dict:
+    """Widget ``wid`` as the editor sees it: ``a``'s fields, then ``fields``."""
+    out: dict = {"id": wid, "kind": "button", "label": "A", "action": {"key": "a"}}
+    out.update(fields)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def _save_over_merge_key_deck(tmp_path: Path, widgets: list[dict]) -> tuple[Path, str]:
+    path = tmp_path / "app.yaml"
+    path.write_text(_MERGE_KEY_DECK)
+    snap = _deck_dict(["app"], widgets)
+    reconcile_and_write_deck(path, snap)
+    expected = Deck.model_validate({**snap, "id": "app"}).model_dump()
+    assert load_deck(path).model_dump() == expected
+    text = path.read_text()
+    assert "&id0" not in text, "ruamel invented an anchor for a shared node"
+    return path, text
+
+
+def test_write_drops_a_field_a_merge_key_supplies(tmp_path: Path) -> None:
+    _, text = _save_over_merge_key_deck(
+        tmp_path, [_merged("a"), _merged("b", label=None), _merged("c")]
+    )
+
+    assert _ANCHOR_BLOCK in text
+    assert "  - kind: button\n    action:\n      key: a\n    id: b\n" in text
+    assert "  - <<: *base\n    id: c\n" in text
+    assert text.count("*base") == 1
+
+
+def test_write_overrides_a_field_a_merge_key_supplies(tmp_path: Path) -> None:
+    _, text = _save_over_merge_key_deck(
+        tmp_path, [_merged("a"), _merged("b", label="Bee"), _merged("c")]
+    )
+
+    assert _ANCHOR_BLOCK in text
+    assert "  - <<: *base\n    id: b\n    label: Bee\n" in text
+
+
+def test_write_overrides_a_nested_field_without_touching_the_anchor(tmp_path: Path) -> None:
+    _, text = _save_over_merge_key_deck(
+        tmp_path, [_merged("a"), _merged("b", action={"key": "z"}), _merged("c")]
+    )
+
+    assert _ANCHOR_BLOCK in text
+    assert "  - <<: *base\n    id: b\n    action:\n      key: z\n" in text
+    assert "  - <<: *base\n    id: c\n" in text
+
+
+def test_write_keeps_the_merge_key_when_an_unrelated_field_changes(tmp_path: Path) -> None:
+    _, text = _save_over_merge_key_deck(
+        tmp_path, [_merged("a"), _merged("b", color="red"), _merged("c")]
+    )
+
+    assert text == _MERGE_KEY_DECK.replace("    id: b\n", "    id: b\n    color: red\n")
+
+
+def test_write_leaves_unedited_widgets_sharing_the_anchor_alone(tmp_path: Path) -> None:
+    _, text = _save_over_merge_key_deck(
+        tmp_path, [_merged("a"), _merged("b", kind="blank", label=None, action=None), _merged("c")]
+    )
+
+    assert _ANCHOR_BLOCK in text
+    assert "  - kind: blank\n    id: b\n" in text
+    assert "  - <<: *base\n    id: c\n" in text
+    assert text.count("*base") == 1
+
+
+def test_write_edits_the_anchor_without_changing_what_its_users_inherited(
+    tmp_path: Path,
+) -> None:
+    _, text = _save_over_merge_key_deck(
+        tmp_path, [_merged("a", action={"key": "z"}), _merged("b"), _merged("c")]
+    )
+
+    assert "  - &base\n    id: a\n    kind: button\n    label: A\n    action:\n      key: z\n" in text
+
+
+def test_write_drops_a_field_from_the_anchor_without_dropping_it_from_its_users(
+    tmp_path: Path,
+) -> None:
+    _, text = _save_over_merge_key_deck(
+        tmp_path, [_merged("a", label=None), _merged("b"), _merged("c")]
+    )
+
+    assert "  - &base\n    id: a\n    kind: button\n    action:\n      key: a\n" in text
+
+
+def test_write_moving_a_widget_ahead_of_its_anchor_inlines_what_it_inherited(
+    tmp_path: Path,
+) -> None:
+    _, text = _save_over_merge_key_deck(tmp_path, [_merged("b"), _merged("a"), _merged("c")])
+
+    assert text.startswith(
+        _MERGE_KEY_DECK.split("widgets:\n")[0]
+        + "widgets:\n  - kind: button\n    label: A\n    action:\n      key: a\n    id: b\n"
+        + _ANCHOR_BLOCK
+    )
+    assert "  - <<: *base\n    id: c\n" in text
+
+
+def test_write_deleting_the_anchor_widget_inlines_what_its_users_inherited(
+    tmp_path: Path,
+) -> None:
+    _, text = _save_over_merge_key_deck(tmp_path, [_merged("b"), _merged("c")])
+
+    assert "<<" not in text
+    assert "&base" not in text
+
+
+def test_write_edit_through_a_plain_alias_leaves_the_anchor_alone(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    path.write_text(
+        "match:\n  - app\n"
+        "widgets:\n"
+        "  - id: a\n    kind: button\n    action: &act\n      key: a\n"
+        "  - id: b\n    kind: button\n    action: *act\n"
+    )
+    snap = _deck_dict(
         ["app"],
         [
-            {"id": "a", "kind": "button", "label": "A", "action": {"key": "a"}},
-            {"id": "b", "kind": "blank"},
+            {"id": "a", "kind": "button", "action": {"key": "a"}},
+            {"id": "b", "kind": "button", "action": {"key": "z"}},
         ],
     )
 
+    reconcile_and_write_deck(path, snap)
 
-def test_write_refuses_a_merge_that_would_not_load(tmp_path: Path) -> None:
+    assert load_deck(path).model_dump() == Deck.model_validate({**snap, "id": "app"}).model_dump()
+
+
+def test_write_refuses_a_deck_that_would_not_load(tmp_path: Path) -> None:
     from deckd.decks import DeckLoadError
 
     path = tmp_path / "app.yaml"
     path.write_text(_MERGE_KEY_DECK)
-    snap = _merge_key_snapshot_blanking_b()
-    Deck.model_validate(snap)
+    snap = _deck_dict(["app"], [{"id": "b", "kind": "blank", "label": "B"}])
 
     with pytest.raises(DeckLoadError) as exc_info:
         reconcile_and_write_deck(path, snap)
