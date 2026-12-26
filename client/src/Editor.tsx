@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Plus, Save, X } from "lucide-react";
 import type { FocusedAppInfo, ServerDeck, Widget, Icon } from "./protocol";
-import { EDITOR_VIEW_ID } from "./protocol";
+import { EDITOR_VIEW_ID, ROUTES, routePath } from "./protocol";
 import type { OverflowMode } from "./reflow";
 import { EditorCanvas } from "./EditorCanvas";
 import { EditorPalette } from "./EditorPalette";
@@ -190,7 +190,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
     if (mockDecks) return;
     const base = resolveBaseUrl();
     let cancelled = false;
-    fetch(`${base}/decks`, { headers: getAuthHeaders() })
+    fetch(`${base}${ROUTES.DECKS}`, { headers: getAuthHeaders() })
       .then((r) => r.json())
       .then((data: DeckListResponse) => {
         if (!cancelled && data.ok && Array.isArray(data.decks)) {
@@ -247,7 +247,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
       setSaveStatus("saving");
       try {
         const base = resolveBaseUrl();
-        const res = await fetch(`${base}/decks`, {
+        const res = await fetch(`${base}${ROUTES.DECKS}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...getAuthHeaders() },
           body: JSON.stringify({
@@ -309,7 +309,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
       else body.icon = null;
       body.jogstrip = editJogstrip;
       const res = await fetch(
-        `${base}/decks/${encodeURIComponent(selectedId)}`,
+        `${base}${routePath(ROUTES.DECK, { deck_id: selectedId })}`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json", ...getAuthHeaders() },
@@ -339,7 +339,7 @@ export function Editor({ deck: activeDeck, send, onExit, mockDecks }: EditorProp
   const handleRename = useCallback(async (newId: string): Promise<string | null> => {
     if (!selectedId || isNewDeck) return "Save the deck first";
     try {
-      const res = await fetch(`${resolveBaseUrl()}/decks/${encodeURIComponent(selectedId)}/rename`, {
+      const res = await fetch(`${resolveBaseUrl()}${routePath(ROUTES.DECK_RENAME, { deck_id: selectedId })}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...getAuthHeaders() },
         body: JSON.stringify({ id: newId }),

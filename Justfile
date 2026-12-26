@@ -247,7 +247,7 @@ test:
 check-protocol:
     python scripts/codegen_protocol_ts.py --check --out client/src/protocol.generated.ts
 
-[doc("Regenerate the TypeScript wire types from daemon/deckd/protocol.py")]
+[doc("Regenerate the TypeScript wire types and routes from daemon/deckd/protocol.py and routes.py")]
 gen-protocol:
     python scripts/codegen_protocol_ts.py --out client/src/protocol.generated.ts
 

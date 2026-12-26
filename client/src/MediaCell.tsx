@@ -4,6 +4,7 @@ import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { Icon } from "./Icon";
 import type { MediaReading } from "./media-store";
 import type { Widget } from "./protocol";
+import { ROUTES, routePath } from "./protocol";
 
 type Props = {
   widget: Widget;
@@ -25,7 +26,7 @@ function MediaArt({ widgetId, token }: { widgetId: string; token: string | null 
     <img
       className="media-art-img"
       alt=""
-      src={`/media/${encodeURIComponent(widgetId)}/art?token=${encodeURIComponent(token)}`}
+      src={`${routePath(ROUTES.MEDIA_ART, { widget_id: widgetId })}?token=${encodeURIComponent(token)}`}
       onError={() => setFailedToken(token)}
     />
   );

@@ -101,6 +101,7 @@ graph TB
 - `actions.py` — what each kind of action does (`ACTION_KINDS`).
 - `decks.py` — the deck schema, loading, and matching a focused app to a deck.
 - `protocol.py` — every wire message.
+- `routes.py` — every HTTP and WebSocket path, shared with `deckctl` and the client.
 - `platform.py` — the `PlatformBackend` interface, its types and errors, and `default_backend()`, which picks one backend per desktop: `platform_gnome.py` (the GNOME Shell extension), `platform_kde.py` (the `org.deckd.Focus` service the KWin script pushes into), `platform_x11.py` (`xdotool`) or `platform_macos.py`.
 - `input.py` / `input_macos.py` — the input sinks: `uinput` on Linux, osascript and Quartz on macOS.
 - `macos_permissions.py` — the macOS privacy grants that the focus backend, the input sinks and AppleScript actions share.
@@ -135,14 +136,14 @@ graph TB
 - **Decks are config.** Nothing app-specific is hard-coded; every app's buttons live in YAML ([CONTEXT.md](../CONTEXT.md) → Action).
 - **Two platform axes.** Focus, window listing and raising depend on the *compositor* (a GNOME Shell extension, a KWin script, `xdotool`, macOS System Events), behind the platform backend in `daemon/deckd/platform.py`. Input injection depends on the *OS* (kernel `uinput` on every Linux desktop, Quartz/osascript on macOS), behind the input sinks. A new platform slots in at those seams; see [PLATFORM-PARITY.md](PLATFORM-PARITY.md).
 - **Optional surfaces are capability-gated.** A backend that can't do something doesn't advertise it, and the client shows an "unsupported on this platform" state rather than failing.
-- **One protocol source.** `daemon/deckd/protocol.py` defines every message; the TypeScript types are generated from it.
+- **One protocol source.** `daemon/deckd/protocol.py` defines every message and `daemon/deckd/routes.py` every path; the TypeScript types and the client's `ROUTES` are generated from them, and the Vite dev proxy forwards whatever `ROUTES` lists.
 - **One way in for client state.** The client's three data sources, the WebSocket (`client/src/socket.ts`), the playground's in-browser mock daemon (`client/src/playground/`) and the `?demo=` fixtures (`client/src/demo.ts`), all produce `ServerMessage`s. A single pure reducer, `client/src/client-state.ts`, applies them, so a new server message is handled in one place and demo and playground mode exercise the same code as a live daemon.
 
 ## Code owns behavior
 
 Prose documentation describes intent, vocabulary, and decisions. It does not duplicate:
 
-- **Endpoint paths and parameters** — see `daemon/deckd/server.py` for routes.
+- **Endpoint paths and parameters** — see `daemon/deckd/routes.py` for paths and `daemon/deckd/server.py` for their handlers.
 - **Flag names and defaults** — see `daemon/deckd/__main__.py` for argparse definitions; the running daemon is self-documenting via `--help`.
 - **Wire message shapes** — see `daemon/deckd/protocol.py` for the executable Pydantic models (`ServerMessage`, `ClientMessage`, and all their variants).
 - **Deck field validation** — see `daemon/deckd/decks.py` for the Pydantic models (`Deck`, `Widget`, `Action`). Valid YAML is whatever passes `Deck.model_validate()`.

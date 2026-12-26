@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { ROUTES } from "./src/protocol.generated";
 
 /** Optional HTTPS for the Vite dev server. Set ``DECKD_TLS_DIR`` and
  * ``DECKD_TLS_HOST`` to make Vite serve on ``https://`` using a cert
@@ -20,6 +21,7 @@ function readTlsConfig() {
 
 const daemonUpstream = process.env.DECKD_UPSTREAM ?? "http://127.0.0.1:8865";
 const https = readTlsConfig();
+const routePrefixes = new Set(Object.values(ROUTES).map((route) => `/${route.split("/")[1]}`));
 
 export default defineConfig({
   // On Pages the client lives at jonocodes.github.io/deckd/demo/client/ (the
@@ -34,19 +36,19 @@ export default defineConfig({
     allowedHosts: true, // ["lute", "*", ".ts.net"],
     ...(https ? { https } : {}),
     // Same-origin proxy so the client never has to know the daemon's URL:
-    // the daemon's routes all appear at the Vite origin and are forwarded to
-    // the local daemon. ``changeOrigin: false`` (Vite defaults a string target
-    // to ``true``) keeps the browser's Host header, and the browser's Origin is
-    // passed through untouched: the daemon refuses a browser request whose
-    // Origin doesn't match the Host it was sent to.
-    proxy: {
-      "/ws": { target: daemonUpstream.replace(/^http/, "ws"), ws: true, changeOrigin: false },
-      ...Object.fromEntries(
-        ["/health", "/reload", "/media", "/decks", "/diag", "/actions", "/mpris", "/desktop-apps"].map(
-          (route) => [route, { target: daemonUpstream, changeOrigin: false }],
-        ),
-      ),
-    },
+    // every daemon route's first segment is forwarded to the local daemon.
+    // ``changeOrigin: false`` (Vite defaults a string target to ``true``)
+    // keeps the browser's Host header, and the browser's Origin is passed
+    // through untouched: the daemon refuses a browser request whose Origin
+    // doesn't match the Host it was sent to.
+    proxy: Object.fromEntries(
+      [...routePrefixes].map((prefix) => [
+        prefix,
+        prefix === ROUTES.WS
+          ? { target: daemonUpstream.replace(/^http/, "ws"), ws: true, changeOrigin: false }
+          : { target: daemonUpstream, changeOrigin: false },
+      ]),
+    ),
   },
   build: {
     outDir: "dist",

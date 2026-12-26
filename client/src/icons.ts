@@ -4,6 +4,7 @@ refresh keeps working there (component files should export only components).
 */
 
 import { getAuthHeaders } from "./http-auth";
+import { ROUTES, routePath } from "./protocol";
 
 export type SimpleIcon = { slug: string; path: string; title: string };
 
@@ -37,14 +38,13 @@ function isBackendFree(): boolean {
 
 /** With no daemon, bundled fixture SVGs stand in; other ids 404 to the placeholder. */
 export function desktopIconUrl(name: string): string {
-  const id = encodeURIComponent(name);
-  if (isBackendFree()) return `${import.meta.env.BASE_URL}demo-app-icons/${id}.svg`;
-  return `/desktop-apps/${id}/icon`;
+  if (isBackendFree()) return `${import.meta.env.BASE_URL}demo-app-icons/${encodeURIComponent(name)}.svg`;
+  return routePath(ROUTES.DESKTOP_APP_ICON, { desktop_id: name });
 }
 
 export async function fetchDesktopApps(): Promise<DesktopApp[]> {
   if (isBackendFree()) return DEMO_DESKTOP_APPS;
-  const res = await fetch("/desktop-apps", { headers: getAuthHeaders() });
+  const res = await fetch(ROUTES.DESKTOP_APPS, { headers: getAuthHeaders() });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const body = (await res.json()) as { apps: DesktopApp[] };
   return body.apps;

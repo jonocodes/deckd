@@ -138,6 +138,19 @@ def test_package_root_reexport_becomes_ts_const() -> None:
     assert f"export const PASSWORD_HEADER = {json.dumps(PASSWORD_HEADER)};" in out
 
 
+def test_routes_become_one_ts_object() -> None:
+    """One object, not loose constants, so the Vite dev proxy can enumerate
+    every route."""
+    from deckd import routes
+
+    out = _run_codegen()
+    block = out[out.index("export const ROUTES = {"):]
+    for name, path in vars(routes).items():
+        if name.isupper():
+            assert f"  {name}: {json.dumps(path)}," in block
+    assert block.rstrip().endswith("} as const;")
+
+
 def test_docstring_becomes_jsdoc() -> None:
     """So the consumer's editor still shows it on hover."""
     out = _run_codegen()

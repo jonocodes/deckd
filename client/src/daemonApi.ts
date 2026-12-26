@@ -1,6 +1,7 @@
 /** The editor's HTTP helpers beyond deck save: key names and "Try it".
  *  Both go to the daemon's authed routes, like ``/decks``. */
 import { getAuthHeaders } from "./http-auth";
+import { ROUTES } from "./protocol";
 import type { ActionFields } from "./ActionEditor";
 
 /** The daemon's HTTP origin: ``VITE_DECKD_WS`` (dev proxy) or this page. */
@@ -36,7 +37,7 @@ export function fetchKeyNames(): Promise<KeyNames | null> {
   // Started inside a ``.then`` so a throwing or non-promise ``fetch`` lands
   // in the ``.catch`` instead of escaping into the caller's effect.
   keyNamesRequest ??= Promise.resolve()
-    .then(() => fetch(`${resolveBaseUrl()}/keys`, { headers: getAuthHeaders() }))
+    .then(() => fetch(`${resolveBaseUrl()}${ROUTES.KEYS}`, { headers: getAuthHeaders() }))
     .then(async (r) => {
       const body = (await r.json()) as { ok?: boolean } & Partial<KeyNames>;
       return r.ok && body.ok && body.modifiers && body.keys
@@ -87,7 +88,7 @@ export function keySuggestions(combo: string, names: KeyNames | null, limit = 40
 /** Run an unsaved action once against the focused window (``POST /actions/try``). */
 export async function tryAction(action: ActionFields): Promise<TryResult> {
   try {
-    const r = await fetch(`${resolveBaseUrl()}/actions/try`, {
+    const r = await fetch(`${resolveBaseUrl()}${ROUTES.ACTIONS_TRY}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeaders() },
       body: JSON.stringify({ action }),

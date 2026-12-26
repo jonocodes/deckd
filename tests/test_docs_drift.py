@@ -7,10 +7,13 @@ and are left out.
 """
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
 import pytest
+
+from conftest import DECKS_DIR, make_test_server
 
 from deckd.diagnostics import Metrics
 
@@ -47,11 +50,12 @@ def _code_text() -> str:
     return "\n".join(chunks)
 
 
+@functools.cache
 def _routes() -> set[tuple[str, str]]:
-    server = (REPO_ROOT / "daemon" / "deckd" / "server.py").read_text()
+    server, *_ = make_test_server(decks_dir=DECKS_DIR)
     return {
-        (method.upper(), _normalize_path(path))
-        for method, path in re.findall(r'router\.add_(get|post|put|delete)\("([^"]+)"', server)
+        (route.method, _normalize_path(route.resource.canonical))
+        for route in server.app.router.routes()
     }
 
 

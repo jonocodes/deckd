@@ -58,7 +58,7 @@ For each concern exactly one artifact is authoritative; everything else derives 
 | Platform backend interface | `daemon/deckd/platform.py` (`PlatformBackend`) | Backends in `platform_gnome.py`, `platform_kde.py`, `platform_x11.py`, `platform_macos.py`; input sinks in `input.py` / `input_macos.py` |
 | Platform capabilities | the capability methods each backend overrides (`CAPABILITY_METHODS` in `daemon/deckd/platform.py`) | `PlatformBackend.capabilities()` derives the flags from them; `docs/PLATFORM-PARITY.md` mirrors it; `tests/test_platform_parity.py` keeps them in step |
 | CLI flags | `daemon/deckd/__main__.py`, `daemon/deckd/cli.py` | `deckd --help`, `deckctl --help` |
-| HTTP routes | `daemon/deckd/server.py` | |
+| HTTP and WebSocket paths | `daemon/deckd/routes.py` | Handlers are registered in `daemon/deckd/server.py`; generated into `client/src/protocol.generated.ts` as `ROUTES` alongside the wire types, which the client and the Vite dev proxy read |
 | Build/test commands | `Justfile` | `just --list` |
 | Verification ladder | `Justfile` (`test-all`) | The `python`, `client` and `e2e` jobs in `.github/workflows/ci.yml` split it between them; drift guard `tests/test_ci_ladder_parity.py` |
 | Code facts named in docs | the code | `tests/test_docs_drift.py` fails when a doc names a metric, endpoint, recipe, or env var the code lacks |

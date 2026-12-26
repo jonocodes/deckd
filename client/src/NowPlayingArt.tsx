@@ -3,6 +3,7 @@ import { Disc } from "lucide-react";
 import { Icon } from "./Icon";
 import type { MediaReading } from "./media-store";
 import { DESKTOP_ICONS } from "./nowplaying-icons";
+import { ROUTES, routePath } from "./protocol";
 
 /** The art slot for one MPRIS row, shared by the list row and the expanded
  * player (issue #227). When the daemon reported an ``art_token`` we render a
@@ -20,7 +21,7 @@ export function ArtSlot({ id, reading }: { id: string; reading: MediaReading }) 
       <img
         className="nowplaying-art-img"
         alt=""
-        src={`/mpris/${encodeURIComponent(rowSuffix)}/art?token=${encodeURIComponent(reading.art_token)}`}
+        src={`${routePath(ROUTES.MPRIS_ART, { row_id: rowSuffix })}?token=${encodeURIComponent(reading.art_token)}`}
         onError={() => setFailedToken(reading.art_token ?? null)}
       />
     );
