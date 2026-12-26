@@ -1,0 +1,26 @@
+name: Client deps
+description: Node 24 and client/node_modules, restored whole when the lockfile is unchanged.
+
+runs:
+  using: composite
+  steps:
+    - id: node
+      uses: actions/setup-node@v7
+      with:
+        node-version: "24"
+
+    # npm ci spends most of its time unpacking ~600 packages even with a warm
+    # ~/.npm, so restoring the finished tree is what saves the time. Node's
+    # version is in the key because native packages (esbuild, swc, rollup)
+    # are picked per platform and runtime.
+    - id: cache
+      uses: actions/cache@v6
+      with:
+        path: client/node_modules
+        key: client-node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('client/package-lock.json') }}
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      name: npm ci
+      run: npm ci
+      shell: bash
+      working-directory: client

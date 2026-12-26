@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test.js";
 
 // Hermetic now-playing e2e (issue #47 / #50–#54). The daemon is booted
 // by playwright.config.ts with DECKD_FAKE_MPRIS pointing at

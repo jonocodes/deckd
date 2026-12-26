@@ -45,7 +45,7 @@ client/.tls/
 .scratch/
 
 # Playwright e2e artifacts
-client/e2e/.daemon.log
+client/e2e/.daemon-*.log
 client/test-results/
 client/playwright-report/
 daemon/deckd/_version.py

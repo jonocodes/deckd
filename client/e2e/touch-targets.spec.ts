@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator } from "./test.js";
 
 // Chromium shares Blink layout with Chrome on Android, so a 44x44 box here is
 // what a phone gets. The fixture daemon seeds a fake MPRIS player (playwright.config.ts).

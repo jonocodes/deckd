@@ -2,26 +2,27 @@ import { defineConfig, devices } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 
+import { daemonLogPath, daemonPort, E2E_WORKERS } from "./e2e/daemons.js";
 import { findChromiumExe } from "./e2e/find-chromium.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-// Port for the fixture daemon this config boots. Defaults to 8975 (not the
+// Fixture daemon ports start at DECKD_E2E_PORT, 8975 by default (not the
 // daemon default 8765) so e2e runs alongside a live dev/user daemon; a
 // worktree overrides it via its ./.env so two checkouts can run `just test-all`
 // at the same time (see docs/ONBOARDING.md#worktrees-git-worktree).
-const e2ePort = Number(process.env.DECKD_E2E_PORT ?? 8975);
+const e2ePorts = Array.from({ length: E2E_WORKERS }, (_, i) => daemonPort(i));
 
 export default defineConfig({
   testDir: "./e2e",
   // e2e/*.test.ts are Vitest unit tests for the e2e tooling.
   testMatch: "**/*.spec.ts",
+  // Tests within a spec file share their daemon's state in order.
   fullyParallel: false,
-  workers: 1,
+  workers: E2E_WORKERS,
   reporter: [["list"]],
   timeout: 30000,
   use: {
-    baseURL: `http://localhost:${e2ePort}`,
     trace: "retain-on-failure",
   },
   projects: [
@@ -33,7 +34,7 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
+  webServer: e2ePorts.map((port) => ({
     // Copy the repo decks into a throwaway tmp dir so an e2e save cycle
     // never mutates the human-owned YAML — suffixed with the port so two
     // worktrees running e2e concurrently don't stomp each other's copy.
@@ -52,10 +53,10 @@ export default defineConfig({
     // can assert the surface + chrome dot without a session bus or a
     // real MPRIS player on the runner (see daemon/deckd/__main__.py).
     command:
-      `cd .. && DECKD_BIN=.venv/bin/deckd && [ -x "$DECKD_BIN" ] || DECKD_BIN=deckd; rm -rf /tmp/deckd-e2e-decks-${e2ePort} && mkdir /tmp/deckd-e2e-decks-${e2ePort} && cp decks/default.yaml decks/editor.yaml decks/mpris.yaml /tmp/deckd-e2e-decks-${e2ePort}/ && rm -f client/e2e/.daemon.log && PYTHONUNBUFFERED=1 PYTHONPATH=scripts/no-evdev DECKD_FAKE_INPUT=1 DECKD_FAKE_MPRIS=client/e2e/fixtures/mpris-seed.json "$DECKD_BIN" --decks-dir /tmp/deckd-e2e-decks-${e2ePort} --client-dist client/dist --no-auth --no-focus --port ${e2ePort} --verbose > client/e2e/.daemon.log 2>&1`,
+      `cd .. && DECKD_BIN=.venv/bin/deckd && [ -x "$DECKD_BIN" ] || DECKD_BIN=deckd; rm -rf /tmp/deckd-e2e-decks-${port} && mkdir /tmp/deckd-e2e-decks-${port} && cp decks/default.yaml decks/editor.yaml decks/mpris.yaml /tmp/deckd-e2e-decks-${port}/ && PYTHONUNBUFFERED=1 PYTHONPATH=scripts/no-evdev DECKD_FAKE_INPUT=1 DECKD_FAKE_MPRIS=client/e2e/fixtures/mpris-seed.json "$DECKD_BIN" --decks-dir /tmp/deckd-e2e-decks-${port} --client-dist client/dist --no-auth --no-focus --port ${port} --verbose > "${daemonLogPath(port)}" 2>&1`,
     cwd: __dirname,
-    port: e2ePort,
+    port,
     reuseExistingServer: false,
     timeout: 30000,
-  },
+  })),
 });

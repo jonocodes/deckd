@@ -4,17 +4,33 @@ import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-export const daemonLogPath = join(__dirname, ".daemon.log");
+// Each worker gets its own fixture daemon, since specs mutate daemon state
+// (deck files, the fake MPRIS players, the key log). DECKD_E2E_PORT is worker
+// 0's port; the 1000 stride clears every worktree's DECKD_E2E_PORT (+100 for
+// auth.spec's daemon).
+export const E2E_WORKERS = 4;
+const basePort = Number(process.env.DECKD_E2E_PORT ?? 8975);
 
-export function readDaemonLog(): string {
-  return existsSync(daemonLogPath) ? readFileSync(daemonLogPath, "utf8") : "";
+export function daemonPort(parallelIndex: number): number {
+  if (parallelIndex >= E2E_WORKERS) {
+    throw new Error(`no fixture daemon for worker ${parallelIndex}; playwright.config.ts boots ${E2E_WORKERS}`);
+  }
+  return basePort + 1000 * parallelIndex;
+}
+
+export function daemonLogPath(port: number): string {
+  return join(__dirname, `.daemon-${port}.log`);
+}
+
+export function readDaemonLog(logPath: string): string {
+  return existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
 }
 
 const KEY_LOG_RE = /\[key log\] keycodes=\[([^\]]*)\]/g;
 
-export function keyLogEntries(sinceOffset = 0): number[][] {
+export function keyLogEntries(logPath: string, sinceOffset = 0): number[][] {
   const entries: number[][] = [];
-  const log = readDaemonLog();
+  const log = readDaemonLog(logPath);
   const start = sinceOffset > 0 ? log.slice(sinceOffset) : log;
   let m: RegExpExecArray | null;
   while ((m = KEY_LOG_RE.exec(start)) !== null) {
@@ -30,6 +46,7 @@ export function keyLogEntries(sinceOffset = 0): number[][] {
 }
 
 export async function waitForKeyLog(
+  logPath: string,
   expected: readonly number[],
   baselineOffset: number,
   options: { timeoutMs?: number; pollMs?: number } = {},
@@ -38,12 +55,12 @@ export async function waitForKeyLog(
   const poll = options.pollMs ?? 50;
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    const entries = keyLogEntries(baselineOffset);
+    const entries = keyLogEntries(logPath, baselineOffset);
     if (entries.some((e) => arraysEqual(e, expected))) return entries;
     await new Promise((r) => setTimeout(r, poll));
   }
   throw new Error(
-    `Timed out waiting for [${expected.join(", ")}]; new entries since baseline: ${JSON.stringify(keyLogEntries(baselineOffset))}`,
+    `Timed out waiting for [${expected.join(", ")}]; new entries since baseline: ${JSON.stringify(keyLogEntries(logPath, baselineOffset))}`,
   );
 }
 

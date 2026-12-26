@@ -60,7 +60,7 @@ Most `deckd` flags explain themselves in `--help`. A few have consequences beyon
 
 ### Development ports
 
-`DECKD_PORT` (8865), `VITE_PORT` (5173), `DECKD_E2E_PORT` (8975) and `DECKD_SMOKE_PORT` (18765) move the dev daemon, the Vite server, the Playwright fixture daemon and the smoke-test server. `just worktree-adopt` writes them per worktree; see [ONBOARDING.md](ONBOARDING.md#ports).
+`DECKD_PORT` (8865), `VITE_PORT` (5173), `DECKD_E2E_PORT` (8975) and `DECKD_SMOKE_PORT` (18765) move the dev daemon, the Vite server, the Playwright fixture daemons (one per worker, see `client/e2e/daemons.ts`) and the smoke-test server. `just worktree-adopt` writes them per worktree; see [ONBOARDING.md](ONBOARDING.md#ports).
 
 ## Diagnostic endpoints
 

@@ -44,4 +44,14 @@ export default tseslint.config(
     files: ["*.config.{js,ts}"],
     languageOptions: { globals: globals.node },
   },
+  // Playwright reads a fixture's dependencies from its first parameter, which
+  // must be a destructuring pattern even when empty, and names its callback
+  // ``use``.
+  {
+    files: ["e2e/**/*.ts"],
+    rules: {
+      "no-empty-pattern": "off",
+      "react-hooks/rules-of-hooks": "off",
+    },
+  },
 );
