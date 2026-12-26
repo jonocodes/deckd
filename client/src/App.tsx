@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import { Lock as LockIcon, Moon as MoonIcon, Settings as SettingsIcon, Globe as GlobeIcon, Maximize as MaximizeIcon, Minimize as MinimizeIcon } from "lucide-react";
 import { LayoutGrid as LayoutGridIcon, Music as MusicIcon, PointerIcon } from "lucide-react";
 import { useDeckdSocket, type ConnectionStatus } from "./socket";
+import { useClientBuildCheck } from "./client-build";
 import { ButtonGrid } from "./ButtonGrid";
 import { JogStrip } from "./JogStrip";
 import { ManualControl } from "./ManualControl";
@@ -203,6 +204,7 @@ export function App() {
     cancelReconnect,
     retryNow,
   } = isPlayground ? playgroundSocket : realSocket;
+  useClientBuildCheck(realSocket.status === "open");
   useEffect(() => {
     if (status !== "open") dispatch({ type: "connection_lost" });
   }, [status]);

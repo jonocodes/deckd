@@ -241,6 +241,8 @@ class Server:
         self.keymaps = keymaps
         # Browser origins other than the daemon's own that may call it.
         self.allowed_origins = normalize_allowed_origins(allowed_origins)
+        # Set by ``serve_client``; ``None`` when no built client is served.
+        self.client_build: str | None = None
         # A ``None`` factory (tests, macOS, no dbus-fast) leaves every button static.
         self.app_state = AppStateWatcher(app_state_source_factory, self._on_app_faces)
         self.overlay_dir = overlay_dir
@@ -1275,6 +1277,7 @@ class Server:
             "bind": list(self._bind_specs),
             "addresses": [f"{_url_host_for_log(b)}:{port}" for b in binds],
             "url": _bind_url_for(binds, port),
+            "client_build": self.client_build,
         }
         return web.json_response(body, headers={"Access-Control-Allow-Origin": "*"})
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import logging
 import os
 import signal
@@ -26,6 +27,7 @@ from .input import (
 from .keymap import LayoutKeymaps
 from .logging_setup import setup_logging
 from .platform import default_backend
+from .protocol import CLIENT_BUILD_META
 from .media import MediaManager
 from .origin import normalize_allowed_origins
 from .sensors import default_sensor_manager
@@ -344,29 +346,48 @@ def build_server(args: argparse.Namespace) -> Server:
     )
 
     if args.client_dist is not None:
-        serve_client(server.app, args.client_dist)
+        serve_client(server, args.client_dist)
 
     return server
 
 
-def serve_client(app: web.Application, dist: Path) -> None:
+def client_build_id(dist: Path) -> str:
+    """A fingerprint of every file in the built client, paths included."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in dist.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(dist).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:16]
+
+
+def serve_client(server: Server, dist: Path) -> None:
     """Must run after the daemon's routes are registered so they match first."""
-    index_text = (dist / "index.html").read_text()
+    server.client_build = client_build_id(dist)
+    meta = f'<meta name="{CLIENT_BUILD_META}" content="{server.client_build}">'
+    shell = (dist / "index.html").read_text().replace("</head>", f"{meta}</head>", 1)
 
     async def client(req: web.Request) -> web.StreamResponse:
         rel = PurePosixPath(req.match_info["tail"])
         if ".." in rel.parts:
             raise web.HTTPNotFound()
-        candidate = dist / rel
-        if rel.parts and candidate.is_file():
-            return web.FileResponse(candidate)
-        # The client routes by path, so a reload of /trackpad needs index.html;
-        # a missing /assets/x.js must stay a 404, not parse HTML as a script.
-        if "." in rel.name:
-            raise web.HTTPNotFound()
-        return web.Response(text=index_text, content_type="text/html")
+        if rel.name != "index.html":
+            candidate = dist / rel
+            if rel.parts and candidate.is_file():
+                # Vite names everything under assets/ by content hash.
+                hashed = rel.parts[0] == "assets"
+                cache = "public, max-age=31536000, immutable" if hashed else "no-cache"
+                return web.FileResponse(candidate, headers={"Cache-Control": cache})
+            # The client routes by path, so a reload of /trackpad needs index.html;
+            # a missing /assets/x.js must stay a 404, not parse HTML as a script.
+            if "." in rel.name:
+                raise web.HTTPNotFound()
+        # An installed PWA otherwise keeps a heuristically cached shell across upgrades.
+        return web.Response(
+            text=shell, content_type="text/html", headers={"Cache-Control": "no-store"}
+        )
 
-    app.router.add_get("/{tail:.*}", client)
+    server.app.router.add_get("/{tail:.*}", client)
 
 def main() -> None:
     args = parse_args()

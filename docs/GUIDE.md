@@ -1135,6 +1135,8 @@ Tailscale then proxies `https://<host>.<tailnet>.ts.net/` to `127.0.0.1:8765`, s
 
 The password is stored per origin, so enter it again on the `ts.net` URL even if you've already used deckd at another address. There's no `just` recipe for this setup yet ([#181](https://github.com/jonocodes/deckd/issues/181)). For an installable client with hot reload while developing, see [PWA over HTTPS from the dev server](ONBOARDING.md#pwa-over-https-from-the-dev-server).
 
+After you upgrade deckd and restart it, an open or installed client reloads itself onto the new build the next time it reconnects, comes back online, or is restored from the background. There's no service worker, so the client needs the daemon to load at all.
+
 ## Troubleshooting
 
 - **Buttons, scrolling and the trackpad do nothing (Linux).** Almost always `/dev/uinput` access: the daemon logs `platform sink unavailable` at startup and presses are only logged. Fix it per [uinput permissions](#uinput-permissions) and confirm with `just check-uinput`.
