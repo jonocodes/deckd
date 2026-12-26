@@ -69,7 +69,8 @@ async def mpris_art_client() -> AsyncIterator[_MprisArtFixture]:
         mpris_backend=backend,
         mpris_art_resolver=_resolver,
     )
-    server._current_deck = _nowplaying_deck()
+    deck = _nowplaying_deck()
+    server.focus.override(deck.id, deck)
     client = TestClient(TestServer(server.app))
     await client.start_server()
     try:

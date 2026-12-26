@@ -416,9 +416,9 @@ def test_build_diag_snapshot_omits_secrets(monkeypatch: pytest.MonkeyPatch) -> N
             (),
             {"decks": []},
         )()
-        _current_app_id = "default"
-        _current_deck = type("L", (), {"id": "default"})()
-        _current_error = None
+        current_app_id = "default"
+        current_deck = type("L", (), {"id": "default"})()
+        current_error = None
         _sessions: set = set()
         _subscribed_sources: set = set()
         sensors = None
@@ -434,7 +434,7 @@ def test_build_diag_snapshot_omits_secrets(monkeypatch: pytest.MonkeyPatch) -> N
         _sensor_task = None
         _media_task = None
         _focus_platform = None
-        _last_focus = None
+        current_app = None
         _focus_started_ok = None
         key_sink = type("KS", (), {})()  # has no _device → fallback
 
@@ -453,9 +453,9 @@ class _FakeServer:
     overlay_dir = None
     password = None
     decks = type("S", (), {"decks": []})()
-    _current_app_id = "default"
-    _current_deck = None
-    _current_error = None
+    current_app_id = "default"
+    current_deck = None
+    current_error = None
     _sessions: set = set()
     _subscribed_sources: set = set()
     sensors = None
@@ -465,7 +465,7 @@ class _FakeServer:
     _sensor_task = None
     _media_task = None
     _focus_platform = None
-    _last_focus = None
+    current_app = None
     key_sink = None
 
 

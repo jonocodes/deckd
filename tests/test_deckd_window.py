@@ -1,16 +1,15 @@
-"""``Server._is_deckd_window``: whether a focus event is the deckd client itself,
+"""``is_deckd_window``: whether a focus event is the deckd client itself,
 in which case the current deck is held."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from deckd.focus import is_deckd_window
 from deckd.platform import AppInfo
 
 
 @dataclass
 class _Stub:
-    """_is_deckd_window only reads self.port."""
-
     port: int
 
 
@@ -20,9 +19,7 @@ def _app(*, app_id: str | None = "firefox", title: str | None = None) -> AppInfo
 
 
 def _is_deckd(server: _Stub, app: AppInfo) -> bool:
-    from deckd.server import Server
-
-    return Server._is_deckd_window(server, app)
+    return is_deckd_window(app, server.port)
 
 
 def test_port_in_title_holds() -> None:

@@ -335,7 +335,7 @@ async def build_diag_snapshot(
     focus_block: dict[str, Any] = {
         "backend": type(focus_backend).__name__ if focus_backend is not None else None,
         "platform": safe_str(getattr(server, "_focus_platform", None)),
-        "last_app": _app_info_to_dict(getattr(server, "_last_focus", None)),
+        "last_app": _app_info_to_dict(getattr(server, "current_app", None)),
         "started_ok": focus_started_ok,
         "healthy": focus_healthy,
         "query_error": focus_query_error,
@@ -355,10 +355,10 @@ async def build_diag_snapshot(
         if getattr(server, "overlay_dir", None) is not None
         else None,
         "ids": [deck.id for deck in store.decks] if store is not None else [],
-        "current_app_id": getattr(server, "_current_app_id", None),
-        "current_deck_id": getattr(server, "_current_deck", None)
-        and getattr(server, "_current_deck").id,
-        "error": getattr(server, "_current_error", None),
+        "current_app_id": getattr(server, "current_app_id", None),
+        "current_deck_id": getattr(server, "current_deck", None)
+        and getattr(server, "current_deck").id,
+        "error": getattr(server, "current_error", None),
     }
 
     sessions = list(getattr(server, "_sessions", set()))

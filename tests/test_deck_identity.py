@@ -170,8 +170,7 @@ async def test_post_refuses_a_taken_name_and_a_nameless_deck(tmp_path: Path) -> 
 
 async def test_rename_moves_the_file_and_keeps_the_deck_live(tmp_path: Path) -> None:
     server, ts, base = await _serve(tmp_path)
-    server._current_app_id = "firefox"
-    server._current_deck = server.decks["firefox"]
+    server.focus.override("firefox", server.decks["firefox"])
     try:
         async with aiohttp.ClientSession() as http:
             async with http.post(f"{base}/decks/firefox/rename", json={"id": "browser"}) as r:
@@ -181,7 +180,7 @@ async def test_rename_moves_the_file_and_keeps_the_deck_live(tmp_path: Path) -> 
             assert not (tmp_path / "firefox.yaml").exists()
             assert "# browser deck" in (tmp_path / "browser.yaml").read_text()
             assert "browser" in server.decks and "firefox" not in server.decks
-            assert server._current_app_id == "browser"
+            assert server.current_app_id == "browser"
             async with http.put(f"{base}/decks/firefox", json={"match": ["firefox"], "widgets": []}) as r:
                 assert r.status == 404
     finally:

@@ -39,10 +39,10 @@ from .decks import (
     load_deck,
     load_decks,
     reconcile_and_write_deck,
-    resolve_deck,
     slugify_deck_id,
     Widget,
 )
+from .focus import DEFAULT_APP_ID, FocusState, SessionView
 from .media import MediaManager, MediaState, effective_art_token, position_at
 from .mpris import (
     ChromeMediaState,
@@ -90,8 +90,6 @@ if TYPE_CHECKING:
 from . import PASSWORD_HEADER
 
 log = logging.getLogger("deckd.server")
-
-DEFAULT_APP_ID = "default"
 
 WS_AUTH_TIMEOUT_S = 10.0
 
@@ -268,28 +266,17 @@ class Session:
         # Deck last rendered (``None`` after an error push); app-state snapshots target it.
         self.deck: Deck | None = None
 
-    def _pinned_deck(self) -> Deck | None:
-        """The deck a pin forces on this session, or ``None`` to follow focus.
-
-        The chrome view pin wins over the demo pin. Re-resolved every call so a
-        pin whose deck a reload removed falls through to the focus-driven deck.
-        """
-        decks = self.server.decks
-        for pin in (self.view, self.pinned_deck_id):
-            if pin is not None and pin in decks:
-                return decks[pin]
-        return None
+    def _view(self) -> SessionView:
+        return self.server.focus.view_for(view=self.view, demo_pin=self.pinned_deck_id)
 
     @property
     def current_deck(self) -> Deck:
         """The deck this session renders, so its presses hit what it shows."""
-        pinned = self._pinned_deck()
-        return pinned if pinned is not None else self.server.current_deck
+        return self._view().deck
 
     @property
     def app_id(self) -> str:
-        pinned = self._pinned_deck()
-        return pinned.id if pinned is not None else self.server.current_app_id
+        return self._view().app_id
 
     async def send(self, message: p.ServerMessage) -> None:
         payload = message.model_dump()
@@ -316,89 +303,10 @@ class Session:
             pass
 
     async def push_current(self) -> None:
-        deck = self.server.current_deck
-        app_id = self.server.current_app_id
-        error = self.server.current_error
-        error_deck = self.server.current_error_deck
-        error_widget = self.server.current_error_widget
-        pin = self.pinned_deck_id
-        pinned = self._pinned_deck()
-        if pinned is not None:
-            deck = pinned
-            app_id = pinned.id
-            error = None
-            error_deck = None
-            error_widget = None
-        # A view whose deck a reload removed keeps the unpinned deck and reports
-        # ``view not found`` instead of dropping the user out of their chrome.
-        view_id = self.view
-        view_error: str | None = None
-        if self.view is not None and self.view not in self.server.decks:
-            view_error = "view not found"
-            error_deck = None
-            error_widget = None
-        # Badge fields ride even in the error path so the chrome stays branded
-        # while the user fixes the YAML.
-        icon = p.Icon.model_validate(deck.icon.model_dump()) if deck.icon else None
-        # A pinned deck has no ``title:`` match token, so it never counts as a web app.
-        focus_app = self.server.current_app
-        web_app = bool(
-            focus_app is not None
-            and focus_app.is_browser
-            and deck.matches_title(focus_app)
-        )
-        focused_app = None
-        if focus_app is not None:
-            focused_app = p.FocusedAppInfo(
-                app_id=focus_app.app_id,
-                wm_class=focus_app.wm_class,
-                title=focus_app.title,
-                is_browser=focus_app.is_browser,
-            )
-        # A pin means "frozen", so never report the default fallback underneath it.
-        is_default = (
-            self.server._current_is_default and pin is None and view_id is None
-        )
-        if error is not None:
-            msg = p.DeckMessage(
-                type="deck",
-                app=app_id,
-                view=view_id,
-                overflow=deck.overflow,
-                jogstrip_enabled=deck.jogstrip,
-                display_name=deck.display_name,
-                theme=deck.theme,
-                icon=icon,
-                web_app=web_app,
-                focused_app=focused_app,
-                is_default=is_default,
-                host_platform="macos" if sys.platform == "darwin" else "linux",
-                widgets=[],
-                error=error,
-                error_deck=error_deck,
-                error_widget=error_widget,
-            )
-        else:
-            widgets = [w.model_dump() for w in deck.widgets]
-            msg = p.DeckMessage(
-                type="deck",
-                app=app_id,
-                view=view_id,
-                overflow=deck.overflow,
-                jogstrip_enabled=deck.jogstrip,
-                display_name=deck.display_name,
-                theme=deck.theme,
-                icon=icon,
-                web_app=web_app,
-                focused_app=focused_app,
-                is_default=is_default,
-                host_platform="macos" if sys.platform == "darwin" else "linux",
-                widgets=widgets,
-                # Unlike a deck error, a view error keeps the grid usable.
-                error=view_error,
-            )
-        await self.send(msg)
-        self.deck = deck if error is None else None
+        view = self._view()
+        await self.send(view.message())
+        self.deck = view.rendered
+        deck = view.deck
         if self.deck is not None and deck_has_controls(deck):
             await self.send(self.server.widget_state_message(deck.id))
         self.server.sync_app_state_watch()
@@ -460,15 +368,11 @@ class Server:
         self.recent_actions = RecentActions()
         self.mpris_events = MprisEvents()
         self._started_at = self.metrics.uptime_started_at
-        self._last_focus: "AppInfo | None" = None
         self._focus_started_ok: bool | None = None
         self._focus_platform: str | None = None
         self._setup_routes()
         self._sessions: set[Session] = set()
-        self.decks: DeckStore = load_decks(decks_dir, overlay_dir)
-        self._current_app_id: str = DEFAULT_APP_ID
-        self._current_deck: Deck = self.decks.default()
-        self._current_is_default: bool = True
+        self.focus = FocusState(load_decks(decks_dir, overlay_dir), own_port=lambda: self.port)
         self.mpris = mpris_backend
         # A deck uses ``nowplaying`` but MPRIS can't run here (no dbus-fast, or
         # no session bus) — an unsupported host, unlike having no ``nowplaying``
@@ -538,10 +442,6 @@ class Server:
         self._session_locked = False
         self._session_blanked = False
         self._allow_while_locked = allow_while_locked
-        self._current_error: str | None = None
-        self._current_error_deck: str | None = None
-        self._current_error_widget: str | None = None
-        self._deckd_window_focused = False
         # Last pushed windows snapshot, to skip identical pushes on idle poll ticks.
         self._last_running_windows: list["WindowInfo"] | None = None
         # ``_subscribed_sources`` mirrors the refcounts we hold so subscribe and
@@ -555,29 +455,26 @@ class Server:
         )
 
     @property
+    def decks(self) -> DeckStore:
+        return self.focus.decks
+
+    @property
     def current_deck(self) -> Deck:
-        return self._current_deck
+        return self.focus.deck
 
     @property
     def current_app_id(self) -> str:
-        return self._current_app_id
+        return self.focus.app_id
 
     @property
     def current_app(self) -> "AppInfo | None":
         """The most recent focused app (``None`` before the first focus)."""
-        return self._last_focus
+        return self.focus.last_focus
 
     @property
     def current_error(self) -> str | None:
-        return self._current_error
-
-    @property
-    def current_error_deck(self) -> str | None:
-        return self._current_error_deck
-
-    @property
-    def current_error_widget(self) -> str | None:
-        return self._current_error_widget
+        error = self.focus.error
+        return error.message if error is not None else None
 
     def reload_decks(self) -> None:
         """Re-read every deck YAML; on failure keep the last-good store and record the error.
@@ -588,24 +485,11 @@ class Server:
         try:
             new_store = load_decks(self.decks_dir, self.overlay_dir)
         except DeckLoadError as exc:
-            # A non-file failure (e.g. the decks dir vanished) has no deck/widget to name.
-            self._current_error = exc.message
-            self._current_error_deck = exc.deck
-            self._current_error_widget = exc.widget
+            self.focus.reload_failed(exc)
             self.metrics.deck_error_total += 1
             log.error("deck reload failed (keeping last-good): %s", exc)
             return
-        self.decks = new_store
-        try:
-            new_deck = self.decks[self._current_app_id]
-        except KeyError:
-            self._current_app_id = DEFAULT_APP_ID
-            new_deck = self.decks.default()
-        self._current_deck = new_deck
-        self._current_is_default = new_deck is self.decks.default()
-        self._current_error = None
-        self._current_error_deck = None
-        self._current_error_widget = None
+        self.focus.replace_decks(new_store)
         self.metrics.deck_reload_ok_total += 1
         self._sync_sensor_subscriptions()
         log.info(
@@ -623,7 +507,7 @@ class Server:
                         "overlay_dir": str(self.overlay_dir)
                         if self.overlay_dir
                         else None,
-                        "current_app_id": self._current_app_id,
+                        "current_app_id": self.focus.app_id,
                         "ok": True,
                     },
                     correlation_id=current_correlation_id(),
@@ -643,37 +527,17 @@ class Server:
         self.reload_decks()
         await self._push_to_all()
 
-    def _is_deckd_window(self, app: "AppInfo") -> bool:
-        """True if ``app`` is the deckd client itself, whose focus must not switch decks.
-
-        Matches the daemon's port in the title, or an exact ``deckd`` title so a
-        tab that merely mentions deckd (e.g. the GitHub repo) doesn't count.
-        """
-        title = (app.title or "").strip()
-        port = self.port
-        if port and port > 0 and str(port) in title:
-            return True
-        return title.lower() == "deckd"
-
     async def _on_focus(self, app: "AppInfo") -> None:
-        self._last_focus = app
-        if self._is_deckd_window(app):
-            self._deckd_window_focused = True
+        switched = self.focus.focus(app)
+        if self.focus.deckd_window_focused:
             self.metrics.focus_deckd_window_guard_total += 1
             log.debug("holding deck; deckd client window focused (%s)", app)
             return
-        self._deckd_window_focused = False
-        # A genuine (non-deckd) focus change re-resolves the deck, so a
-        # `deckctl deck` override never sticks past the next real switch.
-        new_deck = resolve_deck(self.decks, app)
-        new_app_id = new_deck.id
-        if new_app_id == self._current_app_id and new_deck is self._current_deck:
+        if not switched:
             return
+        new_app_id = self.focus.app_id
         self.metrics.focus_events_total += 1
         log.info("focus -> %s (deck=%s)", app, new_app_id)
-        self._current_app_id = new_app_id
-        self._current_deck = new_deck
-        self._current_is_default = new_deck is self.decks.default()
         self._sync_sensor_subscriptions()
         await self._push_to_all()
         self._tasks.spawn(
@@ -925,7 +789,7 @@ class Server:
         self.recent_actions.add(
             ActionRecord(
                 ts=time.time(),
-                deck_id=self._current_app_id,
+                deck_id=self.focus.app_id,
                 widget_id=str(what)[:64],
                 primitive=primitive,
                 outcome="lock_dropped",
@@ -1282,7 +1146,7 @@ class Server:
     def _on_screen_decks(self) -> list[Deck]:
         """The focus-driven deck, then each session's last-rendered deck
         (which differs for a pinned session). May repeat a deck."""
-        decks: list[Deck] = [self._current_deck]
+        decks: list[Deck] = [self.focus.deck]
         decks.extend(s.deck for s in self._sessions if s.deck is not None)
         return decks
 
@@ -1771,7 +1635,7 @@ class Server:
             # Readable before the password: the first thing a bug report needs.
             "version": __version__,
             "sessions": len(self._sessions),
-            "app": self._current_app_id,
+            "app": self.focus.app_id,
             "hostname": _hostname(),
             "os": _os_pretty(),
             "desktop": _desktop_env(),
@@ -2040,14 +1904,15 @@ class Server:
         if not self._http_authorized(req):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
         await self.reload_and_push()
+        error = self.current_error
         body: dict = {
-            "ok": self._current_error is None,
+            "ok": error is None,
             "sessions": len(self._sessions),
-            "app": self._current_app_id,
+            "app": self.focus.app_id,
         }
-        if self._current_error is not None:
-            body["error"] = self._current_error
-        return web.json_response(body, status=200 if self._current_error is None else 400)
+        if error is not None:
+            body["error"] = error
+        return web.json_response(body, status=200 if error is None else 400)
 
     async def _set_deck(self, req: web.Request) -> web.Response:
         if not self._http_authorized(req):
@@ -2151,7 +2016,7 @@ class Server:
         widget = Widget(id="editor:try", kind="button", action=action)
         primitive, command_text = action_label(action)
         ctx = ActionContext(
-            current_app=self._current_app_id,
+            current_app=self.focus.app_id,
             key_sink=self.key_sink,
             dbus_bus_factory=self.dbus_bus_factory,
             focus_backend=self.focus_backend,
@@ -2169,7 +2034,7 @@ class Server:
         self.recent_actions.add(
             ActionRecord(
                 ts=time.time(),
-                deck_id=self._current_app_id,
+                deck_id=self.focus.app_id,
                 widget_id="editor:try",
                 primitive=primitive,
                 outcome=outcome,
@@ -2258,8 +2123,7 @@ class Server:
             log.error("deck rename failed %s -> %s: %s", path, new_path, exc)
             return web.json_response({"ok": False, "error": f"rename failed: {exc}"}, status=500)
         log.info("deck renamed %s -> %s", deck_id, new_id)
-        if self._current_app_id == deck_id:
-            self._current_app_id = new_id
+        self.focus.rename(deck_id, new_id)
         for session in self._sessions:
             if session.pinned_deck_id == deck_id:
                 session.pinned_deck_id = new_id
@@ -2289,10 +2153,7 @@ class Server:
 
     async def _apply_deck_override(self, deck_id: str, deck: Deck) -> None:
         """Force every client to ``deck`` until the next genuine focus change re-resolves."""
-        self._current_app_id = deck_id
-        self._current_deck = deck
-        # Not focus-driven, so never report it as the default fallback.
-        self._current_is_default = False
+        self.focus.override(deck_id, deck)
         log.info("deck override -> %s", deck_id)
         await self._push_to_all()
 
@@ -2340,7 +2201,7 @@ class Server:
     ) -> None:
         self._sessions.add(session)
         log.info(
-            "client connected (%d, app=%s)", len(self._sessions), self._current_app_id
+            "client connected (%d, app=%s)", len(self._sessions), self.focus.app_id
         )
         try:
             await session.push_current()
@@ -2603,7 +2464,7 @@ class Server:
         )
 
     def _injection_blocked(self, what: str) -> bool:
-        if not self._deckd_window_focused:
+        if not self.focus.deckd_window_focused:
             return False
         log.info("[guard] dropping %r; deckd window focused", what)
         # Lets diagnostics tell a guard-suppressed press from one that ran.
@@ -2611,7 +2472,7 @@ class Server:
         self.recent_actions.add(
             ActionRecord(
                 ts=time.time(),
-                deck_id=self._current_app_id,
+                deck_id=self.focus.app_id,
                 widget_id=str(what)[:64],
                 primitive="press",
                 outcome="guard_dropped",
