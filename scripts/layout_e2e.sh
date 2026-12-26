@@ -3,14 +3,18 @@
 # dummy video driver and libinput, whose udev hotplug adopts deckd's uinput
 # keyboard as it would real hardware. Xvfb can't stand in: it ignores evdev.
 #
-# Needs Linux and sudo. It loads uinput, grants you /dev/uinput and runs a
-# root X server, so use CI or a throwaway VM, not your desktop session.
-# --apt installs the packages first (Debian/Ubuntu).
+# Needs Linux and sudo: it loads uinput, grants you /dev/uinput and runs a
+# root X server. While it runs, new "deckd" input devices are put on a seat of
+# their own, so the test's keystrokes stay out of your desktop session and a
+# deckd you already run is left alone. --apt installs the packages first
+# (Debian/Ubuntu).
 set -euo pipefail
 
 [ "$(uname)" = Linux ] || { echo "layout-e2e needs Linux" >&2; exit 1; }
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 display="${DECKD_LAYOUT_E2E_DISPLAY:-:57}"
+seat=seat-deckd-e2e
+rule=/run/udev/rules.d/99-deckd-layout-e2e.rules
 
 if [ "${1:-}" = --apt ]; then
     sudo apt-get update -qq
@@ -33,12 +37,16 @@ python -c 'import tkinter, evdev' || { echo "python needs tkinter and the [uinpu
 work="$(mktemp -d)"
 cleanup() {
     [ -f "$work/xorg.pid" ] && sudo kill "$(cat "$work/xorg.pid")" 2>/dev/null || true
+    sudo rm -f "$rule" && sudo udevadm control --reload || true
     if [ -n "${DECKD_LAYOUT_E2E_KEEP:-}" ]; then echo "logs kept in $work"; else rm -rf "$work"; fi
 }
 trap cleanup EXIT
 
 sudo modprobe uinput
 sudo setfacl -m "u:$(id -un):rw" /dev/uinput
+sudo mkdir -p "$(dirname "$rule")"
+echo "SUBSYSTEM==\"input\", ATTRS{name}==\"deckd\", ENV{ID_SEAT}=\"$seat\"" | sudo tee "$rule" >/dev/null
+sudo udevadm control --reload
 
 # Every input device is ignored except deckd's, so the host's own keyboards
 # can't type into the test and the test can't grab them.
@@ -79,8 +87,8 @@ Section "Screen"
 EndSection
 EOF
 
-sudo sh -c 'echo $$ > "$1"; exec Xorg "$2" -config "$3" -logfile "$4" -noreset -nolisten tcp -novtswitch' \
-    sh "$work/xorg.pid" "$display" "$work/xorg.conf" "$work/Xorg.log" >/dev/null 2>&1 &
+sudo sh -c 'echo $$ > "$1"; exec Xorg "$2" -config "$3" -logfile "$4" -seat "$5" -noreset -nolisten tcp -novtswitch' \
+    sh "$work/xorg.pid" "$display" "$work/xorg.conf" "$work/Xorg.log" "$seat" >/dev/null 2>&1 &
 
 for _ in $(seq 50); do
     sudo env DISPLAY="$display" xhost "+SI:localuser:$(id -un)" >/dev/null 2>&1 && break

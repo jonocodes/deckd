@@ -340,6 +340,18 @@ def override_phase(capture: Capture, workdir: Path, env: dict[str, str]) -> None
         check_combo(capture, deck, "select-all", "a", "override French: primary+a arrives as Ctrl+a")
 
 
+def control_phase(capture: Capture, workdir: Path, env: dict[str, str]) -> None:
+    """Pins deckd to US key positions, as before it followed the layout, to
+    show these checks can fail."""
+    setxkbmap("us")
+    with daemon(workdir, "control", env, ("--keyboard-layout", "us")) as (d, deck):
+        setxkbmap("de")
+        check_layout(d, {"source": "override", "keymap": "us"}, "control: keymap pinned to US")
+        check_combo(capture, deck, "undo", "y", "control: US positions on German send Ctrl+y")
+        setxkbmap("fr")
+        check_combo(capture, deck, "select-all", "q", "control: US positions on French send Ctrl+q")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workdir", type=Path)
@@ -354,7 +366,7 @@ def main() -> int:
     env = {k: v for k, v in os.environ.items() if k not in ("XDG_CURRENT_DESKTOP", "WAYLAND_DISPLAY")}
     capture = Capture(args.workdir)
     try:
-        for phase in (x11_phase, gnome_phase, override_phase):
+        for phase in (x11_phase, gnome_phase, override_phase, control_phase):
             print(f"== {phase.__name__} ==", flush=True)
             phase(capture, args.workdir, env)
     except Exception:
