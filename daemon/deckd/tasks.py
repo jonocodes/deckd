@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Awaitable
+from typing import Any, Awaitable, Callable
+
+log = logging.getLogger("deckd.tasks")
 
 
 class TaskSet:
@@ -46,3 +48,29 @@ class TaskSet:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+PUMP_MAX_BACKOFF_S = 30.0
+
+
+async def run_pump(name: str, tick: Callable[[], Awaitable[None]], interval_s: float) -> None:
+    """Run ``tick`` every ``interval_s`` until cancelled. A failing tick is
+    logged once and retried with exponential backoff, so one bad reading
+    or bus hiccup can't stop live updates for the rest of the session."""
+    failures = 0
+    try:
+        while True:
+            try:
+                await tick()
+            except Exception:
+                failures += 1
+                if failures == 1:
+                    log.exception("%s tick failed; retrying with backoff", name)
+                await asyncio.sleep(min(interval_s * 2**failures, PUMP_MAX_BACKOFF_S))
+                continue
+            if failures:
+                log.info("%s recovered after %d failed ticks", name, failures)
+                failures = 0
+            await asyncio.sleep(interval_s)
+    except asyncio.CancelledError:
+        return

@@ -147,10 +147,10 @@ async def test_server_pumps_widget_update_to_session(meter_deck: Path) -> None:
     src = _CpuSource(initial=42.0)
     mgr = SensorManager([src])
     server, _, _, _ = make_test_server(decks_dir=meter_deck, password=None)
-    server.sensors = mgr
+    server.meters.sensors = mgr
     # Re-sync now that the manager is installed (make_test_server
     # builds the Server before we swap sensors in).
-    server._sync_sensor_subscriptions()  # type: ignore[attr-defined]
+    server.meters.sync()
     server.start_sensor_pump()
 
     test_server = TestServer(server.app, host="127.0.0.1")
@@ -187,15 +187,15 @@ async def test_server_pump_skips_unknown_sources(meter_deck: Path) -> None:
     src = _CpuSource(initial=10.0)
     mgr = SensorManager([src])
     server, _, _, _ = make_test_server(decks_dir=meter_deck, password=None)
-    server.sensors = mgr
+    server.meters.sensors = mgr
     # The deck's meter wants cpu_percent but the manager only has an
     # unrelated source, so the pump has nothing to poll.
     unrelated = SensorSource()
     unrelated.name = "not_cpu"
     unrelated.unit = ""
     mgr2 = SensorManager([unrelated])
-    server.sensors = mgr2
-    server._sync_sensor_subscriptions()  # type: ignore[attr-defined]
+    server.meters.sensors = mgr2
+    server.meters.sync()
     server.start_sensor_pump()
 
     test_server = TestServer(server.app, host="127.0.0.1")
@@ -289,8 +289,8 @@ widgets:
 async def test_stats_widget_pumps_all_its_sources(stats_deck: Path) -> None:
     mgr = SensorManager([_CpuSource(initial=58.0), _MemSource(initial=41.0)])
     server, _, _, _ = make_test_server(decks_dir=stats_deck, password=None)
-    server.sensors = mgr
-    server._sync_sensor_subscriptions()  # type: ignore[attr-defined]
+    server.meters.sensors = mgr
+    server.meters.sync()
     server.start_sensor_pump()
 
     test_server = TestServer(server.app, host="127.0.0.1")
@@ -380,7 +380,7 @@ widgets:
 
 async def _start_pump_server(decks_dir: Path, *sources: SensorSource):
     server, _, _, _ = make_test_server(decks_dir=decks_dir, password=None)
-    server.sensors = SensorManager(list(sources))
+    server.meters.sensors = SensorManager(list(sources))
     server.start_sensor_pump()
     test_server = TestServer(server.app, host="127.0.0.1")
     await test_server.start_server()
@@ -505,12 +505,12 @@ async def test_pinned_source_unsubscribed_when_session_leaves(
             await asyncio.wait_for(ws.recv(), timeout=2)
             await _pin_ws(ws, "sysmon")
             await _widget_updates(ws, window=0.4)
-            assert server._subscribed_sources == {"cpu_percent"}  # type: ignore[attr-defined]
+            assert server.meters.subscribed == {"cpu_percent"}
         for _ in range(50):
-            if not server._subscribed_sources:  # type: ignore[attr-defined]
+            if not server.meters.subscribed:
                 break
             await asyncio.sleep(0.02)
-        assert server._subscribed_sources == set()  # type: ignore[attr-defined]
+        assert server.meters.subscribed == set()
     finally:
         await server.stop()
         await test_server.close()
@@ -556,10 +556,10 @@ async def test_view_pin_meter_is_pumped_and_unpin_stops_polling(
             await ws.send(json.dumps({"type": "select_view", "view": "sysmon"}))
             updates = await _widget_updates(ws, window=1.0)
             assert [u["id"] for u in updates][:1] == ["cpu"]
-            assert server._subscribed_sources == {"cpu_percent"}  # type: ignore[attr-defined]
+            assert server.meters.subscribed == {"cpu_percent"}
             await ws.send(json.dumps({"type": "clear_view"}))
             await _widget_updates(ws, window=0.3)
-            assert server._subscribed_sources == set()  # type: ignore[attr-defined]
+            assert server.meters.subscribed == set()
     finally:
         await server.stop()
         await test_server.close()

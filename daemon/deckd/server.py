@@ -42,6 +42,7 @@ from .decks import (
     Widget,
 )
 from .focus import DEFAULT_APP_ID, FocusState
+from .meters import MeterFeed
 from .media import MediaManager, MediaState, effective_art_token, position_at
 from .mpris import (
     ChromeMediaState,
@@ -56,7 +57,7 @@ from .player_raise import RaisePlan, plan_player_raise
 from .origin import is_same_origin, normalize_allowed_origins, parse_origin
 from .sessions import Session, SessionHub, viewing
 from .press import PressPipeline, ScreenState, find_widget
-from .tasks import TaskSet
+from .tasks import TaskSet, run_pump
 from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, AppIconIndex, default_icon_index
 from .diagnostics import (
     MprisEventRecord,
@@ -85,7 +86,7 @@ if TYPE_CHECKING:
 
     from .bind import ResolvedBind
     from .input import KeySink
-    from .platform import AppInfo, PlatformBackend, SensorManager, SensorReading, SessionState, WindowInfo
+    from .platform import AppInfo, PlatformBackend, SensorManager, SessionState, WindowInfo
 
 from . import PASSWORD_HEADER
 
@@ -153,19 +154,6 @@ class PortInUseError(RuntimeError):
             f"  stop it:  pkill -f bin/deckd\n"
             f"  or use another port:  deckd --port <N>"
         )
-
-
-def _widget_sources(widget: "Widget") -> list[str]:
-    """Every sensor source a widget displays, in declaration order."""
-    if widget.kind == "meter" and widget.source:
-        return [widget.source]
-    if widget.kind == "stats" and widget.metrics:
-        return [m.source for m in widget.metrics if m.source]
-    return []
-
-
-def _widget_uses_source(widget: "Widget", source: str) -> bool:
-    return source in _widget_sources(widget)
 
 
 def _url_host_for_log(bind: "ResolvedBind") -> str:
@@ -363,10 +351,7 @@ class Server:
         )
         # Last pushed windows snapshot, to skip identical pushes on idle poll ticks.
         self._last_running_windows: list["WindowInfo"] | None = None
-        # ``_subscribed_sources`` mirrors the refcounts we hold so subscribe and
-        # unsubscribe stay balanced across deck changes.
-        self.sensors: "SensorManager | None" = sensor_manager
-        self._subscribed_sources: set[str] = set()
+        self.meters = MeterFeed(sensor_manager, self.sessions, self._on_screen_decks)
         self.media = media_manager
         # ``UinputSink`` is private, so duck-type on its device attribute.
         self.metrics.uinput_available = (
@@ -431,7 +416,7 @@ class Server:
             return
         self.focus.replace_decks(new_store)
         self.metrics.deck_reload_ok_total += 1
-        self._sync_sensor_subscriptions()
+        self.meters.sync()
         log.info(
             "reloaded decks from %s%s",
             self.decks_dir,
@@ -463,9 +448,9 @@ class Server:
         if rendered is not None and deck_has_controls(rendered):
             await session.send(self.widget_state_message(rendered.id))
         self.sync_app_state_watch()
-        self._sync_sensor_subscriptions()
+        self.meters.sync()
         if rendered is not None:
-            await self.send_meter_snapshot(session, rendered)
+            await self.meters.send_snapshot(session, rendered)
 
     async def _push_to_all(self) -> None:
         """Push the current deck to every live session, skipping dead connections."""
@@ -490,7 +475,7 @@ class Server:
         new_app_id = self.focus.app_id
         self.metrics.focus_events_total += 1
         log.info("focus -> %s (deck=%s)", app, new_app_id)
-        self._sync_sensor_subscriptions()
+        self.meters.sync()
         await self._push_to_all()
         self._tasks.spawn(
             self.events.emit(
@@ -837,155 +822,7 @@ class Server:
         self._decks_task = asyncio.create_task(self.run_decks_watcher())
         return self._decks_task
 
-    def _on_screen_meter_decks(self) -> list[Deck]:
-        """:meth:`_on_screen_decks` de-duplicated by deck id, focus deck first."""
-        decks: dict[str, Deck] = {}
-        for deck in self._on_screen_decks():
-            decks.setdefault(deck.id, deck)
-        return list(decks.values())
-
-    @staticmethod
-    def _meters_for_source(deck: Deck, source: str) -> list[Widget]:
-        """Every widget in ``deck`` that displays ``source``, in declaration order."""
-        return [w for w in deck.widgets if _widget_uses_source(w, source)]
-
-    def _active_sources(self) -> set[str]:
-        """Sensors referenced by an on-screen deck (the focus deck plus pins).
-
-        Unknown names are skipped, so a YAML typo leaves the meter stale
-        instead of crashing the pump.
-        """
-        sources: set[str] = set()
-        manager = self.sensors
-        for deck in self._on_screen_meter_decks():
-            for w in deck.widgets:
-                for name in _widget_sources(w):
-                    if manager is None or manager.has(name):
-                        sources.add(name)
-        return sources
-
-    def _sync_sensor_subscriptions(self) -> None:
-        """Reconcile manager subscriptions with the on-screen decks; idempotent."""
-        manager = self.sensors
-        if manager is None:
-            return
-        wanted = self._active_sources()
-        for name in self._subscribed_sources - wanted:
-            manager.unsubscribe(name)
-        for name in wanted - self._subscribed_sources:
-            manager.subscribe(name)
-        self._subscribed_sources = wanted
-
-    async def send_meter_snapshot(self, session: Session, deck: Deck) -> None:
-        """Send the latest reading for each meter on ``deck``.
-
-        The pump only pushes on change, so a new viewer would otherwise sit on
-        an empty meter until the value next changes.
-        """
-        manager = self.sensors
-        if manager is None:
-            return
-        for widget in deck.widgets:
-            for name in _widget_sources(widget):
-                if not manager.has(name):
-                    continue
-                reading = manager.latest(name)
-                if reading is None:
-                    continue
-                try:
-                    await session.send(self._widget_update_message(widget, reading))
-                except (ConnectionResetError, RuntimeError, ConnectionError):
-                    return
-
-    async def run_sensor_pump(self) -> None:
-        """Push ``widget_update`` frames when a reading or its stale flag changes.
-
-        Keyed per ``(source, deck id, widget id)`` so two decks reusing a widget
-        id stay apart.
-        """
-        manager = self.sensors
-        if manager is None:
-            return
-        # A deck that comes back on screen gets its current values from
-        # :meth:`send_meter_snapshot`, so this cache never needs pruning.
-        last_pushed: dict[tuple[str, str, str], tuple[float, bool, str]] = {}
-
-        async def tick() -> None:
-            # Snapshot: a deck change can drop a source mid-iteration.
-            for name in list(self._subscribed_sources):
-                reading = manager.latest(name)
-                if reading is None:
-                    continue
-                payload = (reading.value, reading.stale, reading.unit)
-                for deck in self._on_screen_meter_decks():
-                    for widget in self._meters_for_source(deck, name):
-                        key = (name, deck.id, widget.id)
-                        if last_pushed.get(key) == payload:
-                            continue
-                        # Cache only once delivered: a tick before any
-                        # viewer would otherwise mark the value pushed,
-                        # leaving the meter empty until it changes.
-                        if not await self._broadcast_widget_update(
-                            deck.id, widget, reading
-                        ):
-                            continue
-                        last_pushed[key] = payload
-
-        await self._run_pump("sensor pump", tick, self.SENSOR_PUMP_INTERVAL_S)
-
-    SENSOR_PUMP_INTERVAL_S = 0.1
     MEDIA_PUMP_INTERVAL_S = 1.0
-    PUMP_MAX_BACKOFF_S = 30.0
-
-    async def _run_pump(
-        self, name: str, tick: Callable[[], Awaitable[None]], interval_s: float
-    ) -> None:
-        """Run ``tick`` every ``interval_s`` until cancelled. A failing tick is
-        logged once and retried with exponential backoff, so one bad reading
-        or bus hiccup can't stop live updates for the rest of the session."""
-        failures = 0
-        try:
-            while True:
-                try:
-                    await tick()
-                except Exception:
-                    failures += 1
-                    if failures == 1:
-                        log.exception("%s tick failed; retrying with backoff", name)
-                    await asyncio.sleep(
-                        min(interval_s * 2**failures, self.PUMP_MAX_BACKOFF_S)
-                    )
-                    continue
-                if failures:
-                    log.info("%s recovered after %d failed ticks", name, failures)
-                    failures = 0
-                await asyncio.sleep(interval_s)
-        except asyncio.CancelledError:
-            return
-
-    @staticmethod
-    def _widget_update_message(
-        widget: Widget, reading: "SensorReading"
-    ) -> p.WidgetUpdateMessage:
-        return p.WidgetUpdateMessage(
-            type="widget_update",
-            id=widget.id,
-            source=reading.source,
-            value=reading.value,
-            unit=reading.unit,
-            stale=reading.stale,
-        )
-
-    async def _broadcast_widget_update(
-        self, deck_id: str, widget: Widget, reading: "SensorReading"
-    ) -> bool:
-        """Send to every session rendering ``deck_id``.
-
-        Returns ``False`` when nobody received it, so the pump doesn't cache
-        the payload and pushes it once a viewer arrives.
-        """
-        msg = self._widget_update_message(widget, reading)
-        return await self.sessions.broadcast(msg, to=viewing(deck_id)) > 0
 
     def sync_app_state_watch(self) -> None:
         """Point the app-state watcher at every on-screen deck; cheap and idempotent."""
@@ -1092,7 +929,7 @@ class Server:
                     )
                 mpris_rows = set(row_ids)
 
-        await self._run_pump("media pump", tick, self.MEDIA_PUMP_INTERVAL_S)
+        await run_pump("media pump", tick, self.MEDIA_PUMP_INTERVAL_S)
 
     def _raisable_windows(self) -> "list[WindowInfo] | None":
         """The windows snapshot when the backend can raise windows; ``None`` (X11,
@@ -1277,11 +1114,11 @@ class Server:
                 await session.send(self._media_message(f"mpris.{row_id}", state, []))
 
     def start_sensor_pump(self) -> asyncio.Task[None] | None:
-        if self.sensors is None or self._sensor_task is not None:
+        if self.meters.sensors is None or self._sensor_task is not None:
             return None
         # ``__init__`` doesn't subscribe, so do it before the pump's first tick.
-        self._sync_sensor_subscriptions()
-        self._sensor_task = asyncio.create_task(self.run_sensor_pump())
+        self.meters.sync()
+        self._sensor_task = asyncio.create_task(self.meters.run())
         return self._sensor_task
 
     def start_media_pump(self) -> asyncio.Task[None] | None:
@@ -2010,7 +1847,7 @@ class Server:
         finally:
             self.sessions.discard(session)
             self.sync_app_state_watch()
-            self._sync_sensor_subscriptions()
+            self.meters.sync()
             self.presses.forget(session)
             log.info("client disconnected (%d remaining)", len(self.sessions))
 
@@ -2333,8 +2170,8 @@ class Server:
                 await self.focus_backend.stop()
             except Exception as exc:
                 log.debug("focus backend stop failed: %s", exc)
-        if self.sensors is not None:
-            self.sensors.stop()
+        if self.meters.sensors is not None:
+            self.meters.sensors.stop()
         if self.media is not None:
             self.media.stop()
         if self.mpris is not None and isinstance(self.mpris, DbusMprisBackend):

@@ -372,10 +372,11 @@ async def build_diag_snapshot(
         for s in sessions
     ]
 
-    sensors: "SensorManager | None" = getattr(server, "sensors", None)
+    meters = getattr(server, "meters", None)
+    sensors: "SensorManager | None" = getattr(meters, "sensors", None)
     sensors_block = {
         "registered": sorted(sensors.sources) if sensors is not None else [],
-        "subscribed": sorted(getattr(server, "_subscribed_sources", set())),
+        "subscribed": sorted(getattr(meters, "subscribed", ())),
     }
 
     mpris_block = await build_mpris_diag(getattr(server, "mpris", None))
