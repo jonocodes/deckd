@@ -40,7 +40,7 @@ let
       ];
     };
 
-    npmDepsHash = "sha256-r7S5A2osk2iAgGy6XTq1loOseAKRLdNYBmIoCNeM2uY=";
+    npmDepsHash = "sha256-+5bKr2GIs9D0enDyTWLvn9W7NXjTxE13SCY9O3T9pWk=";
     npmBuildScript = "build";
 
     installPhase = ''
