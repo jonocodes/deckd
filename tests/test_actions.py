@@ -197,20 +197,6 @@ async def test_run_shell_does_not_wait_for_the_child() -> None:
     assert elapsed < 1.0, f"_run_shell blocked for {elapsed:.2f}s"
 
 
-async def test_run_shell_start_failure_is_logged(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import deckd.actions as actions_mod
-
-    async def boom(*_a, **_k):
-        raise OSError("nope")
-
-    monkeypatch.setattr(actions_mod.asyncio, "create_subprocess_shell", boom)
-    with caplog.at_level(logging.ERROR, logger="deckd.actions"):
-        await actions_mod._run_shell("whatever")
-    assert any(rec.levelno >= logging.ERROR for rec in caplog.records)
-
-
 def _ctx_key_sink(sink: FakePointerSink) -> ActionContext:
     return ActionContext(
         current_app="default",

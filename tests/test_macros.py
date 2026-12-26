@@ -129,18 +129,10 @@ async def test_macro_executes_multiple_steps_in_order(monkeypatch) -> None:
 
     order: list[str] = []
 
-    async def trail_shell(step, _ctx):
-        order.append(f"shell:{step.value}")
+    async def trail(step, _ctx):
+        order.append(f"{step.type}:{step.value}")
 
-    async def trail_key(step, _ctx):
-        order.append(f"key:{step.value}")
-
-    async def trail_delay(step, _ctx):
-        order.append(f"delay:{step.value}")
-
-    monkeypatch.setitem(actions_mod._STEP_DISPATCH, "shell", trail_shell)
-    monkeypatch.setitem(actions_mod._STEP_DISPATCH, "key", trail_key)
-    monkeypatch.setitem(actions_mod._STEP_DISPATCH, "delay", trail_delay)
+    monkeypatch.setattr(actions_mod, "_run_step", trail)
 
     macro = Macro(steps=[
         MacroStep(type="shell", value="step1"),
@@ -159,11 +151,10 @@ async def test_macro_stops_on_first_failure_by_default(monkeypatch) -> None:
 
     async def failing_step(step, _ctx):
         order.append(step.value)
-        raise RuntimeError("boom")
+        if step.value == "will-fail":
+            raise RuntimeError("boom")
 
-    monkeypatch.setitem(actions_mod._STEP_DISPATCH, "shell", failing_step)
-    monkeypatch.setitem(actions_mod._STEP_DISPATCH, "key",
-                        lambda step, _ctx: order.append(f"key:{step.value}"))
+    monkeypatch.setattr(actions_mod, "_run_step", failing_step)
 
     macro = Macro(steps=[
         MacroStep(type="shell", value="will-fail"),
@@ -187,7 +178,7 @@ async def test_macro_continue_on_error_true_runs_remaining(monkeypatch) -> None:
         if step.value == "will-fail":
             raise RuntimeError("boom")
 
-    monkeypatch.setitem(actions_mod._STEP_DISPATCH, "key", step_maybe_fail)
+    monkeypatch.setattr(actions_mod, "_run_step", step_maybe_fail)
 
     macro = Macro(
         steps=[
@@ -219,7 +210,7 @@ async def test_execute_dispatches_to_macro_over_single_action(monkeypatch) -> No
     async def trail_key(step, _ctx):
         called.append(f"macro_key:{step.value}")
 
-    monkeypatch.setitem(actions_mod._STEP_DISPATCH, "key", trail_key)
+    monkeypatch.setattr(actions_mod, "_run_step", trail_key)
 
     widget = Widget(
         id="btn",
@@ -289,7 +280,7 @@ def test_macro_result_message_rejects_extra_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_macro_press_sends_result_to_client(tmp_path) -> None:
+async def test_macro_press_sends_result_to_client(tmp_path, monkeypatch) -> None:
     import deckd.actions as actions_mod
 
     order: list[str] = []
@@ -297,7 +288,7 @@ async def test_macro_press_sends_result_to_client(tmp_path) -> None:
     async def trail_step(step, _ctx):
         order.append(step.value)
 
-    actions_mod._STEP_DISPATCH["key"] = trail_step
+    monkeypatch.setattr(actions_mod, "_run_step", trail_step)
 
     decks_dir = tmp_path / "decks"
     decks_dir.mkdir()
@@ -350,13 +341,13 @@ widgets:
 
 
 @pytest.mark.asyncio
-async def test_macro_failure_sends_result_with_error(tmp_path) -> None:
+async def test_macro_failure_sends_result_with_error(tmp_path, monkeypatch) -> None:
     import deckd.actions as actions_mod
 
     async def failing_step(step, _ctx):
         raise ValueError("simulated failure")
 
-    actions_mod._STEP_DISPATCH["key"] = failing_step
+    monkeypatch.setattr(actions_mod, "_run_step", failing_step)
 
     decks_dir = tmp_path / "decks"
     decks_dir.mkdir()
