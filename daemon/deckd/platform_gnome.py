@@ -153,20 +153,6 @@ class GnomeShellFocusBackend(PlatformBackend):
         self._extension_pushes: bool | None = None
         self._probe_lock = asyncio.Lock()
 
-    def capabilities(self) -> frozenset[str]:
-        # The session pair is honest here: GNOME observes the blank
-        # (org.gnome.ScreenSaver) and the lock (login1 LockedHint).
-        return frozenset(
-            {
-                "watch_active_app",
-                "watch_windows",
-                "raise_window",
-                "raise_app",
-                "session_lock",
-                "session_blank",
-            }
-        )
-
     async def start(self) -> None:
         """A bus that isn't up yet is not fatal: every query reconnects."""
         try:

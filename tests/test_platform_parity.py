@@ -3,11 +3,19 @@ gated flag iff its row says ✓. The input-injection rows have no flag and aren'
 checked."""
 from __future__ import annotations
 
+import asyncio
+import inspect
 import re
 from pathlib import Path
 
 import pytest
 
+from deckd.platform import (
+    CAPABILITIES,
+    CAPABILITY_METHODS,
+    PlatformBackend,
+    UnimplementedCapability,
+)
 from deckd.platform_gnome import GnomeShellFocusBackend
 from deckd.platform_kde import KdeFocusBackend
 from deckd.platform_macos import MacFocusBackend
@@ -15,14 +23,7 @@ from deckd.platform_x11 import X11FocusBackend
 
 _DOC = Path(__file__).resolve().parents[1] / "docs" / "PLATFORM-PARITY.md"
 
-_GATED_CAPABILITIES = (
-    "watch_active_app",
-    "watch_windows",
-    "raise_window",
-    "raise_app",
-    "session_lock",
-    "session_blank",
-)
+_GATED_CAPABILITIES = sorted(CAPABILITIES)
 
 # Keys are header substrings and must match exactly one column: a bare "X11"
 # would also match a "GNOME (Wayland/X11)" header.
@@ -101,3 +102,48 @@ def test_backend_capabilities_match_doc_matrix(column, backend_cls) -> None:
             f"Reconcile daemon/deckd/platform*.py with docs/PLATFORM-PARITY.md "
             f"(the code wins — see #133 / #135)."
         )
+
+
+_STUB_ARGS = {"raise_window": ("1",), "raise_app": ("firefox",)}
+
+
+async def _call_capability_method(backend: PlatformBackend, method: str) -> None:
+    result = getattr(backend, method)(*_STUB_ARGS.get(method, ()))
+    if inspect.isasyncgen(result):
+        await anext(result)
+    else:
+        await result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("column, backend_cls", list(_COLUMN_BACKENDS.items()))
+async def test_unadvertised_capability_methods_refuse(column, backend_cls) -> None:
+    """A backend that inherits a working method must not omit its flag:
+    the method would run for any caller that skipped the gate."""
+    backend = backend_cls()
+    advertised = backend.capabilities()
+    for capability, method in CAPABILITY_METHODS.items():
+        if capability in advertised:
+            continue
+        with pytest.raises(UnimplementedCapability):
+            await asyncio.wait_for(_call_capability_method(backend, method), timeout=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", sorted(set(CAPABILITY_METHODS.values())))
+async def test_base_stub_names_a_capability_it_provides(method) -> None:
+    with pytest.raises(UnimplementedCapability) as excinfo:
+        await _call_capability_method(PlatformBackend(), method)
+    assert CAPABILITY_METHODS[excinfo.value.capability] == method
+
+
+def test_capabilities_follow_overrides() -> None:
+    class Raises(PlatformBackend):
+        async def raise_window(self, window_id: str) -> None:
+            return None
+
+    class RaisesNoMore(Raises):
+        raise_window = PlatformBackend.raise_window
+
+    assert "raise_window" in Raises().capabilities()
+    assert RaisesNoMore().capabilities() == PlatformBackend().capabilities()

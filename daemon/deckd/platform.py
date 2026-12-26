@@ -94,6 +94,19 @@ class SessionState:
     blanked: bool = False
 
 
+# Each opt-in capability flag and the method a backend overrides to provide
+# it. ``watch_active_app`` is not opt-in: every backend has it.
+CAPABILITY_METHODS: dict[str, str] = {
+    "watch_windows": "watch_windows",
+    "raise_window": "raise_window",
+    "raise_app": "raise_app",
+    "session_lock": "watch_session_state",
+    "session_blank": "watch_session_state",
+}
+
+CAPABILITIES: frozenset[str] = frozenset({"watch_active_app", *CAPABILITY_METHODS})
+
+
 class PlatformBackend:
     # Latest error of an ongoing focus-query failure streak, None when the
     # last poll succeeded. Maintained by :meth:`watch_active_app`.
@@ -102,10 +115,19 @@ class PlatformBackend:
     def capabilities(self) -> frozenset[str]:
         """Capability flags the server reads once at startup.
 
-        A missing flag means the matching wire frames are never produced,
-        so the client shows that surface's empty state.
+        Derived, never declared: a backend has an opt-in capability exactly
+        when it overrides the method in :data:`CAPABILITY_METHODS`, so it
+        can't advertise a surface whose method would raise
+        :class:`UnimplementedCapability`. A missing flag means the matching
+        wire frames are never produced, so the client shows that surface's
+        empty state.
         """
-        return frozenset({"watch_active_app"})
+        cls = type(self)
+        return frozenset({"watch_active_app"}) | {
+            capability
+            for capability, method in CAPABILITY_METHODS.items()
+            if getattr(cls, method) is not getattr(PlatformBackend, method)
+        }
 
     def health_issues(self) -> "list[HealthIssue]":
         """OS-level problems that make input silently fail.
@@ -129,9 +151,9 @@ class PlatformBackend:
         """Yield a :class:`SessionState` on every locked/blanked transition.
 
         Only a backend that can really observe lock state may override this
-        and advertise ``session_lock`` / ``session_blank``: the client's
-        lock view is driven by the ``state`` frames, so a backend without
-        them never strands the client in a lock view it can't clear.
+        (overriding advertises ``session_lock`` and ``session_blank``): the
+        client's lock view is driven by the ``state`` frames, so a backend
+        without them never strands the client in a lock view it can't clear.
         """
         raise UnimplementedCapability(
             "this backend does not implement watch_session_state",
@@ -231,8 +253,10 @@ class UnimplementedCapability(RuntimeError):
     """The backend has no way to provide an opt-in capability (e.g. X11
     has no window enumeration).
 
+    Raised only by :class:`PlatformBackend`'s own stubs, which callers
+    never reach: they check :meth:`PlatformBackend.capabilities` first.
     Unlike :class:`FocusBackendUnavailable` there is nothing for the user
-    to install, so it carries no hint and the server swallows it.
+    to install, so it carries no hint.
     """
 
     def __init__(self, message: str, *, capability: str = "") -> None:
