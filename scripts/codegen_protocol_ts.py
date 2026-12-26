@@ -1,4 +1,5 @@
-"""Generate client/src/protocol.generated.ts from daemon/deckd/protocol.py.
+"""Generate client/src/protocol.generated.ts from daemon/deckd/protocol.py
+and daemon/deckd/routes.py.
 
 Reads the AST rather than importing the module: the daemon's deps aren't safe
 to pull into a plain ``python`` invocation.
@@ -14,15 +15,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL_PY = REPO_ROOT / "daemon" / "deckd" / "protocol.py"
 PACKAGE_INIT_PY = PROTOCOL_PY.parent / "__init__.py"
+ROUTES_PY = PROTOCOL_PY.parent / "routes.py"
 DEFAULT_OUT = REPO_ROOT / "client" / "src" / "protocol.generated.ts"
 
 
 HEADER = """\
-/* AUTO-GENERATED from daemon/deckd/protocol.py by
- * scripts/codegen_protocol_ts.py — do not edit by hand.
+/* AUTO-GENERATED from daemon/deckd/protocol.py and daemon/deckd/routes.py
+ * by scripts/codegen_protocol_ts.py — do not edit by hand.
  *
- * To change the wire protocol, edit daemon/deckd/protocol.py and
- * regenerate via `just check-protocol` (or this script directly).
+ * To change the wire protocol or a route, edit the Python and
+ * regenerate via `just gen-protocol` (or this script directly).
  * The drift guard fails CI when the two diverge.
  */
 
@@ -293,6 +295,16 @@ def _unwrap_annotated(node: ast.Subscript) -> ast.AST:
     return node.slice.elts[0]
 
 
+def _emit_routes() -> str:
+    """Every path constant in routes.py, as one ``ROUTES`` object so the Vite
+    dev proxy can enumerate them."""
+    tree = ast.parse(ROUTES_PY.read_text())
+    paths = [const for const in map(_const_value, tree.body) if const is not None]
+    body = "\n".join(f"  {name}: {json.dumps(path)}," for name, path in paths)
+    doc = _emit_jsdoc("The daemon's URL paths. Fill ``{name}`` segments with ``routePath``.", "")
+    return f"{doc}\nexport const ROUTES = {{\n{body}\n}} as const;"
+
+
 def generate() -> str:
     global _source_lines
     src = _read_source()
@@ -318,6 +330,7 @@ def generate() -> str:
                 chunks.append(union)
                 chunks.append("")
                 continue
+    chunks.append(_emit_routes())
     return "\n".join(chunks).rstrip() + "\n"
 
 

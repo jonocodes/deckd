@@ -7,7 +7,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from . import PASSWORD_HEADER, __version__
+from . import PASSWORD_HEADER, __version__, routes
 
 # Deliberately does not read ~/.config/deckd/password: that file is the
 # daemon's, so the password comes from --password or $DECKD_PASSWORD only.
@@ -55,20 +55,20 @@ def main() -> None:
     if args.cmd == "status":
         _status(base, headers)
     elif args.cmd == "reload":
-        _post_and_print(f"{base}/reload", headers)
+        _post_and_print(base + routes.RELOAD, headers)
     elif args.cmd == "deck":
-        _post_and_print(f"{base}/deck/{args.deck_id}", headers)
+        _post_and_print(base + routes.SET_DECK.format(deck_id=args.deck_id), headers)
     elif args.cmd == "diag":
-        _get_and_print(f"{base}/diag", headers)
+        _get_and_print(base + routes.DIAG, headers)
     elif args.cmd == "decks":
-        _get_and_print(f"{base}/decks", headers)
+        _get_and_print(base + routes.DECKS, headers)
     elif args.cmd == "metrics":
-        _get_and_print_text(f"{base}/metrics", headers)
+        _get_and_print_text(base + routes.METRICS, headers)
 
 
 def _status(base: str, headers: dict[str, str]) -> None:
     """The output still ends with the raw /health JSON so scripts can parse it."""
-    req = urllib.request.Request(f"{base}/health", headers=headers)
+    req = urllib.request.Request(base + routes.HEALTH, headers=headers)
     with urllib.request.urlopen(req, timeout=3) as resp:
         body = json.loads(resp.read())
     url = body.get("url") or ""

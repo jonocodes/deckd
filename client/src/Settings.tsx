@@ -25,6 +25,7 @@ import {
 } from "./settings-store";
 import type { OverflowPreference } from "./settings-store";
 import type { ServerDeck } from "./protocol";
+import { ROUTES } from "./protocol";
 
 type SocketStatus = "connecting" | "open" | "closed";
 
@@ -445,7 +446,7 @@ function useDaemonHealth(): Health | null {
     let cancelled = false;
     (async () => {
       try {
-        const r = await fetch(daemonHttpUrl("/health"), { cache: "no-store" });
+        const r = await fetch(daemonHttpUrl(ROUTES.HEALTH), { cache: "no-store" });
         if (!r.ok) return;
         const body = (await r.json()) as Health;
         if (!cancelled) setHealth(body);
@@ -478,7 +479,7 @@ function daemonHttpUrl(path: string): string {
 function currentWsUrl(): string {
   try {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = new URL("/ws", window.location.href);
+    const url = new URL(ROUTES.WS, window.location.href);
     url.protocol = proto;
     return url.toString();
   } catch {

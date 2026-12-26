@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { WS_CLOSE_UNAUTHORIZED } from "./protocol";
+import { ROUTES, WS_CLOSE_UNAUTHORIZED } from "./protocol";
 import type { ClientMessage, ServerMessage } from "./protocol";
 
 const PASSWORD_KEY = "deckd.password";
@@ -290,7 +290,7 @@ export function useDeckdSocket(
 }
 
 function resolve_health_url(): string {
-  return new URL("/health", window.location.href).toString();
+  return new URL(ROUTES.HEALTH, window.location.href).toString();
 }
 
 function resolve_ws_url(): string {
@@ -302,7 +302,7 @@ function resolve_ws_url(): string {
   }
   // Same-origin: Vite proxies ``/ws`` in dev; served by the daemon, it's the daemon's own.
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const url = new URL("/ws", window.location.href);
+  const url = new URL(ROUTES.WS, window.location.href);
   url.protocol = proto;
   return url.toString();
 }

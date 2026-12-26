@@ -1,7 +1,7 @@
-/* Wire types are generated from daemon/deckd/protocol.py (edit the Python
- * side, then `just check-protocol`). Schema-layer types (Widget, Icon) are
- * hand-curated mirrors of daemon/deckd/decks.py; the daemon's validators
- * backstop the editor's save path. */
+/* Wire types and ROUTES are generated from daemon/deckd/protocol.py and
+ * routes.py (edit the Python side, then `just gen-protocol`). Schema-layer
+ * types (Widget, Icon) are hand-curated mirrors of daemon/deckd/decks.py; the
+ * daemon's validators backstop the editor's save path. */
 
 import type {
   FocusedAppInfo,
@@ -40,6 +40,7 @@ export {
   EDITOR_VIEW_ID,
   WS_CLOSE_UNAUTHORIZED,
   PASSWORD_HEADER,
+  ROUTES,
 } from "./protocol.generated";
 export type {
   FocusedAppInfo,
@@ -206,4 +207,16 @@ export function widgetById(
   id: string,
 ): Widget | undefined {
   return (deck.widgets as unknown as Widget[]).find((w) => w.id === id);
+}
+
+type RouteParams<T extends string> = T extends `${string}{${infer P}}${infer Rest}`
+  ? P | RouteParams<Rest>
+  : never;
+
+/** A ``ROUTES`` path with its ``{name}`` segments filled, URI-encoded. */
+export function routePath<T extends string>(
+  template: T,
+  params: Record<RouteParams<T>, string>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (_, name: RouteParams<T>) => encodeURIComponent(params[name]));
 }

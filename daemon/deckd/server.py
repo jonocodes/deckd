@@ -88,7 +88,7 @@ if TYPE_CHECKING:
     from .platform import AppInfo, PlatformBackend, SessionState, WindowInfo
     from .sensors import SensorManager
 
-from . import PASSWORD_HEADER
+from . import PASSWORD_HEADER, routes
 
 log = logging.getLogger("deckd.server")
 
@@ -1179,7 +1179,7 @@ class Server:
         browser: without this, ``--no-auth`` would let any site write a deck
         with a ``shell:`` button and press it over the WebSocket."""
         raw = request.headers.get("Origin")
-        if raw is None or request.path == "/health":
+        if raw is None or request.path == routes.HEALTH:
             return await handler(request)
         origin = parse_origin(raw)
         if origin is not None and origin in self.allowed_origins:
@@ -1213,34 +1213,34 @@ class Server:
         )
 
     def _setup_routes(self) -> None:
-        self.app.router.add_get("/ws", self._ws_handler)
-        self.app.router.add_get("/health", self._health)
-        self.app.router.add_get("/diag", self._diag)
-        self.app.router.add_get("/decks", self._decks_list)
-        self.app.router.add_get("/actions/recent", self._actions_recent)
-        self.app.router.add_get("/metrics", self._metrics)
-        self.app.router.add_post("/reload", self._reload)
-        self.app.router.add_post("/deck/{deck_id}", self._set_deck)
-        self.app.router.add_put("/decks/{deck_id}", self._put_deck)
-        self.app.router.add_post("/decks", self._post_deck)
-        self.app.router.add_post("/decks/{deck_id}/rename", self._rename_deck)
-        self.app.router.add_get("/keys", self._keys)
-        self.app.router.add_post("/actions/try", self._try_action)
+        self.app.router.add_get(routes.WS, self._ws_handler)
+        self.app.router.add_get(routes.HEALTH, self._health)
+        self.app.router.add_get(routes.DIAG, self._diag)
+        self.app.router.add_get(routes.DECKS, self._decks_list)
+        self.app.router.add_get(routes.ACTIONS_RECENT, self._actions_recent)
+        self.app.router.add_get(routes.METRICS, self._metrics)
+        self.app.router.add_post(routes.RELOAD, self._reload)
+        self.app.router.add_post(routes.SET_DECK, self._set_deck)
+        self.app.router.add_put(routes.DECK, self._put_deck)
+        self.app.router.add_post(routes.DECKS, self._post_deck)
+        self.app.router.add_post(routes.DECK_RENAME, self._rename_deck)
+        self.app.router.add_get(routes.KEYS, self._keys)
+        self.app.router.add_post(routes.ACTIONS_TRY, self._try_action)
         # Unauthenticated: an <img> can't carry the password header and art is
         # low-value. Proxying means the phone never needs VLC's credentials.
-        self.app.router.add_get("/media/{widget_id}/art", self._media_art)
+        self.app.router.add_get(routes.MEDIA_ART, self._media_art)
         # Same rationale; the URL served is the row's own ``mpris:artUrl``,
         # never client-supplied.
-        self.app.router.add_get("/mpris/{row_id}/art", self._mpris_art)
+        self.app.router.add_get(routes.MPRIS_ART, self._mpris_art)
         # ``POST .../command`` is authed and accepts only the protocol's
         # validated command set, so nothing arbitrary can be invoked.
-        self.app.router.add_get("/mpris/players", self._mpris_players)
-        self.app.router.add_get("/mpris/events/recent", self._mpris_events_recent)
-        self.app.router.add_post("/mpris/{row_id}/command", self._mpris_command)
+        self.app.router.add_get(routes.MPRIS_PLAYERS, self._mpris_players)
+        self.app.router.add_get(routes.MPRIS_EVENTS_RECENT, self._mpris_events_recent)
+        self.app.router.add_post(routes.MPRIS_COMMAND, self._mpris_command)
         # The list is authed (it names installed apps). The icon isn't, since an
         # <img> can't carry the header, and it serves only indexed ids.
-        self.app.router.add_get("/desktop-apps", self._desktop_apps)
-        self.app.router.add_get("/desktop-apps/{desktop_id}/icon", self._desktop_app_icon)
+        self.app.router.add_get(routes.DESKTOP_APPS, self._desktop_apps)
+        self.app.router.add_get(routes.DESKTOP_APP_ICON, self._desktop_app_icon)
 
     async def _health(self, _req: web.Request) -> web.Response:
         # Left open when auth is on: the Settings panel fetches it before the

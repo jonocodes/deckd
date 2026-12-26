@@ -1,8 +1,8 @@
-/* AUTO-GENERATED from daemon/deckd/protocol.py by
- * scripts/codegen_protocol_ts.py — do not edit by hand.
+/* AUTO-GENERATED from daemon/deckd/protocol.py and daemon/deckd/routes.py
+ * by scripts/codegen_protocol_ts.py — do not edit by hand.
  *
- * To change the wire protocol, edit daemon/deckd/protocol.py and
- * regenerate via `just check-protocol` (or this script directly).
+ * To change the wire protocol or a route, edit the Python and
+ * regenerate via `just gen-protocol` (or this script directly).
  * The drift guard fails CI when the two diverge.
  */
 
@@ -755,3 +755,28 @@ export type MprisCommandRequest = {
 };
 
 export type ClientMessage = HelloMessage | PressMessage | JogMessage | JogEndMessage | PadMessage | PadTapMessage | PadDragMessage | TypeMessage | KeyMessage | MediaCommandMessage | SelectViewMessage | ClearViewMessage | RaiseWindowMessage | EnableEventsMessage | DisableEventsMessage | ConfirmResponseMessage | PingMessage;
+
+/**
+ * The daemon's URL paths. Fill ``{name}`` segments with ``routePath``.
+ */
+export const ROUTES = {
+  WS: "/ws",
+  HEALTH: "/health",
+  DIAG: "/diag",
+  METRICS: "/metrics",
+  RELOAD: "/reload",
+  KEYS: "/keys",
+  DECKS: "/decks",
+  DECK: "/decks/{deck_id}",
+  DECK_RENAME: "/decks/{deck_id}/rename",
+  SET_DECK: "/deck/{deck_id}",
+  ACTIONS_RECENT: "/actions/recent",
+  ACTIONS_TRY: "/actions/try",
+  MEDIA_ART: "/media/{widget_id}/art",
+  MPRIS_ART: "/mpris/{row_id}/art",
+  MPRIS_PLAYERS: "/mpris/players",
+  MPRIS_EVENTS_RECENT: "/mpris/events/recent",
+  MPRIS_COMMAND: "/mpris/{row_id}/command",
+  DESKTOP_APPS: "/desktop-apps",
+  DESKTOP_APP_ICON: "/desktop-apps/{desktop_id}/icon",
+} as const;
