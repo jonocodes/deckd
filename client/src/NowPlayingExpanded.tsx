@@ -87,7 +87,7 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
       ) : null}
       <div className="nowplaying-xlayout">
         <div className="nowplaying-xart-column">
-          <ExpandedArt key={JSON.stringify([id, reading.art_token])} id={id} reading={reading} />
+          <ExpandedArt id={id} reading={reading} />
         </div>
         <div className="nowplaying-xcontrols">
           <ExpandedMeta reading={reading} />
@@ -122,10 +122,16 @@ export function NowPlayingExpanded({ id, reading, onCommand, onValueCommand, onB
   );
 }
 
-/** Keyed by track art so a new image or fallback starts square. This
- * keeps list-row art fixed while the expanded view follows loaded art. */
+/** Follows the loaded art while keeping the previous ratio across track
+ * changes; only an image error or the art disappearing resets it to square.
+ * Keeps list-row art fixed. */
 function ExpandedArt({ id, reading }: { id: string; reading: MediaReading }) {
   const [ratio, setRatio] = useState(1);
+  const [seenToken, setSeenToken] = useState(reading.art_token);
+  if (seenToken !== reading.art_token) {
+    setSeenToken(reading.art_token);
+    if (!reading.art_token) setRatio(1);
+  }
   return (
     <div
       className="nowplaying-xart"
