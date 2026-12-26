@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -115,6 +116,26 @@ def test_view_id_constants_become_ts_consts() -> None:
     assert 'WINDOWS_VIEW_ID = "windows"' in out
     assert 'MPRIS_VIEW_ID = "mpris"' in out
     assert 'EDITOR_VIEW_ID = "editor"' in out
+
+
+def test_int_constants_become_ts_consts() -> None:
+    out = _run_codegen()
+    assert "export const WS_CLOSE_UNAUTHORIZED = 4401;" in out
+
+
+def test_constant_comment_becomes_jsdoc() -> None:
+    out = _run_codegen()
+    close_code_doc = out[: out.index("export const WS_CLOSE_UNAUTHORIZED")].rsplit("/**", 1)[1]
+    assert "onclose" in close_code_doc
+
+
+def test_package_root_reexport_becomes_ts_const() -> None:
+    """``deckctl`` can't afford to import protocol.py, so the password header
+    lives in the package root and protocol.py re-exports it into the contract."""
+    from deckd import PASSWORD_HEADER
+
+    out = _run_codegen()
+    assert f"export const PASSWORD_HEADER = {json.dumps(PASSWORD_HEADER)};" in out
 
 
 def test_docstring_becomes_jsdoc() -> None:

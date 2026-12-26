@@ -13,6 +13,7 @@ import websockets
 from aiohttp.test_utils import TestServer
 
 from conftest import DECKS_DIR, make_test_server
+from deckd.protocol import WS_CLOSE_UNAUTHORIZED
 
 PASSWORD = "s3cret-shared-password"
 
@@ -41,11 +42,10 @@ async def test_ws_without_password_rejected() -> None:
             await ws.send(json.dumps({"type": "hello", "client": "web"}))
             assert await _recv(ws) == {"type": "error", "reason": "unauthorized"}
             # Browsers can drop the error frame when it's coalesced with the
-            # close, so the client keys off 4401 (socket.ts
-            # UNAUTHORIZED_CLOSE_CODE); the two must agree.
+            # close, so the client keys off the close code too.
             with pytest.raises(websockets.ConnectionClosed) as excinfo:
                 await _recv(ws)
-            assert excinfo.value.rcvd.code == 4401
+            assert excinfo.value.rcvd.code == WS_CLOSE_UNAUTHORIZED
 
 
 async def test_ws_with_wrong_password_rejected() -> None:

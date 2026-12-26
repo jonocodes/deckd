@@ -93,10 +93,6 @@ log = logging.getLogger("deckd.server")
 
 WS_AUTH_TIMEOUT_S = 10.0
 
-# Private-use close code (mnemonic for HTTP 401). The client keys off it in
-# onclose because a browser may have dropped the rejection frame.
-WS_CLOSE_UNAUTHORIZED = 4401
-
 # Browsers coalesce a frame sent right before close with the close frame and drop it.
 WS_AUTH_REJECT_GRACE_S = 0.25
 
@@ -1770,7 +1766,7 @@ class Server:
                     # reconnect-looping. Defend twice: a beat before closing,
                     # and a close code the client also reads as unauthorized.
                     await asyncio.sleep(WS_AUTH_REJECT_GRACE_S)
-                    await ws.close(code=WS_CLOSE_UNAUTHORIZED, message=b"unauthorized")
+                    await ws.close(code=p.WS_CLOSE_UNAUTHORIZED, message=b"unauthorized")
                 return ws
             # Auth consumed the hello, so apply its demo pin before the initial
             # push. (No-auth clients' hellos arrive via _dispatch instead.)
