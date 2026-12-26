@@ -16,6 +16,23 @@ import threading
 from .macos_app import GRANT_ACCESSIBILITY_TITLE
 from .protocol import HealthIssue
 
+__all__ = [
+    "ACCESSIBILITY_MISSING",
+    "AUTOMATION_MISSING",
+    "PERMISSIONS",
+    "PermissionLedger",
+    "accessibility_missing_issue",
+    "automation_missing_issue",
+    "automation_permission",
+    "ax_trusted",
+    "blocked_message",
+    "classify_osascript_error",
+    "log_input_monitoring_hint",
+    "probe_keystroke",
+    "request_accessibility",
+    "responsible_app_name",
+]
+
 log = logging.getLogger("deckd.macos_permissions")
 
 ACCESSIBILITY_MISSING = "accessibility_missing"
@@ -49,7 +66,7 @@ def _terminal_name() -> str:
     return env or "your terminal"
 
 
-def _responsible_app_name() -> str:
+def responsible_app_name() -> str:
     """The app macOS charges this process's permissions to: TCC grants
     follow the *responsible* process, ``deckd.app`` when packaged, else
     the terminal that launched the daemon."""
@@ -58,16 +75,16 @@ def _responsible_app_name() -> str:
     return _terminal_name()
 
 
-def _log_input_monitoring_hint(prefix: str) -> None:
+def log_input_monitoring_hint(prefix: str) -> None:
     log.info(
         "%s macOS 15+ may require Input Monitoring permission for %s "
         "(System Settings > Privacy & Security > Input Monitoring)",
         prefix,
-        _responsible_app_name(),
+        responsible_app_name(),
     )
 
 
-def _accessibility_missing_issue(app: str, bundle_id: str | None) -> HealthIssue:
+def accessibility_missing_issue(app: str, bundle_id: str | None) -> HealthIssue:
     """The re-add step is for a stale grant: a change of code identity
     (every ad-hoc rebuild, or the switch to a signed build) leaves deckd
     shown as on while the grant no longer applies. macOS 26's Settings
@@ -111,7 +128,7 @@ def _accessibility_missing_issue(app: str, bundle_id: str | None) -> HealthIssue
     )
 
 
-def _automation_missing_issue(app: str, bundle_id: str | None) -> HealthIssue:
+def automation_missing_issue(app: str, bundle_id: str | None) -> HealthIssue:
     """Automation entries can't be added with + in Settings: macOS lists
     an app only after it has asked once. So the fix is to reset the
     decision and let the focus poller's next System Events call prompt.
@@ -221,7 +238,7 @@ PERMISSIONS = PermissionLedger()
 _KEYSTROKE_PROBE = 'tell application "System Events" to keystroke ""'
 
 
-def _probe_keystroke() -> tuple[int, str]:
+def probe_keystroke() -> tuple[int, str]:
     """An empty keystroke exercises both grants without typing anything."""
     try:
         proc = subprocess.run(
@@ -233,8 +250,8 @@ def _probe_keystroke() -> tuple[int, str]:
     return proc.returncode, proc.stderr or ""
 
 
-def _blocked_message(issue_id: str) -> str:
-    app = _responsible_app_name()
+def blocked_message(issue_id: str) -> str:
+    app = responsible_app_name()
     if issue_id == AUTOMATION_MISSING:
         return (
             f"Key press blocked: {app} needs Automation permission to "
@@ -283,7 +300,7 @@ def _automation_status(status: int) -> bool | None:
     return None
 
 
-def _automation_permission() -> bool | None:
+def automation_permission() -> bool | None:
     """May this process send Apple events to System Events? Never prompts.
 
     Plain ctypes because PyObjC doesn't wrap the ``AEAddressDesc`` the
@@ -309,7 +326,7 @@ def _automation_permission() -> bool | None:
     return _automation_status(status)
 
 
-def _ax_trusted() -> bool | None:
+def ax_trusted() -> bool | None:
     """``None`` when the API isn't importable: unknown, not untrusted."""
     try:
         import ApplicationServices  # type: ignore[import-not-found]
@@ -324,7 +341,7 @@ _AX_PROMPT_OPTION = "AXTrustedCheckOptionPrompt"
 
 
 def request_accessibility() -> bool | None:
-    """Like :func:`_ax_trusted`, but prompt when untrusted.
+    """Like :func:`ax_trusted`, but prompt when untrusted.
 
     The prompt also adds the app to the Accessibility list, switched off,
     so the user only flips the switch instead of finding the app with +.

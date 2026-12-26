@@ -157,7 +157,7 @@ def _no_host_tcc(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep results independent of the developer's real TCC grants and of earlier tests' refusals."""
     import deckd.macos_permissions as tcc
 
-    monkeypatch.setattr(tcc, "_automation_permission", lambda: None)
+    monkeypatch.setattr(tcc, "automation_permission", lambda: None)
     monkeypatch.setattr(tcc, "PERMISSIONS", tcc.PermissionLedger())
 
 

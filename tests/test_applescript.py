@@ -77,7 +77,7 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> tcc.PermissionLedger:
     """The ledger is process-wide; a fresh one keeps denials from leaking."""
     fresh = tcc.PermissionLedger()
     monkeypatch.setattr(tcc, "PERMISSIONS", fresh)
-    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "deckd.app")
+    monkeypatch.setattr(tcc, "responsible_app_name", lambda: "deckd.app")
     return fresh
 
 
