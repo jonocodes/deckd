@@ -11,6 +11,7 @@ let mockAttempt = 0;
 let mockLastError = "";
 let mockCancelled = false;
 let mockRetrying = false;
+let mockPasswordRejected = false;
 const authenticate = vi.fn();
 const deauthenticate = vi.fn();
 const cancelReconnect = vi.fn();
@@ -37,6 +38,9 @@ vi.mock("./socket", () => ({
       authenticate,
       deauthenticate,
       hasPassword: false,
+      get passwordRejected() {
+        return mockPasswordRejected;
+      },
       get attempt() {
         return mockAttempt;
       },
@@ -65,6 +69,7 @@ beforeEach(() => {
   mockLastError = "";
   mockCancelled = false;
   mockRetrying = false;
+  mockPasswordRejected = false;
 });
 
 describe("App — chrome media icon", () => {
@@ -571,6 +576,19 @@ describe("App — focus restoration", () => {
     deauthenticate.mockReset();
     mockStatus = "open";
     window.history.replaceState(null, "", "/?demo=default");
+  });
+
+  it("the gate says the password was wrong only once the daemon refuses it", () => {
+    mockStatus = "unauthorized";
+    const { rerender } = render(<App />);
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(authenticate).toHaveBeenCalledWith("wrong");
+    expect(screen.queryByText("Incorrect password. Try again.")).toBeNull();
+
+    mockPasswordRejected = true;
+    rerender(<App />);
+    expect(screen.getByText("Incorrect password. Try again.")).not.toBeNull();
   });
 
   it("moves focus to the surface when the password gate closes", async () => {
