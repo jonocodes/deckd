@@ -33,6 +33,7 @@ Most `deckd` flags explain themselves in `--help`. A few have consequences beyon
 | `XDG_CONFIG_HOME` | Base of the default password file, `$XDG_CONFIG_HOME/deckd/password`. |
 | `XDG_DATA_HOME` | Packaged Linux builds (AppImage, tarball) keep their decks and log under `$XDG_DATA_HOME/deckd` (default `~/.local/share/deckd`). Also searched for `source: desktop` app icons. |
 | `XDG_CURRENT_DESKTOP`, `XDG_SESSION_TYPE` | Pick the focus backend (GNOME, KDE, or X11 via `xdotool`); also reported on `/health`. |
+| `DECKD_LIBXKBCOMMON` | Path to `libxkbcommon.so.0` when the loader can't find it on its own. The Nix package sets it; the keymap tests use it on a Mac with libxkbcommon from nix (with `XKB_CONFIG_ROOT`, which libxkbcommon reads, pointing at xkeyboard-config). See [Keyboard layouts](GUIDE.md#keyboard-layouts). |
 | `SSL_CERT_FILE` / `NIX_SSL_CERT_FILE` | CA bundle for the optional iTunes album-art lookup, where Python can't find one (e.g. NixOS). Read by OpenSSL, not deckd. |
 
 ### Testing

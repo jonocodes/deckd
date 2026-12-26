@@ -536,3 +536,21 @@ async def test_press_text_paste_no_clipboard_tool_falls_back_to_simulate(
     assert len(key_sink.events) == 2
     assert key_sink.events[0]["keycodes"] == [30]
     assert key_sink.events[1]["keycodes"] == [48]
+
+
+async def test_press_text_types_accents_the_layout_has_instead_of_pasting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import deckd.actions as actions_mod
+    from deckd.input import use_keymap
+    from deckd.keymap import Keymap
+
+    async def no_paste(*_args, **_kwargs):
+        raise AssertionError("a layout that types é must not paste")
+
+    monkeypatch.setattr(actions_mod, "_text_paste", no_paste)
+    use_keymap(lambda: Keymap("fr", {"c": (46,), "a": (16,), "f": (33,), "é": (3,)}))
+    key_sink = FakePointerSink()
+    await run_action(Widget(id="t", kind="button", action=Action(text="café")), _ctx_key_sink(key_sink))
+
+    assert [e["keycodes"] for e in key_sink.events] == [[46], [16], [33], [3]]

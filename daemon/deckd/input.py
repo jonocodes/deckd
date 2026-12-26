@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
+
+from .keymap import LAYOUT_KEYCODES, US_CHAR_KEYCODES, US_KEYMAP, Keymap
 
 log = logging.getLogger("deckd.input")
 
@@ -41,6 +43,13 @@ class KeySink(Protocol):
     def emit_click(self, button: str, pressed: bool) -> None:
         """``button`` is ``"left"``, ``"right"`` or ``"middle"``."""
 
+    def type_text(self, text: str) -> None:
+        """Type ``text``, dropping (and logging) what :meth:`untypeable` reports."""
+
+    def untypeable(self, text: str) -> str:
+        """The characters of ``text`` that :meth:`type_text` would drop."""
+        ...
+
     def close(self) -> None:
         """Release any OS resources held by the sink."""
 
@@ -53,13 +62,7 @@ MODIFIER_MAP: dict[str, int] = {
     "meta":  125,  # KEY_LEFTMETA  (alias)
 }
 
-_SINGLE_KEY_MAP: dict[str, int] = {
-    "a": 30, "b": 48, "c": 46, "d": 32, "e": 18, "f": 33, "g": 34, "h": 35,
-    "i": 23, "j": 36, "k": 37, "l": 38, "m": 50, "n": 49, "o": 24, "p": 25,
-    "q": 16, "r": 19, "s": 31, "t": 20, "u": 22, "v": 47, "w": 17, "x": 45,
-    "y": 21, "z": 44,
-    "0": 11, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8,
-    "8": 9, "9": 10,
+_NAMED_KEY_MAP: dict[str, int] = {
     "f1": 59, "f2": 60, "f3": 61, "f4": 62, "f5": 63, "f6": 64,
     "f7": 65, "f8": 66, "f9": 67, "f10": 68, "f11": 87, "f12": 88,
     "esc": 1, "escape": 1,
@@ -77,26 +80,45 @@ _SINGLE_KEY_MAP: dict[str, int] = {
     "down": 108,
     "left": 105,
     "right": 106,
-    "minus": 12, "-": 12,
-    "equal": 13, "=": 13,
-    "leftbrace": 26, "[": 26,
-    "rightbrace": 27, "]": 27,
-    "semicolon": 39, ";": 39,
-    "apostrophe": 40, "'": 40,
-    "grave": 41, "`": 41,
-    "backslash": 43, "\\": 43,
-    "comma": 51, ",": 51,
-    "dot": 52, ".": 52,
-    "slash": 53, "/": 53,
+    "minus": 12,
+    "equal": 13,
+    "leftbrace": 26,
+    "rightbrace": 27,
+    "semicolon": 39,
+    "apostrophe": 40,
+    "grave": 41,
+    "backslash": 43,
+    "comma": 51,
+    "dot": 52,
+    "slash": 53,
     "capslock": 58,
     "print": 99, "sysrq": 99,
     "scrolllock": 70,
     "pause": 119,
 }
 
-ALL_REGISTERED_KEYCODES: list[int] = list(
-    set(list(MODIFIER_MAP.values()) + list(_SINGLE_KEY_MAP.values()))
+_SINGLE_KEY_MAP: dict[str, int] = {
+    **{ch: kc for ch, kc in US_CHAR_KEYCODES.items() if ch != " "},
+    **_NAMED_KEY_MAP,
+}
+
+ALL_REGISTERED_KEYCODES: list[int] = sorted(
+    LAYOUT_KEYCODES | set(MODIFIER_MAP.values()) | set(_SINGLE_KEY_MAP.values())
 )
+
+_keymap_provider: Callable[[], Keymap] = lambda: US_KEYMAP
+
+
+def use_keymap(provider: Callable[[], Keymap]) -> None:
+    """Install the source of the desktop's current layout. Until then (and
+    always on macOS, whose sink types characters itself) keys and text
+    resolve through the US layout."""
+    global _keymap_provider
+    _keymap_provider = provider
+
+
+def keymap_provider() -> Callable[[], Keymap]:
+    return _keymap_provider
 
 
 def primary_modifier() -> str:
@@ -111,8 +133,10 @@ def key_names() -> dict[str, list[str]]:
     return {"modifiers": ["primary", *MODIFIER_MAP], "keys": list(_SINGLE_KEY_MAP)}
 
 
-def _split_combo(key_string: str) -> tuple[list[int], list[str]]:
-    """Keycodes (main key last) and the tokens that matched nothing."""
+def _split_combo(key_string: str, keymap: Keymap | None = None) -> tuple[list[int], list[str]]:
+    """Keycodes (main key last) and the tokens that matched nothing. A letter
+    or symbol is the key that types it in the current layout, else its US
+    position; digits and named keys are positional (ADR-0017)."""
     tokens = [t.strip().lower() for t in key_string.split("+")]
     *modifiers, main = tokens
     keycodes: list[int] = []
@@ -125,12 +149,26 @@ def _split_combo(key_string: str) -> tuple[list[int], list[str]]:
             keycodes.append(code)
     if main == "primary":
         main = primary_modifier()
-    code = MODIFIER_MAP.get(main) or _SINGLE_KEY_MAP.get(main)
-    if code is None:
+    combo = _main_key_combo(main, keymap or _keymap_provider())
+    if combo is None:
         unknown.append(main)
     else:
-        keycodes.append(code)
+        *held, key = combo
+        keycodes.extend(kc for kc in held if kc not in keycodes)
+        keycodes.append(key)
     return keycodes, unknown
+
+
+def _main_key_combo(token: str, keymap: Keymap) -> list[int] | None:
+    if token in MODIFIER_MAP:
+        return [MODIFIER_MAP[token]]
+    if len(token) == 1 and not token.isdigit():
+        combo = keymap.combo_for(token)
+        if combo is not None:
+            return combo
+        return US_KEYMAP.combo_for(token)
+    code = _SINGLE_KEY_MAP.get(token)
+    return [code] if code is not None else None
 
 
 def unknown_key_tokens(key_string: str) -> list[str]:
@@ -138,40 +176,45 @@ def unknown_key_tokens(key_string: str) -> list[str]:
     return _split_combo(key_string)[1]
 
 
-def parse_key_combo(key_string: str) -> list[int]:
+def parse_key_combo(key_string: str, keymap: Keymap | None = None) -> list[int]:
     """``"ctrl+t"`` -> evdev keycodes, main key last. Unknown tokens are
     logged and dropped."""
-    keycodes, unknown = _split_combo(key_string)
+    keycodes, unknown = _split_combo(key_string, keymap)
     for token in unknown:
         log.warning("[key parse] unknown key %r in %r", token, key_string)
     return keycodes
 
 
-_SHIFTED_CHAR_MAP: dict[str, str] = {
-    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5",
-    "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
-    "_": "-", "+": "=", "{": "[", "}": "]", ":": ";",
-    '"': "'", "~": "`", "|": "\\", "<": ",", ">": ".", "?": "/",
-}
-
-_UNSHIFTED_PUNCT = "-=[];'`\\,./"
-
-
-def text_to_combos(text: str) -> list[list[int]]:
-    shift = MODIFIER_MAP["shift"]
+def text_to_combos(text: str, keymap: Keymap | None = None) -> list[list[int]]:
+    keymap = keymap or _keymap_provider()
     combos: list[list[int]] = []
     for ch in text:
-        if "a" <= ch <= "z" or "0" <= ch <= "9" or ch in _UNSHIFTED_PUNCT:
-            combos.append([_SINGLE_KEY_MAP[ch]])
-        elif ch == " ":
-            combos.append([_SINGLE_KEY_MAP["space"]])
-        elif "A" <= ch <= "Z":
-            combos.append([shift, _SINGLE_KEY_MAP[ch.lower()]])
-        elif ch in _SHIFTED_CHAR_MAP:
-            combos.append([shift, _SINGLE_KEY_MAP[_SHIFTED_CHAR_MAP[ch]]])
+        combo = keymap.combo_for(ch)
+        if combo is None:
+            log.warning("[text parse] no key types %r in layout %s; dropping", ch, keymap.name)
         else:
-            log.warning("[text parse] no keycode for %r; dropping", ch)
+            combos.append(combo)
     return combos
+
+
+def untypeable(text: str, keymap: Keymap | None = None) -> str:
+    keymap = keymap or _keymap_provider()
+    return "".join(ch for ch in text if keymap.combo_for(ch) is None)
+
+
+class KeymapTyping:
+    """``type_text`` for a sink that injects keycodes: each character becomes
+    the keys that type it in the current layout."""
+
+    def emit_key(self, keycodes: list[int]) -> None:
+        raise NotImplementedError
+
+    def type_text(self, text: str) -> None:
+        for combo in text_to_combos(text):
+            self.emit_key(combo)
+
+    def untypeable(self, text: str) -> str:
+        return untypeable(text)
 
 
 def name_from_keycode(keycode: int) -> str | None:
@@ -203,7 +246,7 @@ class LoggingScrollSink:
         pass
 
 
-class LoggingKeySink:
+class LoggingKeySink(KeymapTyping):
     def emit_key(self, keycodes: list[int]) -> None:
         log.info("[key log] keycodes=%s", keycodes)
 
@@ -217,7 +260,7 @@ class LoggingKeySink:
         pass
 
 
-class UinputSink:
+class UinputSink(KeymapTyping):
     def __init__(self) -> None:
         try:
             # evdev is the Linux-only [uinput] extra; a macOS checkout

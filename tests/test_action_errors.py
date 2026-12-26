@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestServer
 from pydantic import TypeAdapter, ValidationError
 
 from deckd import protocol as p
-from deckd.input import PermissionDenied
+from deckd.input import KeymapTyping, PermissionDenied
 
 from conftest import make_test_server
 
@@ -85,7 +85,7 @@ def test_action_error_rejects_unknown_reason() -> None:
         )
 
 
-class _DenyingSink:
+class _DenyingSink(KeymapTyping):
     def __init__(self, on_deny=None) -> None:
         self.calls = 0
         self._on_deny = on_deny

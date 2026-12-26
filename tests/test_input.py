@@ -5,12 +5,17 @@ import logging
 import pytest
 
 from deckd.input import (
+    ALL_REGISTERED_KEYCODES,
     LoggingKeySink,
     LoggingScrollSink,
     name_from_keycode,
     parse_key_combo,
     text_to_combos,
+    unknown_key_tokens,
+    untypeable,
+    use_keymap,
 )
+from deckd.keymap import US_KEYMAP, Keymap
 
 
 def test_name_from_keycode_prefers_single_char_alias() -> None:
@@ -173,3 +178,62 @@ def test_primary_is_cmd_on_macos(as_macos: None) -> None:
 
 def test_primary_is_case_insensitive(as_linux: None) -> None:
     assert parse_key_combo("Primary+Z") == parse_key_combo("ctrl+z")
+
+
+# A slice of French AZERTY and of Russian, enough to see which key a token names.
+_AZERTY = Keymap("fr", {
+    "a": (16,), "q": (30,), "z": (17,), "w": (44,), "é": (3,), "&": (2,),
+    "1": (KEY_LEFTSHIFT, 2), "@": (100, 11), "A": (KEY_LEFTSHIFT, 16),
+})
+_CYRILLIC = Keymap("ru", {"я": (44,), "1": (2,)})
+
+
+def test_combo_letter_names_the_key_that_types_it() -> None:
+    assert parse_key_combo("ctrl+a", _AZERTY) == [29, 16]
+    assert parse_key_combo("ctrl+z", _AZERTY) == [29, 17]
+
+
+def test_combo_digits_stay_on_the_number_row() -> None:
+    assert parse_key_combo("ctrl+1", _AZERTY) == [29, 2]
+
+
+def test_combo_symbol_brings_its_level_modifier() -> None:
+    assert parse_key_combo("ctrl+@", _AZERTY) == [29, 100, 11]
+
+
+def test_combo_does_not_repeat_a_modifier_the_character_needs() -> None:
+    assert parse_key_combo("shift+@") == [KEY_LEFTSHIFT, 3]
+
+
+def test_combo_letter_missing_from_layout_uses_its_us_position() -> None:
+    assert parse_key_combo("ctrl+z", _CYRILLIC) == [29, 44]
+
+
+def test_combo_named_keys_ignore_the_layout() -> None:
+    assert parse_key_combo("alt+f4", _AZERTY) == [56, 62]
+    assert parse_key_combo("ctrl+minus", _AZERTY) == [29, 12]
+
+
+def test_combo_resolves_through_the_installed_keymap() -> None:
+    use_keymap(lambda: _AZERTY)
+    assert parse_key_combo("ctrl+a") == [29, 16]
+    assert unknown_key_tokens("ctrl+é") == []
+    use_keymap(lambda: US_KEYMAP)
+    assert unknown_key_tokens("ctrl+é") == ["é"]
+
+
+def test_text_types_through_the_layout() -> None:
+    assert text_to_combos("aé1", _AZERTY) == [[16], [3], [KEY_LEFTSHIFT, 2]]
+
+
+def test_untypeable_lists_characters_the_layout_lacks() -> None:
+    assert untypeable("az!é", _AZERTY) == "!"
+    assert untypeable("line\nbreak") == "\n"
+
+
+def test_uinput_registers_every_key_a_layout_can_use() -> None:
+    """The kernel drops events for keycodes the device didn't declare."""
+    from deckd.keymap import LAYOUT_KEYCODES
+
+    assert {86, 100} <= LAYOUT_KEYCODES <= set(ALL_REGISTERED_KEYCODES)
+    assert 116 not in ALL_REGISTERED_KEYCODES  # KEY_POWER

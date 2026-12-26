@@ -21,7 +21,9 @@ from .input import (
     ScrollController,
     ScrollSink,
     UinputSink,
+    use_keymap,
 )
+from .keymap import LayoutKeymaps
 from .logging_setup import setup_logging
 from .platform import default_backend, default_sensor_manager
 from .media import MediaManager
@@ -205,6 +207,16 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Append logs to this path in addition to stderr (issue #70).",
     )
+    parser.add_argument(
+        "--keyboard-layout",
+        default=None,
+        metavar="LAYOUT",
+        help=(
+            "XKB layout the desktop types with, e.g. de or de(nodeadkeys). "
+            "Linux only. Overrides detection from GNOME, KDE, setxkbmap "
+            "and localectl; set it when those report the wrong layout."
+        ),
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser
 
@@ -240,6 +252,8 @@ def build_server(args: argparse.Namespace) -> Server:
         logging.getLogger().addHandler(file_handler)
 
     sink, scroll_sink, key_sink = _build_sinks()
+    if sys.platform != "darwin":
+        use_keymap(LayoutKeymaps(args.keyboard_layout))
 
     focus_backend = None if args.no_focus else default_backend()
     if focus_backend is not None:

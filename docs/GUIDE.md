@@ -610,11 +610,11 @@ widgets:
 
 A button's `action` is one primitive:
 
-- `key: "ctrl+t"` — a keystroke or combo. Modifiers are `ctrl`, `shift`, `alt`, `super` (Cmd on macOS) and `primary`, which is Ctrl on Linux and Cmd on macOS — write `primary+z` and one deck works on both.
+- `key: "ctrl+t"` — a keystroke or combo. Modifiers are `ctrl`, `shift`, `alt`, `super` (Cmd on macOS) and `primary`, which is Ctrl on Linux and Cmd on macOS — write `primary+z` and one deck works on both. A letter or symbol means the key that types it on the desktop's layout ([Keyboard layouts](#keyboard-layouts)).
 - `shell: "..."` — run a command, fire-and-forget (the way to launch a program, e.g. `shell: firefox`). Its output and exit code are ignored.
 - `terminal: true` — open your terminal (`$TERMINAL`, else the first common one found). It takes no command; use `shell:` to launch a specific program.
 - `url: "https://…"` — open in the default browser (`http`, `https` and `file` only).
-- `text: "hello"` — type a string into the focused window. `text_mode: paste` pastes it via the clipboard instead (restoring the old clipboard a second later unless `restore_clipboard: false`); strings that can't be typed key by key, such as emoji, fall back to paste unless `text_mode: simulate` is set, in which case those characters are dropped.
+- `text: "hello"` — type a string into the focused window. `text_mode: paste` pastes it via the clipboard instead (restoring the old clipboard a second later unless `restore_clipboard: false`); strings the desktop's keyboard layout can't type, such as emoji, fall back to paste unless `text_mode: simulate` is set, in which case those characters are dropped.
 - `raise: "firefox"` — bring a running app to the front, matched case-insensitively against its window class or app id (on macOS its name, bundle id or executable). On macOS the whole app comes forward rather than one window. GNOME, KDE and macOS; X11 ignores it. On GNOME it needs a recent focus extension: after installing or updating the extension, log out and back in, or `raise:` does nothing.
 - `dbus: "service:path org.Interface.Method args…"` — call a D-Bus method (Linux, needs the `[dbus]` extra). System-bus services (`login1`, `systemd1`, …) are detected from the interface name. Without the `service:path` prefix, deckd calls whichever bus name is the longest prefix of the interface (`org.freedesktop.login1.Manager.Suspend false` goes to `org.freedesktop.login1`); add the prefix when the service lives somewhere else. Arguments are typed from the method's introspected signature (`true`/`false`, numbers, strings); container types can't be written in a deck.
 - `applescript: …` — run an AppleScript (macOS; the counterpart to `dbus:`). It isn't run through a shell, so quotes need no escaping; use `applescript: |` for a multi-line script. A script gets 10 s before it's stopped. The first time a script talks to an app, macOS asks whether deckd may control it; a refusal shows as a toast naming the app to allow. On Linux it logs and does nothing, so one deck can carry both.
@@ -622,6 +622,18 @@ A button's `action` is one primitive:
 Errors from an action go to the daemon log, not the phone, except OS permission refusals, which toast.
 
 **Macros** chain steps in one press. Each step is `{type, value}` with `type` one of `key`, `shell`, `dbus`, `applescript`, `url`, `text` or `delay` (milliseconds). A macro stops at the first failing step unless it sets `continue_on_error: true`. See the `macro-example` in `decks/default.yaml`.
+
+### Keyboard layouts
+
+Keys and typed text follow the keyboard layout the desktop is using, so a deck written on one layout works on another ([ADR-0017](adr/0017-keys-follow-the-keyboard-layout.md)):
+
+- **Letters and symbols** in `key:` mean the key that types them: on a German desktop `primary+z` presses the key labelled Z, where QWERTY has Y. A symbol that needs Shift or AltGr gets it (`ctrl+@`).
+- **Digits and named keys** (`f4`, `enter`, `left`, `minus`, …) are the same physical key on every layout.
+- **Text** (`text:` and manual control) comes out as written, including accented letters the layout has.
+
+On Linux the daemon reads the active layout from GNOME or KDE, else `setxkbmap` (X11), else `localectl`, and picks up a layout switch within a couple of seconds. If it reads the wrong one, start it with `--keyboard-layout de` (XKB notation: `de(nodeadkeys)`, `us(intl)`). It needs libxkbcommon, which every Linux desktop has; without it typing assumes US. `deckctl diag` shows what was detected under `input.keyboard_layout`.
+
+On macOS text is typed as characters, so the Mac's layout doesn't matter; combos go through System Events, which follows the layout too.
 
 ### Confirming dangerous actions (`confirm: true`)
 
@@ -934,7 +946,7 @@ The helper strip is a 4×2 keypad — the four arrows on the top row, and `esc` 
 
 - **The IME does the typing.** Letters, symbols, autocorrect, swipe-typing — whatever the IME commits is what the desktop gets. Enter and Backspace are sent as keys.
 - **Minimal strip.** Mobile keyboards have no Esc / Tab / arrow keys, so the strip at the top of the surface sends those as named combos. Longer combos belong in decks.
-- **ASCII only, US layout.** Injected text is translated to evdev keycodes char-by-char; capitals and shifted symbols get an implicit Shift per the **US keyboard layout**. The desktop's own layout reinterprets keycodes, so exact fidelity requires the desktop to use US layout. Anything outside printable ASCII (accented characters, CJK, emoji) is logged and dropped.
+- **Follows the desktop's layout.** Each character is typed with the keys that produce it on the desktop's [keyboard layout](#keyboard-layouts). On Linux, a character the layout has no key for (emoji, CJK, `é` on a US layout) is logged and dropped; macOS types any character.
 - **Focus guard.** Injected keystrokes land on whatever window has desktop focus. If that's the deckd client itself (you opened the client on the same machine as the daemon), the daemon drops the typing rather than feed the client's own input back into itself.
 - **Physical keyboards.** A Bluetooth keyboard paired to the phone works with no extra setup.
 

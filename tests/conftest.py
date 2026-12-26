@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,7 +21,8 @@ requires_dbus = pytest.mark.skipif(
     reason="dbus-fast optional extra ('[dbus]') not installed (issue #27)",
 )
 
-from deckd.input import ScrollController
+from deckd.input import KeymapTyping, ScrollController, keymap_provider, use_keymap
+from deckd.keymap import US_KEYMAP
 from deckd.platform import AppInfo
 from deckd.server import Server
 
@@ -41,7 +42,7 @@ class FakeScrollSink:
         pass
 
 
-class FakePointerSink:
+class FakePointerSink(KeymapTyping):
     def __init__(self) -> None:
         self.events: list[dict] = []
 
@@ -140,6 +141,15 @@ class FakeDbusBusFactory:
         bus = FakeDbusBus(bus_type, all_calls=self.calls, error=self.error)
         self.buses.append(bus)
         return bus
+
+
+@pytest.fixture(autouse=True)
+def _us_keymap() -> Iterator[None]:
+    """``build_server`` installs the host's layout process-wide; tests assert US keycodes."""
+    previous = keymap_provider()
+    use_keymap(lambda: US_KEYMAP)
+    yield
+    use_keymap(previous)
 
 
 @pytest.fixture(autouse=True)

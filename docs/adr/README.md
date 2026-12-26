@@ -8,6 +8,8 @@ Architecture Decision Records for deckd, in numbered chronological order.
 
 Config key strings (e.g. `ctrl+t`) are parsed as physical evdev key names with no keymap translation. On non-QWERTY layouts users may need to specify physical keys rather than the character they see.
 
+_Superseded by: [0017](0017-keys-follow-the-keyboard-layout.md) — keys and text follow the desktop's layout_
+
 ## 0002 — Scroll momentum is computed daemon-side
 
 [0002-momentum-daemon-side.md](0002-momentum-daemon-side.md)
@@ -114,3 +116,9 @@ A button can mirror an app toggle: `control:` is a glob over the app's toggle la
 [0016-deck-id-is-file-name.md](0016-deck-id-is-file-name.md)
 
 `apple-tv.yaml` is deck `apple-tv`. Match patterns become a plain, fully editable list; decks can be renamed (a file rename) and can share a first pattern. Old `match[0]` names still resolve wherever a person types a deck name.
+
+## 0017 — Keys and text follow the desktop's keyboard layout
+
+[0017-keys-follow-the-keyboard-layout.md](0017-keys-follow-the-keyboard-layout.md)
+
+A key string's letter or symbol presses the key that types it in the current layout, because GTK, Qt and browsers match shortcuts by character; digits and named keys stay positional. Linux compiles the detected layout with libxkbcommon; macOS posts text as Unicode. Supersedes 0001.

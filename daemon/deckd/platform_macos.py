@@ -17,7 +17,15 @@ from types import ModuleType
 from typing import Any
 
 from .macos_app import BUNDLE_ID, GRANT_ACCESSIBILITY_TITLE
-from .input import MODIFIER_MAP, KeySink, PermissionDenied, ScrollSink, name_from_keycode
+from .input import (
+    MODIFIER_MAP,
+    KeySink,
+    PermissionDenied,
+    ScrollSink,
+    name_from_keycode,
+    text_to_combos,
+    untypeable,
+)
 from .decks import identity_matches
 from .platform import (
     AppInfo,
@@ -1090,6 +1098,35 @@ class MacKeySink(KeySink):
             log.warning("[mac key] osascript stderr: %s", err.strip())
         else:
             log.debug("[mac key] %s", script)
+
+    def type_text(self, text: str) -> None:
+        """Each character is posted as the Unicode string it is, so the
+        Mac's own layout never gets a say and accents and emoji type too."""
+        Q = self._Q
+        if not self._has_quartz or Q is None:
+            for combo in text_to_combos(text):
+                self.emit_key(combo)
+            return
+        if _ax_trusted() is False:
+            raise PermissionDenied(ACCESSIBILITY_MISSING, _blocked_message(ACCESSIBILITY_MISSING))
+        for ch in text:
+            if not ch.isprintable():
+                log.warning("[mac text] dropping unprintable %r", ch)
+                continue
+            utf16_units = len(ch.encode("utf-16-le")) // 2
+            for down in (True, False):
+                event = Q.CGEventCreateKeyboardEvent(None, 0, down)
+                # Clear the modifiers a real keyboard is holding, or Cmd
+                # turns the character into a shortcut.
+                Q.CGEventSetFlags(event, 0)
+                Q.CGEventKeyboardSetUnicodeString(event, utf16_units, ch)
+                Q.CGEventPost(Q.kCGHIDEventTap, event)
+        log.debug("[mac text] %d chars", len(text))
+
+    def untypeable(self, text: str) -> str:
+        if not self._has_quartz:
+            return untypeable(text)
+        return "".join(ch for ch in text if not ch.isprintable())
 
     def emit_pointer(self, dx: int, dy: int) -> None:
         if not self._has_quartz:
