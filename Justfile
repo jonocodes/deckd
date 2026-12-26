@@ -198,7 +198,7 @@ icons:
 
 # tests/test_ci_ladder_parity.py keeps this and ci.yml in lockstep. CI's macOS,
 # Nix and 3.12 jobs have no local twin (`just nix-check` covers Nix).
-[doc("Full verification ladder: the same steps, in the same order, as CI's ubuntu test job")]
+[doc("Full verification ladder: the same numbered steps CI runs across its python, client and e2e jobs")]
 test-all:
     #!/usr/bin/env bash
     set -euo pipefail
