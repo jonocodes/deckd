@@ -527,12 +527,12 @@ def build_decks_snapshot(store: "DeckStore", *, full: bool = False) -> dict[str,
 def _safe_widget(widget: Any, *, full: bool = False) -> dict[str, Any]:
     """Unset optional fields aren't materialised, so the editor's save
     round-trip stays faithful to the hand-written YAML."""
-    w = widget.model_dump(exclude_defaults=True, exclude={"action", "macro"})
+    w = widget.model_dump(exclude_defaults=True, exclude={"action", "macro"}, by_alias=True)
     w["has_action"] = widget.action is not None
     w["kind_specific"] = _widget_kind_specific(widget)
     if full:
         w["action"] = (
-            widget.action.model_dump(exclude_unset=True) if widget.action else None
+            widget.action.model_dump(exclude_unset=True, by_alias=True) if widget.action else None
         )
         w["macro"] = (
             widget.macro.model_dump(exclude_unset=True) if widget.macro else None

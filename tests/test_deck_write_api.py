@@ -398,3 +398,62 @@ async def test_post_create_reloads_via_watchfiles(tmp_path: Path) -> None:
         await server.stop()
         await ts.close()
         await server.scroll.close()
+
+async def test_editor_round_trip_keeps_the_raise_key(tmp_path: Path) -> None:
+    server, ts = await _serve(tmp_path)
+    (tmp_path / "firefox.yaml").write_text(
+        "match:\n  - firefox\n"
+        "widgets:\n"
+        "  - id: go\n    kind: button\n    label: Go\n"
+        "    action:\n      raise: firefox\n"
+    )
+    server.reload_decks()
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.get(f"http://127.0.0.1:{ts.port}/decks") as r:
+                snapshot = await r.json()
+            deck = next(d for d in snapshot["decks"] if d["id"] == "firefox")
+            assert deck["widgets"][0]["action"] == {"raise": "firefox"}
+            # What the editor sends back: the snapshot widget minus its summary fields.
+            widgets = [
+                {k: v for k, v in w.items() if k not in ("has_action", "kind_specific")}
+                for w in deck["widgets"]
+            ]
+            async with http.put(
+                f"http://127.0.0.1:{ts.port}/decks/firefox",
+                json={"match": deck["match"], "widgets": widgets},
+            ) as r:
+                assert r.status == 200, await r.text()
+        text = (tmp_path / "firefox.yaml").read_text()
+        assert "raise: firefox" in text
+        assert "raise_" not in text
+    finally:
+        await ts.close()
+
+
+async def test_saving_repairs_a_raise_key_an_older_client_wrote(tmp_path: Path) -> None:
+    server, ts = await _serve(tmp_path)
+    (tmp_path / "firefox.yaml").write_text(
+        "match:\n  - firefox\n"
+        "widgets:\n"
+        "  - id: go\n    kind: button\n    label: Go\n"
+        "    action:\n      raise_: firefox\n"
+    )
+    server.reload_decks()
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.put(
+                f"http://127.0.0.1:{ts.port}/decks/firefox",
+                json={
+                    "match": ["firefox"],
+                    "widgets": [
+                        {"id": "go", "kind": "button", "label": "Go", "action": {"raise_": "firefox"}}
+                    ],
+                },
+            ) as r:
+                assert r.status == 200, await r.text()
+        text = (tmp_path / "firefox.yaml").read_text()
+        assert "raise: firefox" in text
+        assert "raise_" not in text
+    finally:
+        await ts.close()

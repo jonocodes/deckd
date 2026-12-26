@@ -818,7 +818,19 @@ def _snapshot_for_disk(snapshot: dict) -> dict:
     """Drop ``id``: on disk it is always the file name (ADR-0016)."""
     cleaned = dict(snapshot)
     cleaned.pop("id", None)
+    if isinstance(cleaned.get("widgets"), list):
+        cleaned["widgets"] = _yaml_keys(cleaned["widgets"])
     return cleaned
+
+
+def _yaml_keys(node: Any) -> Any:
+    """Clients built before the snapshot used aliases echo ``raise_`` back;
+    the file must keep the YAML key."""
+    if isinstance(node, dict):
+        return {("raise" if k == "raise_" else k): _yaml_keys(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_yaml_keys(v) for v in node]
+    return node
 
 
 Variant.model_rebuild()
