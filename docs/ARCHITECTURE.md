@@ -18,8 +18,12 @@ graph TB
     end
 
     subgraph "Deckd Daemon (Python)"
-        HTTP["HTTP Server<br/>aiohttp"]
-        WS["WebSocket Server<br/>aiohttp"]
+        HTTP["HTTP Server<br/>aiohttp (server.py)"]
+        WS["WebSocket Server<br/>aiohttp (server.py)"]
+        FOCUS["Focus State<br/>focus.py"]
+        HUB["Session Hub<br/>sessions.py"]
+        PRESS["Press Pipeline<br/>press.py"]
+        METERS["Meter Feed<br/>meters.py"]
         DECKS["Deck Store<br/>decks.py"]
         WATCHER["File Watcher<br/>watchfiles (YAML hot-reload)"]
         EVENTS["Event Stream<br/>events.py"]
@@ -56,9 +60,13 @@ graph TB
     WS <-->|"DeckMessage<br/>WidgetUpdateMessage<br/>MediaStateMessage<br/>ChromeMediaMessage<br/>EventMessage"| BROWSER
     WS <-->|"Hello, press, jog, pad, type, key,<br/>media_command, select_view, clear_view"| BROWSER
 
-    WS -->|"focus-driven deck selection"| DECKS
-    WS -->|"sensor subscriptions"| SENSORS
+    WS -->|"which deck this session sees"| FOCUS
+    WS -->|"press, confirm_response"| PRESS
     WS -->|"diagnostic event push"| EVENTS
+    PRESS -->|"execute()"| ACTIONS
+    HUB -->|"broadcast frames"| WS
+    METERS -->|"sensor subscriptions"| SENSORS
+    METERS -->|"widget_update"| HUB
 
     YAML -->|"read on startup + hot-reload"| DECKS
     WATCHER -->|"watchfiles → reload"| DECKS
@@ -68,7 +76,7 @@ graph TB
     ACTIONS -->|"subprocess.run"| SHELL
     ACTIONS -->|"dbus-send / dbus-fast call"| DBUS_SESSION
 
-    DECKS -->|"resolve_deck(app)"| WS
+    DECKS -->|"resolve_deck(app)"| FOCUS
 
     DBUS_SESSION -->|"Player registration<br/>PlaybackStatus<br/>Metadata"| MPRIS
     MPRIS -->|"D-Bus signals<br/>(mpris.py)"| WS
@@ -78,15 +86,31 @@ graph TB
     GNOME_FOCUS -->|"activeWindow push<br/>via exported interface"| DBUS_SESSION
     DBUS_SESSION -->|"focus watch<br/>(platform.py)"| WS
 
-    SENSORS -->|"cpu_percent<br/>mem_percent<br/>etc."| WS
+    SENSORS -->|"cpu_percent<br/>mem_percent<br/>etc."| METERS
     EVENTS -->|"focus change, deck reload,<br/>action attempt, MPRIS transitions"| WS
 ```
+
+## Daemon layout
+
+`Server` in `daemon/deckd/server.py` is the composition root: it builds the pieces below, owns the HTTP routes, the WebSocket handler and the background watchers, and wires them together. The pieces it delegates to have no aiohttp dependency, so their tests drive them directly with fakes.
+
+- `focus.py` — `FocusState`: the focus-driven deck, the last deck-load error, the deckd-window guard, and the pin rules that decide what each session renders (`SessionView`). No I/O.
+- `sessions.py` — `Session` (one WebSocket client and its pins) and `SessionHub`, the one place that sends to every session, or to those matching a filter, dropping dead connections.
+- `press.py` — `PressPipeline`: the screen-lock and deckd-window gates, the confirm round-trip, running the action through `actions.py`, and recording the outcome. `ScreenState` is the lock state it gates on.
+- `meters.py` — `MeterFeed`: sensor subscriptions for the decks on screen and the pump that pushes changed readings.
+- `actions.py` — what each kind of action does (`ACTION_KINDS`).
+- `decks.py` — the deck schema, loading, and matching a focused app to a deck.
+- `protocol.py` — every wire message.
+- `platform.py` / `platform_macos.py` and `input.py` — the platform backend and the input sinks.
+- `mpris.py`, `media.py` — MPRIS players and the VLC media widget; the media pump that feeds them to clients still lives on `Server`.
+- `events.py`, `diagnostics.py` — the diagnostic event stream, metrics, and the `/diag` snapshot.
+- `tasks.py` — fire-and-forget task tracking and the backoff loop the pumps run in.
 
 ## Key flows
 
 1. **Deck push**: Client connects via WebSocket → daemon resolves focused app → pushes `DeckMessage` with widget grid, app badge, chrome settings. When focus changes (platform backend detects new `AppInfo`), daemon pushes a new `DeckMessage`.
 
-2. **Button press**: Client sends `press {id}` → daemon looks up widget by id in active deck → dispatches its action via `actions.py`.
+2. **Button press**: Client sends `press {id}` → the press pipeline checks the lock gate, looks the widget up in the deck that session renders, withholds a `confirm: true` press until the client confirms, then runs the action via `actions.py`.
 
 3. **Scroll strip**: Client sends `jog {id, delta}` on drag → daemon emits `REL_WHEEL_HI_RES` via `/dev/uinput`. On release, client sends `jog_end {id, velocity}` → daemon runs momentum decay loop.
 
