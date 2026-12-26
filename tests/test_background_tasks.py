@@ -63,7 +63,7 @@ async def test_server_fire_and_forget_failure_is_logged(caplog) -> None:
     async def broken_broadcast(_msg) -> None:
         raise RuntimeError("broadcast bug")
 
-    server._broadcast_message = broken_broadcast  # type: ignore[method-assign]
+    server.sessions.broadcast = broken_broadcast  # type: ignore[method-assign]
     with caplog.at_level(logging.ERROR, logger="deckd.server"):
         await server._on_session_state(SimpleNamespace(locked=True, blanked=False))
         assert len(server._tasks) >= 1

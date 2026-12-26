@@ -419,7 +419,7 @@ def test_build_diag_snapshot_omits_secrets(monkeypatch: pytest.MonkeyPatch) -> N
         current_app_id = "default"
         current_deck = type("L", (), {"id": "default"})()
         current_error = None
-        _sessions: set = set()
+        sessions: set = set()
         _subscribed_sources: set = set()
         sensors = None
         focus_backend = None
@@ -456,7 +456,7 @@ class _FakeServer:
     current_app_id = "default"
     current_deck = None
     current_error = None
-    _sessions: set = set()
+    sessions: set = set()
     _subscribed_sources: set = set()
     sensors = None
     scroll = None

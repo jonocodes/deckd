@@ -361,7 +361,7 @@ async def build_diag_snapshot(
         "error": getattr(server, "current_error", None),
     }
 
-    sessions = list(getattr(server, "_sessions", set()))
+    sessions = list(getattr(server, "sessions", ()))
     sessions_block = [
         {
             "remote": safe_str(getattr(s.ws, "remote", None)),
