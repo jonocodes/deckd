@@ -422,22 +422,14 @@ class Server:
             self.decks_dir,
             f" + {self.overlay_dir}" if self.overlay_dir else "",
         )
-        self._tasks.spawn(
-            self.events.emit(
-                DiagnosticEvent(
-                    name="deck_reload",
-                    ts=time.time(),
-                    data={
-                        "dir": str(self.decks_dir),
-                        "overlay_dir": str(self.overlay_dir)
-                        if self.overlay_dir
-                        else None,
-                        "current_app_id": self.focus.app_id,
-                        "ok": True,
-                    },
-                    correlation_id=current_correlation_id(),
-                )
-            )
+        self._publish(
+            "deck_reload",
+            {
+                "dir": str(self.decks_dir),
+                "overlay_dir": str(self.overlay_dir) if self.overlay_dir else None,
+                "current_app_id": self.focus.app_id,
+                "ok": True,
+            },
         )
 
     async def push_deck(self, session: Session) -> None:
@@ -477,21 +469,15 @@ class Server:
         log.info("focus -> %s (deck=%s)", app, new_app_id)
         self.meters.sync()
         await self._push_to_all()
-        self._tasks.spawn(
-            self.events.emit(
-                DiagnosticEvent(
-                    name="focus_change",
-                    ts=time.time(),
-                    data={
-                        "app_id": app.app_id,
-                        "wm_class": app.wm_class,
-                        "title": app.title,
-                        "pid": app.pid,
-                        "new_deck_id": new_app_id,
-                    },
-                    correlation_id=current_correlation_id(),
-                )
-            )
+        self._publish(
+            "focus_change",
+            {
+                "app_id": app.app_id,
+                "wm_class": app.wm_class,
+                "title": app.title,
+                "pid": app.pid,
+                "new_deck_id": new_app_id,
+            },
         )
 
     async def run_focus_watcher(self) -> None:
@@ -1061,16 +1047,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._tasks.spawn(
-            self.events.emit(
-                DiagnosticEvent(
-                    name="mpris",
-                    ts=time.time(),
-                    data={"kind": kind, "row_id": row_id, **data},
-                    correlation_id=current_correlation_id(),
-                )
-            )
-        )
+        self._publish("mpris", {"kind": kind, "row_id": row_id, **data})
 
     async def _broadcast_chrome_media(self, state: "ChromeMediaState") -> None:
         """No debounce: the backend fires only on owner changes and Playing-boundary crossings."""
@@ -1158,16 +1135,7 @@ class Server:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._tasks.spawn(
-            self.events.emit(
-                DiagnosticEvent(
-                    name="auth",
-                    ts=time.time(),
-                    data={"outcome": name, **data},
-                    correlation_id=current_correlation_id(),
-                )
-            )
-        )
+        self._publish("auth", {"outcome": name, **data})
 
     async def _authenticate_ws(self, ws: web.WebSocketResponse) -> p.HelloMessage | None:
         """Require the first frame to be a ``hello`` with the right password;
