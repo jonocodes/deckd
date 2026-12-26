@@ -23,6 +23,8 @@ on:
       - "daemon/deckd/macos_app.py"
       - "daemon/deckd/app_bundle.py"
       - "daemon/deckd/platform_macos.py"
+      - "daemon/deckd/input_macos.py"
+      - "daemon/deckd/macos_permissions.py"
       - "uv.lock"
       - "scripts/sync_python.sh"
   workflow_dispatch:

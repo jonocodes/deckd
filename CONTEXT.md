@@ -105,7 +105,7 @@ _Avoid_: trigger, selector, rule
 ### System boundary
 
 **Platform backend**:
-The OS-specific implementation of focus watching, window listing and raising, and session state (`PlatformBackend` in `daemon/deckd/platform.py`; macOS in `platform_macos.py`). Input injection is separate, in the input sinks (`daemon/deckd/input.py`). New platforms slot in without touching the rest of the daemon.
+The OS-specific implementation of focus watching, window listing and raising, and session state (`PlatformBackend` in `daemon/deckd/platform.py`; one `platform_*.py` per desktop). Input injection is separate, in the input sinks (`daemon/deckd/input.py`, `input_macos.py`). New platforms slot in without touching the rest of the daemon.
 _Avoid_: OS adapter, backend driver
 
 **Client**:

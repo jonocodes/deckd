@@ -18,6 +18,8 @@ on:
       - "tests/conftest.py"
       - "tests/fixtures/**"
       - "tests/test_health_issues.py"
+      - "tests/test_input_macos.py"
+      - "tests/test_macos_permissions.py"
       - "tests/test_macos_signing.py"
       - "tests/test_platform_macos.py"
       - "tests/test_platform_parity.py"
@@ -51,5 +53,5 @@ jobs:
           scripts/sync_python.sh dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
-      - name: "[macOS] platform-parity + macOS backend + health issues + signing"
-        run: pytest -v tests/test_platform_parity.py tests/test_platform_macos.py tests/test_health_issues.py tests/test_macos_signing.py
+      - name: "[macOS] platform-parity + macOS backend, input sinks, permissions + health issues + signing"
+        run: pytest -v tests/test_platform_parity.py tests/test_platform_macos.py tests/test_input_macos.py tests/test_macos_permissions.py tests/test_health_issues.py tests/test_macos_signing.py

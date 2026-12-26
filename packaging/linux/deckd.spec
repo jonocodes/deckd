@@ -45,6 +45,9 @@ a = Analysis(
     hiddenimports=[
         "deckd.linux_app",
         "deckd.open_surface",
+        "deckd.platform_gnome",  # default_backend() imports the backends lazily
+        "deckd.platform_kde",
+        "deckd.platform_x11",
         "deckd._version",  # setuptools-scm, written at install (ADR-0013)
         "evdev",
         "dbus_fast",

@@ -4,7 +4,7 @@ deckd runs one daemon against several desktop platforms, each with a different
 focus/enumeration mechanism and input-injection path. This doc is the single
 reconciled view of **what works where** — the source of truth is the code
 (`PlatformBackend.capabilities()` in `daemon/deckd/platform.py` and the
-injection sinks in `daemon/deckd/input.py` / `daemon/deckd/platform_macos.py`);
+injection sinks in `daemon/deckd/input.py` / `daemon/deckd/input_macos.py`);
 this table exists to make drift between backends visible at a glance.
 
 > Keep this in sync when a backend gains or loses a capability. If a row here
@@ -209,7 +209,8 @@ worst outcome, because the UI then fails silently.
 
 - `docs/TESTING.md` — testing layers and the desktop-integration plan that would
   automate verification of these rows.
-- `daemon/deckd/platform.py` — `capabilities()` and the focus backends.
-- `daemon/deckd/platform_macos.py` — the macOS injection sink and its own
-  capability docstring.
+- `daemon/deckd/platform.py` — `capabilities()` and backend selection; the
+  focus backends are `platform_gnome.py`, `platform_kde.py`, `platform_x11.py`
+  and `platform_macos.py`.
+- `daemon/deckd/input_macos.py` — the macOS injection sinks.
 - [ARCHIVE.md](ARCHIVE.md) — the KDE focus spike: why KDE inverts to a push model.

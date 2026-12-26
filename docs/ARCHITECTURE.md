@@ -27,7 +27,7 @@ graph TB
         DECKS["Deck Store<br/>decks.py"]
         WATCHER["File Watcher<br/>watchfiles (YAML hot-reload)"]
         EVENTS["Event Stream<br/>events.py"]
-        SENSORS["Sensor Polling<br/>platform.py (psutil)"]
+        SENSORS["Sensor Polling<br/>sensors.py (psutil)"]
     end
 
     subgraph "Action Dispatch"
@@ -84,7 +84,7 @@ graph TB
 
     KDE_FOCUS -->|"activeWindow push<br/>via callDBus"| DBUS_SESSION
     GNOME_FOCUS -->|"activeWindow push<br/>via exported interface"| DBUS_SESSION
-    DBUS_SESSION -->|"focus watch<br/>(platform.py)"| WS
+    DBUS_SESSION -->|"focus watch<br/>(platform_gnome.py, platform_kde.py)"| WS
 
     SENSORS -->|"cpu_percent<br/>mem_percent<br/>etc."| METERS
     EVENTS -->|"focus change, deck reload,<br/>action attempt, MPRIS transitions"| WS
@@ -101,7 +101,10 @@ graph TB
 - `actions.py` — what each kind of action does (`ACTION_KINDS`).
 - `decks.py` — the deck schema, loading, and matching a focused app to a deck.
 - `protocol.py` — every wire message.
-- `platform.py` / `platform_macos.py` and `input.py` — the platform backend and the input sinks.
+- `platform.py` — the `PlatformBackend` interface, its types and errors, and `default_backend()`, which picks one backend per desktop: `platform_gnome.py` (the GNOME Shell extension), `platform_kde.py` (the `org.deckd.Focus` service the KWin script pushes into), `platform_x11.py` (`xdotool`) or `platform_macos.py`.
+- `input.py` / `input_macos.py` — the input sinks: `uinput` on Linux, osascript and Quartz on macOS.
+- `macos_permissions.py` — the macOS privacy grants that the focus backend, the input sinks and AppleScript actions share.
+- `sensors.py` — the sensor sources behind meters, and `SensorManager`, which polls them.
 - `mpris.py`, `media.py` — MPRIS players and the VLC media widget; the media pump that feeds them to clients still lives on `Server`.
 - `events.py`, `diagnostics.py` — the diagnostic event stream, metrics, and the `/diag` snapshot.
 - `tasks.py` — fire-and-forget task tracking and the backoff loop the pumps run in.
