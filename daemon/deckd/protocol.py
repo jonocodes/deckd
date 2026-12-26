@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import PASSWORD_HEADER as PASSWORD_HEADER
 from .decks import Icon
 
 
@@ -11,6 +12,10 @@ from .decks import Icon
 WINDOWS_VIEW_ID = "windows"
 MPRIS_VIEW_ID = "mpris"
 EDITOR_VIEW_ID = "editor"
+
+# Private-use close code (mnemonic for HTTP 401). The client keys off it in
+# onclose because a browser may have dropped the rejection frame.
+WS_CLOSE_UNAUTHORIZED = 4401
 
 
 class FocusedAppInfo(BaseModel):

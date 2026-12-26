@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { WS_CLOSE_UNAUTHORIZED } from "./protocol";
 import type { ClientMessage, ServerMessage } from "./protocol";
 
 const PASSWORD_KEY = "deckd.password";
-
-// Must match server.py WS_CLOSE_UNAUTHORIZED.
-const UNAUTHORIZED_CLOSE_CODE = 4401;
 
 export const PING_INTERVAL_MS = 10_000;
 export const PONG_TIMEOUT_MS = 5_000;
@@ -139,7 +137,7 @@ export function useDeckdSocket(
       }
       wsRef.current = ws;
       setStatus("connecting");
-      // A replaced socket's events keep arriving (the daemon's 4401 close trails
+      // A replaced socket's events keep arriving (the daemon's unauthorized close trails
       // its rejection by WS_AUTH_REJECT_GRACE_S) and must not touch the live one's state.
       const superseded = () => stopped || wsRef.current !== ws;
 
@@ -189,7 +187,7 @@ export function useDeckdSocket(
         stopLiveness();
         // Browsers can drop the rejection frame when the daemon closes right
         // after sending it; the close code survives that race.
-        if (ev.code === UNAUTHORIZED_CLOSE_CODE) {
+        if (ev.code === WS_CLOSE_UNAUTHORIZED) {
           unauthorizedRef.current = true;
           setStatus("unauthorized");
           return;

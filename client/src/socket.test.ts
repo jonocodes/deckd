@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WS_CLOSE_UNAUTHORIZED } from "./protocol";
 import { PING_INTERVAL_MS, PONG_TIMEOUT_MS, useDeckdSocket } from "./socket";
 
 class FakeWebSocket {
@@ -154,14 +155,14 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
     expect(onMessage).toHaveBeenLastCalledWith(frame);
   });
 
-  it("a rejected socket's late 4401 close doesn't hijack the connection authenticate() opened", async () => {
+  it("a rejected socket's late unauthorized close doesn't hijack the connection authenticate() opened", async () => {
     const { result, ws: rejected } = await openWith(noop);
     act(() => rejected.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
     expect(result.current.status).toBe("unauthorized");
 
     act(() => result.current.authenticate("hunter2"));
     await waitFor(() => expect(FakeWebSocket.instances.length).toBe(2));
-    act(() => rejected.fail(4401));
+    act(() => rejected.fail(WS_CLOSE_UNAUTHORIZED));
     expect(result.current.status).toBe("connecting");
 
     const current = FakeWebSocket.instances[1];

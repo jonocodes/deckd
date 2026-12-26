@@ -7,9 +7,18 @@
  */
 
 
+export const PASSWORD_HEADER = "X-Deckd-Password";
+/**
+ * ``select_view`` ids; each must equal the id of a shipping deck in ``decks/``.
+ */
 export const WINDOWS_VIEW_ID = "windows";
 export const MPRIS_VIEW_ID = "mpris";
 export const EDITOR_VIEW_ID = "editor";
+/**
+ * Private-use close code (mnemonic for HTTP 401). The client keys off it in
+ * onclose because a browser may have dropped the rejection frame.
+ */
+export const WS_CLOSE_UNAUTHORIZED = 4401;
 /**
  * The daemon's best-known identity of the currently focused application.
  *

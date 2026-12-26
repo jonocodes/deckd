@@ -38,6 +38,8 @@ export {
   WINDOWS_VIEW_ID,
   MPRIS_VIEW_ID,
   EDITOR_VIEW_ID,
+  WS_CLOSE_UNAUTHORIZED,
+  PASSWORD_HEADER,
 } from "./protocol.generated";
 export type {
   FocusedAppInfo,

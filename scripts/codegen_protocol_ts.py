@@ -13,6 +13,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL_PY = REPO_ROOT / "daemon" / "deckd" / "protocol.py"
+PACKAGE_INIT_PY = PROTOCOL_PY.parent / "__init__.py"
 DEFAULT_OUT = REPO_ROOT / "client" / "src" / "protocol.generated.ts"
 
 
@@ -185,8 +186,8 @@ def _emit_class(cls: ast.ClassDef) -> str:
     return "\n".join(out)
 
 
-def _leading_comment(stmt: ast.AnnAssign) -> str | None:
-    """The ``#`` comment block directly above a field annotation (``ast``
+def _leading_comment(stmt: ast.stmt) -> str | None:
+    """The ``#`` comment block directly above a field or constant (``ast``
     drops comments, so this re-reads the source)."""
     lines = _source_lines
     if lines is None:
@@ -213,22 +214,50 @@ def _leading_comment(stmt: ast.AnnAssign) -> str | None:
 _source_lines: list[str] | None = None
 
 
-def _emit_const(stmt: ast.AnnAssign | ast.Assign) -> str | None:
-    if not isinstance(stmt, (ast.AnnAssign, ast.Assign)):
-        return None
+def _const_value(stmt: ast.stmt) -> tuple[str, str | int] | None:
+    """``NAME = <str or int literal>`` as ``(name, value)``."""
     if isinstance(stmt, ast.Assign):
         if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
             return None
         target = stmt.targets[0]
-        value = stmt.value
-    else:
-        if not isinstance(stmt.target, ast.Name):
-            return None
+    elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
         target = stmt.target
-        value = stmt.value
-    if value is None or not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+    else:
         return None
-    return f'export const {target.id} = {json.dumps(value.value)};'
+    value = stmt.value
+    if not isinstance(value, ast.Constant) or isinstance(value.value, bool):
+        return None
+    if not isinstance(value.value, (str, int)):
+        return None
+    return target.id, value.value
+
+
+def _emit_const(stmt: ast.stmt) -> str | None:
+    const = _const_value(stmt)
+    if const is None:
+        return None
+    name, value = const
+    line = f"export const {name} = {json.dumps(value)};"
+    comment = _leading_comment(stmt)
+    return f"{_emit_jsdoc(comment, '')}\n{line}" if comment else line
+
+
+def _emit_package_reexports(stmt: ast.ImportFrom) -> list[str]:
+    """``from . import NAME as NAME`` pulls a constant that lives in the
+    dependency-free package root (so ``deckctl`` can share it without
+    importing pydantic) into the wire contract."""
+    if stmt.level != 1 or stmt.module is not None:
+        return []
+    package_consts = dict(
+        const
+        for const in map(_const_value, ast.parse(PACKAGE_INIT_PY.read_text()).body)
+        if const is not None
+    )
+    return [
+        f"export const {alias.asname or alias.name} = {json.dumps(package_consts[alias.name])};"
+        for alias in stmt.names
+        if alias.name in package_consts
+    ]
 
 
 def _emit_union_alias(stmt: ast.AnnAssign | ast.Assign) -> str | None:
@@ -272,6 +301,9 @@ def generate() -> str:
 
     chunks: list[str] = [HEADER]
     for stmt in _module(tree):
+        if isinstance(stmt, ast.ImportFrom):
+            chunks.extend(_emit_package_reexports(stmt))
+            continue
         if isinstance(stmt, ast.ClassDef):
             chunks.append(_emit_class(stmt))
             chunks.append("")
