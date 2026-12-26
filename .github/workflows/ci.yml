@@ -7,9 +7,12 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  # The `just test-all` ladder, split across three parallel jobs so the run
+  # takes as long as the slowest job rather than the sum. The [n/8] labels
+  # keep each step's place in the recipe, so a failure reproduces locally.
+  python:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7
@@ -19,12 +22,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: client/package-lock.json
 
       - uses: astral-sh/setup-uv@v10.4.2
 
@@ -37,24 +34,36 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       # The repo-policy tests take a second and are the most common failure,
-      # so they run before the minute of installs and pytest. pytest repeats
-      # them, so the ladder below stays a superset.
+      # so they run ahead of the full pytest, which repeats them.
       - name: Repo-policy checks (comments, docs drift, ladder parity, protocol drift)
         run: pytest -q tests/test_comment_policy.py tests/test_docs_drift.py tests/test_ci_ladder_parity.py tests/test_protocol_ts_drift.py
 
-      # `npm ci` so the runner installs the exact lockfile versions.
-      - name: Install client deps
-        run: npm ci
-        working-directory: client
-
-      # Keep these steps in lockstep with `just test-all` (same steps, order
-      # and numbering) so a CI failure reproduces locally; named steps make a
-      # failure point at its subsystem. The macOS / Nix / 3.12 jobs are CI-only.
       - name: "[1/8] pyright daemon (Python typecheck)"
         run: pyright --pythonpath "$(command -v python)" daemon
 
       - name: "[2/8] pytest (Python unit + integration)"
         run: pytest
+
+      - name: "[7/8] smoke (daemon end-to-end via stable fixture #77)"
+        run: python -u scripts/smoke.py
+
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      # `npm ci` so the runner installs the exact lockfile versions.
+      - name: Install client deps
+        run: npm ci
+        working-directory: client
 
       # Pure-node contracts for the GNOME/KWin focus producers, so the wire
       # shape is guarded without a compositor.
@@ -69,6 +78,39 @@ jobs:
 
       - name: "[5/8] vitest unit (client unit tests)"
         run: npm run test:unit
+        working-directory: client
+
+      - name: "[8/8] eslint (client lint)"
+        run: npm run lint
+        working-directory: client
+
+  # Playwright boots the real daemon, so this job needs the Python deps too.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install Python deps (uv.lock)
+        run: |
+          scripts/sync_python.sh dev uinput dbus
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install client deps
+        run: npm ci
         working-directory: client
 
       - uses: actions/cache@v6
@@ -86,13 +128,6 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           npm run test:e2e
-        working-directory: client
-
-      - name: "[7/8] smoke (daemon end-to-end via stable fixture #77)"
-        run: python -u scripts/smoke.py
-
-      - name: "[8/8] eslint (client lint)"
-        run: npm run lint
         working-directory: client
 
   # Mirrors `just nix-check`; see nix/tests/.
@@ -124,7 +159,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
 
-      # Match the main job's extras so optional-backend imports resolve.
+      # Match the python job's extras so optional-backend imports resolve.
       - name: Install Python deps (uv.lock)
         env:
           UV_PYTHON: "3.12"

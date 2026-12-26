@@ -1,6 +1,7 @@
 """`just test-all` is documented as the local reproduction of CI, which holds only
-while ci.yml's `test` job and the recipe match step for step. Only subsystem
-keys are compared, so rewording a label doesn't trip it."""
+while ci.yml's ladder jobs and the recipe match step for step. CI spreads the
+steps across parallel jobs, so they are gathered from every job and ordered by
+number. Only subsystem keys are compared, so rewording a label doesn't trip it."""
 from __future__ import annotations
 
 import re
@@ -38,10 +39,13 @@ class Step(NamedTuple):
 def _ci_steps() -> list[Step]:
     workflow = yaml.safe_load(CI_WORKFLOW.read_text())
     steps = []
-    for step in workflow["jobs"]["test"]["steps"]:
-        match = CI_STEP_RE.match(step.get("name", ""))
-        if match:
-            steps.append(Step(int(match.group(1)), int(match.group(2)), match.group(3)))
+    for job in workflow["jobs"].values():
+        for step in job["steps"]:
+            match = CI_STEP_RE.match(step.get("name", ""))
+            if match:
+                steps.append(
+                    Step(int(match.group(1)), int(match.group(2)), match.group(3))
+                )
     return sorted(steps)
 
 
