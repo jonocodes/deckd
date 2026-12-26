@@ -37,7 +37,7 @@ type Props = {
 };
 
 function useMeasuredSize(): [
-  React.RefObject<HTMLDivElement>,
+  React.RefObject<HTMLDivElement | null>,
   { width: number; height: number },
 ] {
   const ref = useRef<HTMLDivElement>(null);
