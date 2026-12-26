@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRef, useEffect, useRef, useState } from "react";
 import { Tooltip } from "./Tooltip";
@@ -44,7 +44,7 @@ describe("Tooltip", () => {
     fireEvent.pointerEnter(button);
     // The hover delay is 200ms.
     expect(screen.queryByRole("tooltip")).toBeNull();
-    await vi.advanceTimersByTimeAsync(250);
+    await act(() => vi.advanceTimersByTimeAsync(250));
     expect(screen.getByRole("tooltip").textContent).toBe("manual control");
     vi.useRealTimers();
   });
@@ -85,11 +85,11 @@ describe("Tooltip", () => {
     );
     const button = screen.getByRole("button", { name: "settings" });
     fireEvent.focus(button);
-    await vi.advanceTimersByTimeAsync(0);
+    await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole("tooltip").textContent).toBe("settings");
-    await vi.advanceTimersByTimeAsync(3500);
+    await act(() => vi.advanceTimersByTimeAsync(3500));
     expect(screen.queryByRole("tooltip")).not.toBeNull();
-    await vi.advanceTimersByTimeAsync(600);
+    await act(() => vi.advanceTimersByTimeAsync(600));
     expect(screen.queryByRole("tooltip")).toBeNull();
     vi.useRealTimers();
   });
