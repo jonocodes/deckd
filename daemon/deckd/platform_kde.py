@@ -6,7 +6,13 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from .platform import AppInfo, FocusBackendUnavailable, RaiseWindowFailed, WindowInfo
+from .platform import (
+    AppInfo,
+    FocusBackendUnavailable,
+    PlatformBackend,
+    RaiseWindowFailed,
+    WindowInfo,
+)
 from .platform_gnome import (
     GnomeShellFocusBackend,
     _app_info_from_payload,
@@ -176,14 +182,10 @@ class KdeFocusBackend(GnomeShellFocusBackend):
         self._bus: "MessageBus | None" = None
         self._started = False
 
-    def capabilities(self) -> frozenset[str]:
-        # No session pair: org.gnome.ScreenSaver doesn't exist on KDE, and
-        # advertising lock state without an observer could strand the
-        # client in a lock view. Kept in step with docs/PLATFORM-PARITY.md
-        # by tests/test_platform_parity.py.
-        return frozenset(
-            {"watch_active_app", "watch_windows", "raise_window", "raise_app"}
-        )
+    # Not inherited from GNOME: org.gnome.ScreenSaver doesn't exist on KDE,
+    # and lock state without an observer could strand the client in a lock
+    # view.
+    watch_session_state = PlatformBackend.watch_session_state
 
     @property
     def cache(self) -> DeckdFocusCache:

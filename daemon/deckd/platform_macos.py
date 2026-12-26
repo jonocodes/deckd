@@ -81,18 +81,6 @@ class MacFocusBackend(PlatformBackend):
     # health poller asks every few seconds.
     _app_name: str | None = None
 
-    def capabilities(self) -> frozenset[str]:
-        return frozenset(
-            {
-                "watch_active_app",
-                "watch_windows",
-                "raise_window",
-                "session_lock",
-                "session_blank",
-                "raise_app",
-            }
-        )
-
     def health_issues(self) -> list[HealthIssue]:
         """A grant is missing when its proactive check says so or an
         osascript call was refused for it. A held refusal is re-probed each

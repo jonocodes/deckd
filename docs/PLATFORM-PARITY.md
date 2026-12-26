@@ -3,9 +3,11 @@
 deckd runs one daemon against several desktop platforms, each with a different
 focus/enumeration mechanism and input-injection path. This doc is the single
 reconciled view of **what works where** — the source of truth is the code
-(`PlatformBackend.capabilities()` in `daemon/deckd/platform.py` and the
-injection sinks in `daemon/deckd/input.py` / `daemon/deckd/input_macos.py`);
-this table exists to make drift between backends visible at a glance.
+(the capability methods each backend overrides, from which
+`PlatformBackend.capabilities()` in `daemon/deckd/platform.py` derives its
+flags, and the injection sinks in `daemon/deckd/input.py` /
+`daemon/deckd/input_macos.py`); this table exists to make drift between
+backends visible at a glance.
 
 > Keep this in sync when a backend gains or loses a capability. If a row here
 > disagrees with `capabilities()`, the code wins — and that disagreement is a
@@ -131,9 +133,11 @@ the enumeration/raise tests (#129–#131) are GNOME-first.
 **Absence is a designed empty state, not a crash.** A backend that lacks a
 capability never produces the corresponding data, and the client shows an
 "unsupported on this platform" state. The daemon gates each optional surface
-on `capabilities()`, so the honest move for a backend that can't do something
-is to *not advertise it* — advertising a capability that doesn't work is the
-worst outcome, because the UI then fails silently.
+on `capabilities()`, which advertises a flag exactly when the backend overrides
+its method, so the honest move for a backend that can't do something is to
+*not implement it* (or, when it inherits one, to restore the base stub) —
+advertising a capability that doesn't work is the worst outcome, because the
+UI then fails silently.
 
 ## Backend notes
 

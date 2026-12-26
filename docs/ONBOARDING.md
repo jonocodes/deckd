@@ -56,7 +56,7 @@ For each concern exactly one artifact is authoritative; everything else derives 
 | Deck schema | `daemon/deckd/decks.py` (`Deck`, `Widget`, `Action`) | Valid YAML is whatever passes these models |
 | Action dispatch | `daemon/deckd/actions.py` | What happens when a button is pressed |
 | Platform backend interface | `daemon/deckd/platform.py` (`PlatformBackend`) | Backends in `platform_gnome.py`, `platform_kde.py`, `platform_x11.py`, `platform_macos.py`; input sinks in `input.py` / `input_macos.py` |
-| Platform capabilities | `capabilities()` on each backend | `docs/PLATFORM-PARITY.md` mirrors it; `tests/test_platform_parity.py` keeps them in step |
+| Platform capabilities | the capability methods each backend overrides (`CAPABILITY_METHODS` in `daemon/deckd/platform.py`) | `PlatformBackend.capabilities()` derives the flags from them; `docs/PLATFORM-PARITY.md` mirrors it; `tests/test_platform_parity.py` keeps them in step |
 | CLI flags | `daemon/deckd/__main__.py`, `daemon/deckd/cli.py` | `deckd --help`, `deckctl --help` |
 | HTTP routes | `daemon/deckd/server.py` | |
 | Build/test commands | `Justfile` | `just --list` |

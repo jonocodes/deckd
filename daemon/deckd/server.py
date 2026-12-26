@@ -2018,7 +2018,7 @@ class Server:
     async def _dispatch_raise_window(self, msg: "p.RaiseWindowMessage") -> None:
         """Route ``raise_window`` to the backend; every failure becomes a
         ``raise_failed`` event, never a torn-down websocket."""
-        from .platform import RaiseWindowFailed, UnimplementedCapability
+        from .platform import RaiseWindowFailed
 
         backend = self.focus_backend
         if backend is None or "raise_window" not in backend.capabilities():
@@ -2029,8 +2029,6 @@ class Server:
         except RaiseWindowFailed as exc:
             log.info("raise_window declined for %r", exc.window_id)
             await self._emit_raise_failed(msg.window_id, "declined")
-        except UnimplementedCapability:
-            await self._emit_raise_failed(msg.window_id, "unsupported")
         except Exception as exc:
             log.warning("raise_window failed for %r: %s", msg.window_id, exc)
             await self._emit_raise_failed(msg.window_id, "error")
