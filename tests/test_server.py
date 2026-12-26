@@ -376,14 +376,14 @@ async def test_view_pin_press_runs_view_deck_action(srv: ServerHandle) -> None:
 async def test_demo_pin_action_context_names_the_pinned_deck(
     srv: ServerHandle, monkeypatch
 ) -> None:
-    import deckd.server as server_mod
+    import deckd.press as press_mod
 
     seen: list = []
 
     async def fake_run_action(widget, ctx):
         seen.append(ctx.current_app)
 
-    monkeypatch.setattr(server_mod, "run_action", fake_run_action)
+    monkeypatch.setattr(press_mod, "run_action", fake_run_action)
     async with websockets.connect(srv.ws_url) as ws:
         await asyncio.wait_for(ws.recv(), timeout=2)
         await _pin(ws, "firefox")

@@ -36,7 +36,7 @@ async def test_transport_press_never_mutates_the_shared_deck(tmp_path: Path, mon
         seen.append((widget.action.shell, stored.action.shell))
         await release.wait()
 
-    monkeypatch.setattr("deckd.server.run_action", fake_run_action)
+    monkeypatch.setattr("deckd.press.run_action", fake_run_action)
     ts = TestServer(server.app, host="127.0.0.1")
     await ts.start_server()
     try:

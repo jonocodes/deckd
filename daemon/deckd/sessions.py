@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
     from .decks import Deck
     from .focus import FocusState, SessionView
-    from .server import PendingConfirm
 
 # What a send over a socket the client already dropped raises.
 SEND_FAILURES = (ConnectionResetError, RuntimeError, ConnectionError)
@@ -35,8 +34,6 @@ class Session:
         self.events_enabled: list[str] | None = None
         self.events_unsub: Callable[[], None] | None = None
         self.trace_id: str | None = None
-        # Timeouts are cancelled on teardown, so a disconnect mid-confirm drops the action.
-        self.pending_confirms: dict[str, "PendingConfirm"] = {}
         # Deck last rendered (``None`` after an error push); app-state snapshots target it.
         self.deck: "Deck | None" = None
 

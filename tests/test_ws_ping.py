@@ -25,7 +25,7 @@ async def test_ping_gets_pong(srv: ServerHandle) -> None:
 
 
 async def test_ping_is_answered_while_screen_locked(srv: ServerHandle) -> None:
-    srv.server._session_locked = True
+    srv.server.screen.locked = True
     async with websockets.connect(srv.ws_url) as ws:
         await ws.send(json.dumps({"type": "ping"}))
         assert await _until(ws, "pong") == {"type": "pong"}

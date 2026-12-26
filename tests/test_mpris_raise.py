@@ -243,7 +243,7 @@ async def test_websocket_raise_without_a_path_reports_a_media_error(tmp_path: Pa
 async def test_websocket_raise_is_refused_while_locked(tmp_path: Path) -> None:
     focus = _WindowBackend()
     server, mpris = _server(tmp_path, focus_backend=focus, windows=[_window("w1", "vlc")])
-    server._session_locked = True
+    server.screen.locked = True
     ts = TestServer(server.app, host="127.0.0.1")
     await ts.start_server()
     try:
@@ -263,7 +263,7 @@ async def test_websocket_raise_is_refused_while_locked(tmp_path: Path) -> None:
 async def test_other_mpris_commands_are_not_lock_gated(tmp_path: Path) -> None:
     """Only the raise needs the desktop."""
     server, mpris = _server(tmp_path)
-    server._session_locked = True
+    server.screen.locked = True
     ts = TestServer(server.app, host="127.0.0.1")
     await ts.start_server()
     try:
@@ -337,7 +337,7 @@ async def test_rest_raise(tmp_path: Path) -> None:
 async def test_rest_raise_is_refused_while_locked(tmp_path: Path) -> None:
     focus = _WindowBackend()
     server, _ = _server(tmp_path, focus_backend=focus, windows=[_window("w1", "vlc")])
-    server._session_locked = True
+    server.screen.locked = True
     ts = TestServer(server.app, host="127.0.0.1")
     await ts.start_server()
     try:

@@ -5,11 +5,10 @@ import contextlib
 import errno
 import hmac
 import logging
-import secrets
 import socket
 import sys
 import time
-from dataclasses import dataclass, field, replace as dataclass_replace
+from dataclasses import replace as dataclass_replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Sequence
 
@@ -20,7 +19,7 @@ from pydantic import TypeAdapter, ValidationError
 from . import __version__
 from . import protocol as p
 from .a11y import AppStateWatcher, FaceState, ToggleSource, deck_has_controls
-from .actions import ActionContext, MacroOutcome, action_label, execute as run_action
+from .actions import ActionContext
 from .input import (
     PermissionDenied,
     ScrollController,
@@ -56,10 +55,10 @@ from .mpris_art import resolve_mpris_art_async
 from .player_raise import RaisePlan, plan_player_raise
 from .origin import is_same_origin, normalize_allowed_origins, parse_origin
 from .sessions import Session, SessionHub, viewing
+from .press import PressPipeline, ScreenState, find_widget
 from .tasks import TaskSet
 from .desktop_icons import CONTENT_TYPES as DESKTOP_ICON_CONTENT_TYPES, AppIconIndex, default_icon_index
 from .diagnostics import (
-    ActionRecord,
     MprisEventRecord,
     Metrics,
     MprisEvents,
@@ -93,9 +92,6 @@ from . import PASSWORD_HEADER
 log = logging.getLogger("deckd.server")
 
 WS_AUTH_TIMEOUT_S = 10.0
-
-# The client mirrors this window so its confirm modal auto-dismisses in lockstep.
-CONFIRM_TIMEOUT_S = 30.0
 
 # Private-use close code (mnemonic for HTTP 401). The client keys off it in
 # onclose because a browser may have dropped the rejection frame.
@@ -232,22 +228,6 @@ def _match_resolved(binds: list["ResolvedBind"], host: str) -> "ResolvedBind":
     return binds[0]
 
 
-@dataclass
-class PendingConfirm:
-    """A withheld ``confirm: true`` press awaiting the client's verdict.
-
-    Keyed by ``confirm_id``, not widget id, so overlapping presses of one widget stay distinct.
-    """
-
-    confirm_id: str
-    widget_id: str
-    widget: "Widget"
-    ctx: "ActionContext"
-    primitive: str
-    command_text: str | None
-    timeout_task: asyncio.Task[None]
-
-
 class Server:
     def __init__(
         self,
@@ -370,11 +350,17 @@ class Server:
         self._health_task: asyncio.Task[None] | None = None
         self._health_issues: list[p.HealthIssue] = []
         self._tasks = TaskSet(log)
-        # Start on "nothing wrong", which is also what a backend without lock
-        # detection reports forever.
-        self._session_locked = False
-        self._session_blanked = False
-        self._allow_while_locked = allow_while_locked
+        self.screen = ScreenState(allow_while_locked=allow_while_locked)
+        self.presses = PressPipeline(
+            screen=self.screen,
+            focus=self.focus,
+            metrics=self.metrics,
+            recent_actions=self.recent_actions,
+            action_context=self._action_context,
+            face=self._face_widget,
+            publish=self._publish,
+            on_permission_denied=self._refresh_health,
+        )
         # Last pushed windows snapshot, to skip identical pushes on idle poll ticks.
         self._last_running_windows: list["WindowInfo"] | None = None
         # ``_subscribed_sources`` mirrors the refcounts we hold so subscribe and
@@ -385,6 +371,27 @@ class Server:
         # ``UinputSink`` is private, so duck-type on its device attribute.
         self.metrics.uinput_available = (
             1 if (key_sink is not None and hasattr(key_sink, "_device")) else 0
+        )
+
+    def _action_context(self, deck_id: str) -> ActionContext:
+        return ActionContext(
+            current_app=deck_id,
+            key_sink=self.key_sink,
+            dbus_bus_factory=self.dbus_bus_factory,
+            focus_backend=self.focus_backend,
+        )
+
+    def _publish(self, name: str, data: dict[str, object]) -> None:
+        """Fire a diagnostic event without waiting on its subscribers."""
+        self._tasks.spawn(
+            self.events.emit(
+                DiagnosticEvent(
+                    name=name,
+                    ts=time.time(),
+                    data=data,
+                    correlation_id=current_correlation_id(),
+                )
+            )
         )
 
     @property
@@ -641,10 +648,8 @@ class Server:
 
     async def _on_session_state(self, state: "SessionState") -> None:
         locked, blanked = state.locked, state.blanked
-        if locked == self._session_locked and blanked == self._session_blanked:
+        if not self.screen.update(locked, blanked):
             return
-        self._session_locked = locked
-        self._session_blanked = blanked
         log.info("session state: locked=%s blanked=%s", locked, blanked)
         try:
             await self.events.emit(
@@ -669,14 +674,6 @@ class Server:
             and {"session_lock", "session_blank"} & self.focus_backend.capabilities()
         )
 
-    def _lock_gate_active(self) -> bool:
-        """True when presses that target the focused window must refuse.
-
-        Only ``locked`` gates: a blanked-but-unlocked screen must still take the
-        first press so it wakes.
-        """
-        return self._session_locked and not self._allow_while_locked
-
     async def _send_media_error(
         self,
         session: Session,
@@ -700,67 +697,6 @@ class Server:
         except (ConnectionResetError, RuntimeError, ConnectionError):
             pass
 
-    async def _refuse_locked(self, session: Session, what: str, primitive: str) -> None:
-        """Record a lock refusal and reply with an error frame, for a client
-        that missed the state transition."""
-        self._record_lock_refusal(what, primitive)
-        try:
-            await session.send(p.ErrorMessage(type="error", reason="screen_locked"))
-        except (ConnectionResetError, RuntimeError, ConnectionError):
-            pass
-
-    def _record_lock_refusal(self, what: str, primitive: str) -> None:
-        """Ring-buffer + metric half of :meth:`_refuse_locked`, shared with HTTP."""
-        log.info("[gate] refusing %r %s; session locked", what, primitive)
-        self.metrics.record_action(primitive, "lock_dropped")
-        self.recent_actions.add(
-            ActionRecord(
-                ts=time.time(),
-                deck_id=self.focus.app_id,
-                widget_id=str(what)[:64],
-                primitive=primitive,
-                outcome="lock_dropped",
-                command_text=None,
-                error="session locked",
-            )
-        )
-
-    async def _report_permission_denied(
-        self,
-        session: Session,
-        exc: PermissionDenied,
-        *,
-        primitive: str,
-        widget_id: str | None,
-        command_text: str | None = None,
-    ) -> None:
-        """Record an OS-refused action, toast this session, and re-poll health
-        so the banner with the fix steps arrives with the toast."""
-        log.info("[%s] refused by the OS: %s", primitive, exc.issue_id)
-        self.metrics.record_action(primitive, "permission_denied")
-        self.recent_actions.add(
-            ActionRecord(
-                ts=time.time(),
-                deck_id=session.app_id,
-                widget_id=(widget_id or primitive)[:64],
-                primitive=primitive,
-                outcome="permission_denied",
-                command_text=command_text,
-                error=exc.message,
-            )
-        )
-        self._refresh_health()
-        with contextlib.suppress(ConnectionResetError, RuntimeError, ConnectionError):
-            await session.send(
-                p.ActionErrorMessage(
-                    type="action_error",
-                    id=widget_id,
-                    reason="permission_denied",
-                    issue_id=exc.issue_id,
-                    message=exc.message,
-                )
-            )
-
     async def push_session_state_snapshot(self, session: Session) -> None:
         """Replay session state to a new client.
 
@@ -773,8 +709,8 @@ class Server:
         await session.send(
             p.StateMessage(
                 type="state",
-                locked=self._session_locked,
-                blanked=self._session_blanked,
+                locked=self.screen.locked,
+                blanked=self.screen.blanked,
             )
         )
 
@@ -1680,8 +1616,8 @@ class Server:
 
     async def _mpris_raise_response(self, row_id: str) -> web.Response:
         """The ``raise`` command: 423 while locked, 409 when nothing can raise the player."""
-        if self._lock_gate_active():
-            self._record_lock_refusal(f"mpris.{row_id}", "raise")
+        if self.screen.gate_active:
+            self.presses.record_lock_refusal(f"mpris.{row_id}", "raise")
             return web.json_response({"ok": False, "error": "screen locked"}, status=423)
         try:
             via = await self._raise_mpris_row(row_id)
@@ -1895,37 +1831,10 @@ class Server:
                     {"ok": False, "error": f"unknown key: {', '.join(unknown)}", "unknown_keys": unknown},
                     status=400,
                 )
-        if self._lock_gate_active():
+        if self.screen.gate_active:
             return web.json_response({"ok": False, "error": "the desktop is locked"}, status=423)
-        widget = Widget(id="editor:try", kind="button", action=action)
-        primitive, command_text = action_label(action)
-        ctx = ActionContext(
-            current_app=self.focus.app_id,
-            key_sink=self.key_sink,
-            dbus_bus_factory=self.dbus_bus_factory,
-            focus_backend=self.focus_backend,
-        )
-        try:
-            await run_action(widget, ctx)
-        except PermissionDenied as exc:
-            outcome, error, status = "permission_denied", exc.message, 403
-        except Exception as exc:  # noqa: BLE001
-            log.warning("try action failed: %s", exc)
-            outcome, error, status = "error", str(exc) or type(exc).__name__, 500
-        else:
-            outcome, error, status = "ok", None, 200
-        self.metrics.record_action(primitive, outcome)
-        self.recent_actions.add(
-            ActionRecord(
-                ts=time.time(),
-                deck_id=self.focus.app_id,
-                widget_id="editor:try",
-                primitive=primitive,
-                outcome=outcome,
-                command_text=command_text,
-                error=error,
-            )
-        )
+        outcome, error = await self.presses.try_action(action)
+        status = {"ok": 200, "permission_denied": 403}.get(outcome, 500)
         if error is not None:
             return web.json_response({"ok": False, "error": error}, status=status)
         return web.json_response({"ok": True})
@@ -2102,10 +2011,7 @@ class Server:
             self.sessions.discard(session)
             self.sync_app_state_watch()
             self._sync_sensor_subscriptions()
-            # Cancel pending confirm timeouts; the withheld actions are dropped.
-            for pending in list(session.pending_confirms.values()):
-                pending.timeout_task.cancel()
-            session.pending_confirms.clear()
+            self.presses.forget(session)
             log.info("client disconnected (%d remaining)", len(self.sessions))
 
     async def _handle_frame(self, session: Session, raw: str) -> None:
@@ -2148,25 +2054,23 @@ class Server:
                 await self.push_deck(session)
             return
         if isinstance(msg, p.JogMessage):
-            if self._lock_gate_active():
+            if self.screen.gate_active:
                 return  # high-frequency scroll: drop, don't flood error frames
             self.scroll.jog(msg.id, msg.delta)
             return
         if isinstance(msg, p.JogEndMessage):
-            if self._lock_gate_active():
+            if self.screen.gate_active:
                 return
             self.scroll.jog_end(msg.id, msg.velocity)
             return
         if isinstance(msg, p.PadMessage):
-            if self._lock_gate_active():
-                await self._refuse_locked(session, "pad", "pad")
+            if await self.presses.refuse_if_locked(session, "pad", "pad"):
                 return
             if self.key_sink is not None:
                 self.key_sink.emit_pointer(msg.dx, msg.dy)
             return
         if isinstance(msg, p.PadTapMessage):
-            if self._lock_gate_active():
-                await self._refuse_locked(session, "pad_tap", "pad_tap")
+            if await self.presses.refuse_if_locked(session, "pad_tap", "pad_tap"):
                 return
             if self.key_sink is not None:
                 button = "right" if msg.fingers == 2 else "left"
@@ -2174,20 +2078,18 @@ class Server:
                 self.key_sink.emit_click(button, False)
             return
         if isinstance(msg, p.PadDragMessage):
-            if self._lock_gate_active():
-                await self._refuse_locked(session, "pad_drag", "pad_drag")
+            if await self.presses.refuse_if_locked(session, "pad_drag", "pad_drag"):
                 return
             if self.key_sink is not None:
                 self.key_sink.emit_click("left", msg.state == "start")
             return
         if isinstance(msg, p.TypeMessage):
             tmsg = msg
-            if self._injection_blocked(tmsg.text):
+            if self.presses.injection_blocked(tmsg.text):
                 return
             # uinput is a kernel-level device the lock screen can't tell from a
             # real keyboard, so injected text would land on the unlock prompt.
-            if self._lock_gate_active():
-                await self._refuse_locked(session, tmsg.text, "type")
+            if await self.presses.refuse_if_locked(session, tmsg.text, "type"):
                 return
             if self.key_sink is not None:
                 try:
@@ -2195,22 +2097,21 @@ class Server:
                         self.key_sink.emit_key(combo)
                 except PermissionDenied as exc:
                     # No command_text: typed text stays out of the ring.
-                    await self._report_permission_denied(
+                    await self.presses.report_permission_denied(
                         session, exc, primitive="type", widget_id=None
                     )
             return
         if isinstance(msg, p.KeyMessage):
             kmsg = msg
-            if self._injection_blocked(kmsg.combo):
+            if self.presses.injection_blocked(kmsg.combo):
                 return
-            if self._lock_gate_active():
-                await self._refuse_locked(session, kmsg.combo, "key")
+            if await self.presses.refuse_if_locked(session, kmsg.combo, "key"):
                 return
             if self.key_sink is not None:
                 try:
                     self.key_sink.emit_key(parse_key_combo(kmsg.combo))
                 except PermissionDenied as exc:
-                    await self._report_permission_denied(
+                    await self.presses.report_permission_denied(
                         session, exc, primitive="key", widget_id=None,
                         command_text=kmsg.combo,
                     )
@@ -2221,9 +2122,10 @@ class Server:
                 if self.mpris is None:
                     return
                 row_id = media_command.id.removeprefix("mpris.")
-                if media_command.command == "raise" and self._lock_gate_active():
-                    # The lock screen won't hand focus over, so refuse explicitly.
-                    await self._refuse_locked(session, media_command.id, "raise")
+                # The lock screen won't hand focus over, so refuse explicitly.
+                if media_command.command == "raise" and await self.presses.refuse_if_locked(
+                    session, media_command.id, "raise"
+                ):
                     return
                 try:
                     if media_command.command == "raise":
@@ -2254,7 +2156,7 @@ class Server:
                 # Only an MPRIS row has a player window to raise.
                 log.debug("ignoring raise for non-MPRIS id %r", media_command.id)
                 return
-            widget = self._find_widget(session.current_deck, media_command.id)
+            widget = find_widget(session.current_deck, media_command.id)
             if widget is None or self.media is None or widget.media_http is None:
                 return
             config = widget.media_http
@@ -2290,9 +2192,8 @@ class Server:
             await self.push_deck(session)
             return
         if isinstance(msg, p.RaiseWindowMessage):
-            if self._lock_gate_active():
+            if await self.presses.refuse_if_locked(session, msg.window_id, "raise"):
                 # Raising needs focus the lock screen won't grant.
-                await self._refuse_locked(session, msg.window_id, "raise")
                 return
             await self._dispatch_raise_window(msg)
             return
@@ -2311,9 +2212,9 @@ class Server:
             session.events_enabled = None
             return
         if isinstance(msg, p.ConfirmResponseMessage):
-            await self._handle_confirm_response(session, msg)
+            await self.presses.respond(session, msg)
             return
-        await self._dispatch_press(session, msg)
+        await self.presses.press(session, msg)
 
     async def _dispatch_raise_window(self, msg: "p.RaiseWindowMessage") -> None:
         """Route ``raise_window`` to the backend; every failure becomes a
@@ -2344,281 +2245,6 @@ class Server:
                 correlation_id=current_correlation_id(),
             )
         )
-
-    def _injection_blocked(self, what: str) -> bool:
-        if not self.focus.deckd_window_focused:
-            return False
-        log.info("[guard] dropping %r; deckd window focused", what)
-        # Lets diagnostics tell a guard-suppressed press from one that ran.
-        self.metrics.record_action("press", "guard_dropped")
-        self.recent_actions.add(
-            ActionRecord(
-                ts=time.time(),
-                deck_id=self.focus.app_id,
-                widget_id=str(what)[:64],
-                primitive="press",
-                outcome="guard_dropped",
-                command_text=None,
-                error=None,
-            )
-        )
-        return True
-
-    async def _dispatch_press(self, session: Session, press: p.PressMessage) -> None:
-        # ``shell:``/``url:`` would bypass the lock screen and ``key:``/``type:``
-        # would land on the unlock prompt. The client mirrors this policy; the
-        # gate catches one that missed the transition.
-        if self._lock_gate_active():
-            await self._refuse_locked(session, press.id, "press")
-            return
-        # Resolve against the deck this client renders: a pinned session
-        # (``?deck=`` or a chrome view) shows a deck other than the focus one.
-        deck = session.current_deck
-        deck_id = session.app_id
-        widget = self._find_widget(deck, press.id)
-        action_widget_id = press.id
-        if widget is None and ":" in press.id:
-            base_id, control = press.id.rsplit(":", 1)
-            widget = self._find_widget(deck, base_id)
-            if widget is not None and control in {"previous", "next", "volume_up", "volume_down"}:
-                action_widget_id = control
-        if widget is None:
-            log.warning("press for unknown widget id=%s", press.id)
-            self.metrics.record_action("press", "no_widget")
-            self.recent_actions.add(
-                ActionRecord(
-                    ts=time.time(),
-                    deck_id=deck_id,
-                    widget_id=press.id,
-                    primitive="press",
-                    outcome="no_widget",
-                    command_text=None,
-                    error="unknown widget id",
-                )
-            )
-            return
-        ctx = ActionContext(
-            current_app=deck_id,
-            key_sink=self.key_sink,
-            dbus_bus_factory=self.dbus_bus_factory,
-            focus_backend=self.focus_backend,
-        )
-        if action_widget_id in {"previous", "next", "volume_up", "volume_down"}:
-            # Transport sub-actions are never confirm-gated: a confirm on
-            # "next track" is absurd.
-            action = getattr(widget, f"{action_widget_id}_action")
-            if action is None:
-                self.metrics.record_action("press", "skipped")
-                return
-            # A copy: the deck is shared by every session and served by ``GET /decks``.
-            try:
-                await run_action(widget.model_copy(update={"action": action}), ctx)
-            except PermissionDenied as exc:
-                primitive, command_text = action_label(action)
-                await self._report_permission_denied(
-                    session, exc, primitive=primitive, widget_id=press.id,
-                    command_text=command_text,
-                )
-            return
-        # A ``confirm: true`` press is withheld before running and before any
-        # bookkeeping: the ring buffer and ``action`` event describe real runs.
-        widget = self._face_widget(widget, deck.id)
-        if widget.confirm:
-            await self._begin_confirm(session, widget, ctx)
-            return
-        await self._run_confirmed_action(session, widget, ctx)
-
-    async def _begin_confirm(
-        self, session: Session, widget: "Widget", ctx: ActionContext
-    ) -> None:
-        """Send a confirm request and arm its timeout.
-
-        A second press of the same widget supersedes the first.
-        """
-        confirm_id = secrets.token_urlsafe(12)
-        primitive, command_text = action_label(widget.action, widget.macro)
-        # The superseded token's late response becomes an unknown-id no-op.
-        for old in [
-            p for p in session.pending_confirms.values() if p.widget_id == widget.id
-        ]:
-            old.timeout_task.cancel()
-            session.pending_confirms.pop(old.confirm_id, None)
-        timeout_task = asyncio.create_task(
-            self._confirm_timeout(session, confirm_id, widget.id)
-        )
-        pending = PendingConfirm(
-            confirm_id=confirm_id,
-            widget_id=widget.id,
-            widget=widget,
-            ctx=ctx,
-            primitive=primitive,
-            command_text=command_text,
-            timeout_task=timeout_task,
-        )
-        session.pending_confirms[confirm_id] = pending
-        self._emit_confirm_event(pending, "requested")
-        # Best-effort: a dropped session's pending task is cancelled on disconnect.
-        with contextlib.suppress(ConnectionResetError, RuntimeError, ConnectionError):
-            await session.send(
-                p.ConfirmRequestMessage(
-                    type="confirm_request",
-                    confirm_id=confirm_id,
-                    widget_id=widget.id,
-                )
-            )
-
-    async def _confirm_timeout(
-        self, session: Session, confirm_id: str, widget_id: str
-    ) -> None:
-        """Drop the pending confirm after ``CONFIRM_TIMEOUT_S``; the action never runs."""
-        try:
-            await asyncio.sleep(CONFIRM_TIMEOUT_S)
-        except asyncio.CancelledError:
-            return
-        pending = session.pending_confirms.pop(confirm_id, None)
-        if pending is None:
-            return
-        self._record_confirm_outcome(pending, "expired")
-
-    async def _handle_confirm_response(
-        self, session: Session, response: p.ConfirmResponseMessage
-    ) -> None:
-        """Run or cancel the pending action; unknown, expired or superseded tokens never run."""
-        pending = session.pending_confirms.pop(response.confirm_id, None)
-        if pending is None:
-            log.debug("confirm_response for unknown id=%s; dropping", response.confirm_id)
-            return
-        pending.timeout_task.cancel()
-        if response.decision == "confirm":
-            # The screen may have locked while the prompt was up.
-            if self._lock_gate_active():
-                self._emit_confirm_event(pending, "lock_dropped")
-                await self._refuse_locked(session, pending.widget_id, pending.primitive)
-                return
-            # Emit the verdict first so watchers see it before the ``action`` event.
-            self._emit_confirm_event(pending, "confirmed")
-            await self._run_confirmed_action(
-                session, pending.widget, pending.ctx, confirm_id=pending.confirm_id
-            )
-            return
-        # decision == "cancel"
-        self._record_confirm_outcome(pending, "cancelled")
-
-    def _record_confirm_outcome(self, pending: PendingConfirm, outcome: str) -> None:
-        """Ring + event bookkeeping for verdicts where the action never ran."""
-        assert outcome in {"cancelled", "expired"}
-        self.recent_actions.add(
-            ActionRecord(
-                ts=time.time(),
-                deck_id=pending.ctx.current_app,
-                widget_id=pending.widget_id,
-                primitive=pending.primitive,
-                outcome=outcome,
-                command_text=pending.command_text,
-                error=None,
-            )
-        )
-        self._emit_confirm_event(pending, outcome)
-
-    def _emit_confirm_event(self, pending: PendingConfirm, outcome: str) -> None:
-        """One ``confirm`` event per lifecycle point, joined by ``confirm_id``."""
-        self._tasks.spawn(
-            self.events.emit(
-                DiagnosticEvent(
-                    name="confirm",
-                    ts=time.time(),
-                    data={
-                        "outcome": outcome,
-                        "widget_id": pending.widget_id,
-                        "deck_id": pending.ctx.current_app,
-                        "confirm_id": pending.confirm_id,
-                    },
-                    correlation_id=current_correlation_id(),
-                )
-            )
-        )
-
-    async def _run_confirmed_action(
-        self,
-        session: Session,
-        widget: "Widget",
-        ctx: ActionContext,
-        *,
-        confirm_id: str | None = None,
-    ) -> None:
-        """Record, emit the ``action`` event, run, and forward any macro result."""
-        action = widget.action
-        macro = widget.macro
-        primitive, command_text = action_label(action, macro)
-        self.metrics.record_action(primitive, "ok")
-        self.recent_actions.add(
-            ActionRecord(
-                ts=time.time(),
-                deck_id=ctx.current_app,
-                widget_id=widget.id,
-                primitive=primitive,
-                outcome="ok",
-                command_text=command_text,
-                error=None,
-            )
-        )
-        action_event_data: dict[str, object] = {
-            "widget_id": widget.id,
-            "deck_id": ctx.current_app,
-            "primitive": primitive,
-        }
-        if confirm_id is not None:
-            action_event_data["confirm_id"] = confirm_id
-        self._tasks.spawn(
-            self.events.emit(
-                DiagnosticEvent(
-                    name="action",
-                    ts=time.time(),
-                    data=action_event_data,
-                    correlation_id=current_correlation_id(),
-                )
-            )
-        )
-        try:
-            outcome = await run_action(widget, ctx)
-        except PermissionDenied as exc:
-            await self._report_permission_denied(
-                session, exc, primitive=primitive, widget_id=widget.id,
-                command_text=command_text,
-            )
-            return
-        if isinstance(outcome, MacroOutcome) and outcome.outcome != "ok":
-            self.metrics.record_action(primitive, outcome.outcome)
-            self.recent_actions.add(
-                ActionRecord(
-                    ts=time.time(),
-                    deck_id=ctx.current_app,
-                    widget_id=widget.id,
-                    primitive=primitive,
-                    outcome=outcome.outcome,
-                    command_text=command_text,
-                    error=outcome.error,
-                )
-            )
-        if outcome is not None:
-            result_msg = p.MacroResultMessage(
-                type="macro_result",
-                id=widget.id,
-                outcome=outcome.outcome,
-                failed_step=outcome.failed_step,
-                error=outcome.error,
-            )
-            with contextlib.suppress(ConnectionResetError, RuntimeError, ConnectionError):
-                await session.send(result_msg)
-
-    @staticmethod
-    def _find_widget(deck: Deck, widget_id: str) -> Widget | None:
-        """Callers serving a client pass ``session.current_deck``, which a pin
-        may make differ from the focus-driven deck."""
-        for w in deck.widgets:
-            if w.id == widget_id:
-                return w
-        return None
 
     async def start(self) -> None:
         from .bind import ResolvedBind, resolve_bind

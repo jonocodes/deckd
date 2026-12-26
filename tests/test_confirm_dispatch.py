@@ -56,7 +56,7 @@ async def _boot(monkeypatch, tmp_path: Path, *, decks_yaml: str = CONFIRM_DECK):
     monkeypatch.setattr(actions_mod, "_run_shell", fake_shell)
     monkeypatch.setattr(actions_mod, "run_terminal", fake_terminal)
     # Shorten the confirm timeout so tests don't sleep 30s.
-    monkeypatch.setattr("deckd.server.CONFIRM_TIMEOUT_S", CONFIRM_TIMEOUT_S)
+    monkeypatch.setattr("deckd.press.CONFIRM_TIMEOUT_S", CONFIRM_TIMEOUT_S)
 
     (tmp_path / "default.yaml").write_text(decks_yaml)
     server, _scroll, _key, _dbus = make_test_server(decks_dir=tmp_path)
@@ -396,7 +396,7 @@ async def test_non_confirm_button_unaffected(monkeypatch, tmp_path: Path) -> Non
 
     monkeypatch.setattr(actions_mod, "_run_shell", fake_shell)
     monkeypatch.setattr(actions_mod, "run_terminal", lambda t: None)
-    monkeypatch.setattr("deckd.server.CONFIRM_TIMEOUT_S", CONFIRM_TIMEOUT_S)
+    monkeypatch.setattr("deckd.press.CONFIRM_TIMEOUT_S", CONFIRM_TIMEOUT_S)
 
     (tmp_path / "default.yaml").write_text("""
 match:
@@ -432,7 +432,7 @@ async def test_confirm_after_screen_locks_is_refused(monkeypatch, tmp_path: Path
             await _enable_events(ws)
             await ws.send(json.dumps({"type": "press", "id": "rm-all"}))
             req = await _read_until(ws, lambda m: bool(_confirm_request_for(m, "rm-all")))
-            server._session_locked = True
+            server.screen.locked = True
             await ws.send(json.dumps(
                 {"type": "confirm_response", "confirm_id": req["confirm_id"], "decision": "confirm"}
             ))
@@ -456,13 +456,13 @@ async def test_confirm_after_screen_locks_is_refused(monkeypatch, tmp_path: Path
 
 async def test_confirm_with_allow_while_locked_still_runs(monkeypatch, tmp_path: Path) -> None:
     ts, server, called = await _boot(monkeypatch, tmp_path)
-    server._allow_while_locked = True
+    server.screen.allow_while_locked = True
     try:
         async with websockets.connect(f"ws://127.0.0.1:{ts.port}/ws") as ws:
             await asyncio.wait_for(ws.recv(), timeout=2)
             await ws.send(json.dumps({"type": "press", "id": "rm-all"}))
             req = await _read_until(ws, lambda m: bool(_confirm_request_for(m, "rm-all")))
-            server._session_locked = True
+            server.screen.locked = True
             await ws.send(json.dumps(
                 {"type": "confirm_response", "confirm_id": req["confirm_id"], "decision": "confirm"}
             ))
