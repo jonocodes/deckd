@@ -14,12 +14,8 @@ import pytest
 from conftest import requires_dbus
 from private_dbus import private_bus, requires_dbus_daemon
 
-from deckd.platform import (
-    AppInfo,
-    GnomeShellFocusBackend,
-    RaiseWindowFailed,
-    SessionState,
-)
+from deckd.platform import AppInfo, RaiseWindowFailed, SessionState
+from deckd.platform_gnome import GnomeShellFocusBackend
 
 pytestmark = [requires_dbus, requires_dbus_daemon]
 

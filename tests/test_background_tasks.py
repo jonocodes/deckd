@@ -15,7 +15,7 @@ from conftest import DECKS_DIR, make_test_server
 from deckd.events import DiagnosticEvent, EventBus
 from deckd.media import MediaState
 from deckd.mpris import FakeMprisBackend
-from deckd.platform import SensorManager, SensorReading, SensorSource
+from deckd.sensors import SensorManager, SensorReading, SensorSource
 from deckd.tasks import TaskSet
 
 log = logging.getLogger("test.tasks")

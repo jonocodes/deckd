@@ -85,7 +85,8 @@ if TYPE_CHECKING:
 
     from .bind import ResolvedBind
     from .input import KeySink
-    from .platform import AppInfo, PlatformBackend, SensorManager, SessionState, WindowInfo
+    from .platform import AppInfo, PlatformBackend, SessionState, WindowInfo
+    from .sensors import SensorManager
 
 from . import PASSWORD_HEADER
 

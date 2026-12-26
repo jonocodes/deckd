@@ -155,10 +155,10 @@ def _us_keymap() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _no_host_tcc(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep results independent of the developer's real TCC grants and of earlier tests' refusals."""
-    import deckd.platform_macos as mac
+    import deckd.macos_permissions as tcc
 
-    monkeypatch.setattr(mac, "_automation_permission", lambda: None)
-    monkeypatch.setattr(mac, "PERMISSIONS", mac.PermissionLedger())
+    monkeypatch.setattr(tcc, "_automation_permission", lambda: None)
+    monkeypatch.setattr(tcc, "PERMISSIONS", tcc.PermissionLedger())
 
 
 @pytest.fixture

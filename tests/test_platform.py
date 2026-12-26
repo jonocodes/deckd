@@ -1,4 +1,4 @@
-"""The X11 backend is faked at ``deckd.platform._run`` rather than at
+"""The X11 backend is faked at ``deckd.platform_x11._run`` rather than at
 ``subprocess``. The GNOME backend's bus behaviour is in
 ``test_platform_gnome_bus.py``."""
 from __future__ import annotations
@@ -10,14 +10,15 @@ from pathlib import Path
 import pytest
 
 from deckd import platform as plat
+from deckd import platform_gnome, platform_x11
 from deckd.platform import (
     AppInfo,
     FocusBackendUnavailable,
-    GnomeShellFocusBackend,
     UnimplementedCapability,
     WindowInfo,
-    X11FocusBackend,
 )
+from deckd.platform_gnome import GnomeShellFocusBackend
+from deckd.platform_x11 import X11FocusBackend
 
 
 def _reset_module_env(monkeypatch) -> None:
@@ -84,7 +85,7 @@ async def test_x11_backend_happy_path(monkeypatch) -> None:
             return "YouTube — Mozilla Firefox\n"
         raise RuntimeError(f"unexpected xdotool subcommand: {sub}")
 
-    monkeypatch.setattr(plat, "_run", fake_run)
+    monkeypatch.setattr(platform_x11, "_run", fake_run)
 
     app = await X11FocusBackend().get_active_app()
     assert app == AppInfo(
@@ -112,7 +113,7 @@ async def test_x11_backend_strips_whitespace_and_empties(monkeypatch) -> None:
             return "  Terminal — bash  \n"
         raise AssertionError(sub)
 
-    monkeypatch.setattr(plat, "_run", fake_run)
+    monkeypatch.setattr(platform_x11, "_run", fake_run)
 
     app = await X11FocusBackend().get_active_app()
     assert app.wm_class is None
@@ -125,7 +126,7 @@ async def test_x11_backend_missing_xdotool_raises_focus_unavailable(monkeypatch)
     async def fake_run(*args: str) -> str:
         raise FileNotFoundError(2, "No such file or directory", "xdotool")
 
-    monkeypatch.setattr(plat, "_run", fake_run)
+    monkeypatch.setattr(platform_x11, "_run", fake_run)
 
     with pytest.raises(FocusBackendUnavailable) as excinfo:
         await X11FocusBackend().get_active_app()
@@ -139,7 +140,7 @@ async def test_x11_backend_xdotool_failure_raises_focus_unavailable(monkeypatch)
     async def fake_run(*args: str) -> str:
         raise RuntimeError("xdotool getactivewindow failed: Can't open display")
 
-    monkeypatch.setattr(plat, "_run", fake_run)
+    monkeypatch.setattr(platform_x11, "_run", fake_run)
 
     with pytest.raises(FocusBackendUnavailable) as excinfo:
         await X11FocusBackend().get_active_app()
@@ -319,7 +320,7 @@ def test_window_info_is_frozen_and_carries_seven_keys() -> None:
 
 
 def test_window_info_from_payload_full_shape() -> None:
-    info = plat._window_info_from_payload(
+    info = platform_gnome._window_info_from_payload(
         {
             "window_id": "42",
             "wm_class": "firefox",
@@ -351,13 +352,13 @@ def test_focus_wire_fixture_parses_into_both_domain_models() -> None:
         (Path(__file__).parent / "fixtures" / "focus-wire.schema.json").read_text()
     )
     _assert_focus_wire_schema(fixture, schema)
-    assert plat._app_info_from_payload(fixture["active_window"]) == AppInfo(
+    assert platform_gnome._app_info_from_payload(fixture["active_window"]) == AppInfo(
         app_id="org.mozilla.firefox",
         wm_class="firefox",
         title="YouTube - Mozilla Firefox",
         pid=4242,
     )
-    assert plat._window_info_from_payload(fixture["window"]) == WindowInfo(
+    assert platform_gnome._window_info_from_payload(fixture["window"]) == WindowInfo(
         window_id="42",
         wm_class="firefox",
         app_name="Firefox",
@@ -395,7 +396,7 @@ def _assert_focus_wire_schema(value: dict, schema: dict) -> None:
 
 def test_window_info_from_payload_handles_missing_keys() -> None:
     """An extension revision that drops a field mustn't crash an older daemon."""
-    info = plat._window_info_from_payload({})
+    info = platform_gnome._window_info_from_payload({})
     assert info.window_id == ""
     assert info.wm_class is None
     assert info.app_name is None
@@ -408,12 +409,12 @@ def test_window_info_from_payload_handles_missing_keys() -> None:
 
 def test_window_info_from_payload_coerces_window_id_to_str() -> None:
     """The extension stringifies ``Meta.Window.get_id()``, but a backend that forgets mustn't crash."""
-    info = plat._window_info_from_payload({"window_id": 42})
+    info = platform_gnome._window_info_from_payload({"window_id": 42})
     assert info.window_id == "42"
 
 
 def test_window_info_from_payload_non_int_workspace_is_none() -> None:
-    info = plat._window_info_from_payload({"workspace": "primary"})
+    info = platform_gnome._window_info_from_payload({"workspace": "primary"})
     assert info.workspace is None
 
 
@@ -445,7 +446,7 @@ def test_window_info_from_payload_drops_an_unknown_pid() -> None:
     """Mutter answers ``get_pid()`` with -1 / 0 for an unknown process; an old extension sends none.
     A bogus pid would let a now-playing row match the wrong window."""
     base = {"window_id": "1", "wm_class": "vlc", "minimized": False}
-    assert plat._window_info_from_payload({**base, "pid": -1}).pid is None
-    assert plat._window_info_from_payload({**base, "pid": 0}).pid is None
-    assert plat._window_info_from_payload(base).pid is None
-    assert plat._window_info_from_payload({**base, "pid": 31337}).pid == 31337
+    assert platform_gnome._window_info_from_payload({**base, "pid": -1}).pid is None
+    assert platform_gnome._window_info_from_payload({**base, "pid": 0}).pid is None
+    assert platform_gnome._window_info_from_payload(base).pid is None
+    assert platform_gnome._window_info_from_payload({**base, "pid": 31337}).pid == 31337

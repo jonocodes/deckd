@@ -8,12 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from deckd.platform import (
-    GnomeShellFocusBackend,
-    KdeFocusBackend,
-    X11FocusBackend,
-)
+from deckd.platform_gnome import GnomeShellFocusBackend
+from deckd.platform_kde import KdeFocusBackend
 from deckd.platform_macos import MacFocusBackend
+from deckd.platform_x11 import X11FocusBackend
 
 _DOC = Path(__file__).resolve().parents[1] / "docs" / "PLATFORM-PARITY.md"
 

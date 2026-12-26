@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from deckd.platform import (
+from deckd.sensors import (
     PsutilCpuPercentSensorSource,
     PsutilDiskPercentSensorSource,
     PsutilMemoryPercentSensorSource,
@@ -159,7 +159,7 @@ def test_psutil_sources_have_one_second_poll_interval() -> None:
 
 
 def test_default_sensor_manager_registers_psutil_sources() -> None:
-    from deckd.platform import default_sensor_manager
+    from deckd.sensors import default_sensor_manager
 
     mgr = default_sensor_manager()
     assert "cpu_percent" in mgr.sources
@@ -171,7 +171,7 @@ def test_default_sensor_manager_registers_psutil_sources() -> None:
 def test_default_sensor_manager_contains_no_legacy_temperature_sources() -> None:
     # Apple Silicon exposes no unprivileged CPU temperature, so the defaults
     # stick to metrics psutil reads identically on every platform.
-    from deckd.platform import default_sensor_manager
+    from deckd.sensors import default_sensor_manager
 
     mgr = default_sensor_manager()
     assert "cpu_temp" not in mgr.sources

@@ -8,12 +8,8 @@ from types import SimpleNamespace
 import pytest
 from aiohttp.test_utils import TestServer
 
-from deckd.platform import (
-    GnomeShellFocusBackend,
-    PlatformBackend,
-    SessionState,
-    UnimplementedCapability,
-)
+from deckd.platform import PlatformBackend, SessionState, UnimplementedCapability
+from deckd.platform_gnome import GnomeShellFocusBackend
 
 from conftest import DECKS_DIR, make_test_server
 

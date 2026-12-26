@@ -30,7 +30,7 @@ from deckd.macos_app import (
     resource_root,
     seed_decks,
 )
-from deckd.platform_macos import _ax_trusted, request_accessibility
+from deckd.macos_permissions import _ax_trusted, request_accessibility
 
 log = logging.getLogger("deckd.menubar")
 
