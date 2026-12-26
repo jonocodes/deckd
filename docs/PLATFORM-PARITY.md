@@ -66,6 +66,19 @@ one of three evidence levels:
 - **unverified** — implemented, typechecked, unit-tested; nobody has watched
   it on hardware.
 
+**macOS, hand-tested 2026-12-26 (macOS 26.6.2, Apple Silicon; `deckd.app`
+built and signed locally from `690fa89` with the project certificate, phone
+browser over the LAN):**
+
+| row | evidence | note |
+|---|---|---|
+| Grants survive an upgrade | human-observed | installed over a signed 20261119.0 that had Accessibility granted; without re-granting, the trackpad and focus-following decks worked straight away |
+| `text:` on non-US input sources (#337) | human-observed | `héllo 🎉 @` typed exactly into TextEdit on both the US and German input sources ([#340](https://github.com/jonocodes/deckd/issues/340)) |
+| Combos on non-US input sources | human-observed | `primary+z` undid in TextEdit on US and German; `primary+t` opened a browser tab (Cmd) |
+| Manual control (phone keyboard) | human-observed | `@`, accented letters and capitals typed correctly on both input sources, at least as fast as before |
+| Editor "Try it" (#218) | human-observed | ran the unsaved action and showed "Sent to the focused window"; `ctrl+mute` was flagged inline with Try it disabled; key autocomplete usable in iOS Safari; with the Mac locked it reported locked and sent nothing ([#214](https://github.com/jonocodes/deckd/issues/214)) |
+| Missing Accessibility | human-observed | with the grant switched off, a button press toasted the missing permission instead of failing silently, and Try it showed the permission error; switching it back on restored typing |
+
 **macOS, hand-tested 2026-12-22 (macOS 26.6.2, Apple Silicon; unlocked,
 source daemon with Accessibility and Automation granted, phone over the LAN):**
 
