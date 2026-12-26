@@ -119,7 +119,7 @@ Prose documentation describes intent, vocabulary, and decisions. It does not dup
 - **Flag names and defaults** — see `daemon/deckd/__main__.py` for argparse definitions; the running daemon is self-documenting via `--help`.
 - **Wire message shapes** — see `daemon/deckd/protocol.py` for the executable Pydantic models (`ServerMessage`, `ClientMessage`, and all their variants).
 - **Deck field validation** — see `daemon/deckd/decks.py` for the Pydantic models (`Deck`, `Widget`, `Action`). Valid YAML is whatever passes `Deck.model_validate()`.
-- **Action dispatch behavior** — see `daemon/deckd/actions.py`; the primitives are the fields of `Action` in `decks.py`.
+- **Action dispatch behavior** — see `ACTION_KINDS` in `daemon/deckd/actions.py`, which buttons and macro steps both run through.
 
 Where a doc does name a code fact (a metric, an endpoint, a `just` recipe, an env var), `tests/test_docs_drift.py` fails once the code stops having it.
 
