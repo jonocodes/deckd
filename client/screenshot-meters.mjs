@@ -1,7 +1,7 @@
 import { chromium } from "playwright-core";
+import { findChromiumExe } from "./e2e/find-chromium.mjs";
 
-const chromePath = "/nix/store/6qv40p5vmxqg9yr55qm2hibrxny7i553-playwright-chromium/chrome-linux64/chrome";
-const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+const browser = await chromium.launch({ executablePath: findChromiumExe(), headless: true });
 const ctx = await browser.newContext({
   viewport: { width: 480, height: 320 },
   deviceScaleFactor: 2,

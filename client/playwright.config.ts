@@ -14,6 +14,8 @@ const e2ePort = Number(process.env.DECKD_E2E_PORT ?? 8975);
 
 export default defineConfig({
   testDir: "./e2e",
+  // e2e/*.test.ts are Vitest unit tests for the e2e tooling.
+  testMatch: "**/*.spec.ts",
   fullyParallel: false,
   workers: 1,
   reporter: [["list"]],

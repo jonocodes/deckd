@@ -29,6 +29,13 @@ Bottom to top, fast to slow. Full commands live in the
 > deck. `DECKD_FAKE_INPUT=1` and `--no-focus` make the suite
 > platform-independent on both counts.
 
+**Which Chromium e2e drives.** CI and a plain checkout use Playwright's
+managed browser (`npx playwright install chromium`). On NixOS that binary
+can't run, so `client/e2e/find-chromium.mjs` picks a nix store
+`playwright-chromium` instead: the copy closest to the version the pinned
+Playwright expects, with a warning when none is on that Chromium branch.
+`CHROMIUM_PATH` forces a specific binary.
+
 **The pattern to notice:** everything is verified right up to the OS boundary,
 and nothing across it. Two boundaries are never exercised for real:
 
