@@ -37,6 +37,7 @@ export function usePlaygroundDaemon(
     authenticate: noop,
     deauthenticate: noop,
     hasPassword: false,
+    passwordRejected: false,
     attempt: 0,
     lastError: "",
     cancelled: false,

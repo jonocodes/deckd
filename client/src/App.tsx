@@ -195,6 +195,7 @@ export function App() {
     authenticate,
     deauthenticate,
     hasPassword,
+    passwordRejected,
     attempt,
     lastError,
     cancelled,
@@ -234,8 +235,6 @@ export function App() {
     (confirmId: string) => onConfirmResponse(confirmId, "cancel"),
     [onConfirmResponse],
   );
-  // Once we've submitted a password, the gate reappearing means it was rejected.
-  const [attemptedAuth, setAttemptedAuth] = useState(false);
   const scroll = useScrollSettings();
   const trackpad = useTrackpadSettings();
   const wakeLock = useWakeLockSetting();
@@ -534,11 +533,8 @@ export function App() {
       <>
         <span role="status" className="sr-only">{liveText}</span>
         <PasswordGate
-          retry={attemptedAuth}
-          onSubmit={(password) => {
-            setAttemptedAuth(true);
-            authenticate(password);
-          }}
+          retry={passwordRejected}
+          onSubmit={authenticate}
         />
       </>
     );
@@ -673,7 +669,6 @@ export function App() {
               onLabelScaleChange={labelScale.setScale}
               canDeauthenticate={hasPassword}
               onDeauthenticate={() => {
-                setAttemptedAuth(false);
                 navigate("deck");
                 deauthenticate();
               }}

@@ -60,6 +60,8 @@ export function useDeckdSocket(
   const [hasPassword, setHasPassword] = useState(() => !!passwordRef.current);
   // Stops the reconnect loop hammering the daemon with bad credentials.
   const unauthorizedRef = useRef(false);
+  // Whether the last rejection refused a password, as opposed to a bare hello.
+  const [passwordRejected, setPasswordRejected] = useState(false);
   const [gen, setGen] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [lastError, setLastError] = useState("");
@@ -172,6 +174,7 @@ export function useDeckdSocket(
           const msg = JSON.parse(ev.data) as ServerMessage;
           if (msg.type === "error" && msg.reason === "unauthorized") {
             unauthorizedRef.current = true;
+            setPasswordRejected(!!passwordRef.current);
             setStatus("unauthorized");
             ws.close();
             return;
@@ -189,6 +192,7 @@ export function useDeckdSocket(
         // after sending it; the close code survives that race.
         if (ev.code === WS_CLOSE_UNAUTHORIZED) {
           unauthorizedRef.current = true;
+          setPasswordRejected(!!passwordRef.current);
           setStatus("unauthorized");
           return;
         }
@@ -246,6 +250,7 @@ export function useDeckdSocket(
     storePassword(password);
     setHasPassword(!!password);
     unauthorizedRef.current = false;
+    setPasswordRejected(false);
     restartConnection();
   }, [restartConnection]);
 
@@ -255,6 +260,7 @@ export function useDeckdSocket(
     storePassword("");
     setHasPassword(false);
     unauthorizedRef.current = false;
+    setPasswordRejected(false);
     restartConnection();
   }, [restartConnection]);
 
@@ -280,6 +286,7 @@ export function useDeckdSocket(
     authenticate,
     deauthenticate,
     hasPassword,
+    passwordRejected,
     attempt,
     lastError,
     cancelled,

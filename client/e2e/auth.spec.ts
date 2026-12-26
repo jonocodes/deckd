@@ -101,7 +101,7 @@ test.describe("password auth against a daemon with auth on", () => {
   test("a stale stored password lands on the gate, not a reconnect loop", async ({ page }) => {
     await page.addInitScript(() => window.localStorage.setItem("deckd.password", "stale"));
     await page.goto(`${baseURL}/index.html`);
-    await expect(page.getByLabel("Password")).toBeVisible();
+    await expect(page.getByText("Incorrect password. Try again.")).toBeVisible();
     await expect(page.locator(".conn-overlay")).toHaveCount(0);
     await expect(page.locator(".grid")).toHaveCount(0);
   });

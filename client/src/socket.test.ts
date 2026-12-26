@@ -132,6 +132,29 @@ describe("useDeckdSocket — reconnect feedback (issue #64)", () => {
     expect(onMessage).not.toHaveBeenCalled();
   });
 
+  it("a refused bare hello is not a rejected password", async () => {
+    const { result, ws } = await openWith(noop);
+    act(() => ws.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
+    expect(result.current.status).toBe("unauthorized");
+    expect(result.current.passwordRejected).toBe(false);
+  });
+
+  it("flags a rejected password only once the daemon refuses that attempt", async () => {
+    const { result, ws: bare } = await openWith(noop);
+    act(() => bare.onmessage?.({ data: JSON.stringify({ type: "error", reason: "unauthorized" }) }));
+
+    for (const [i, password] of ["wrong", "also-wrong"].entries()) {
+      act(() => result.current.authenticate(password));
+      expect(result.current.passwordRejected).toBe(false);
+      await waitFor(() => expect(FakeWebSocket.instances.length).toBe(i + 2));
+      const attempt = FakeWebSocket.instances[i + 1];
+      act(() => attempt.open());
+      act(() => attempt.fail(WS_CLOSE_UNAUTHORIZED));
+      expect(result.current.status).toBe("unauthorized");
+      expect(result.current.passwordRejected).toBe(true);
+    }
+  });
+
   it("a new onMessage identity neither reconnects nor loses frames", async () => {
     const first = vi.fn();
     const { rerender, ws } = await openWith(first);
