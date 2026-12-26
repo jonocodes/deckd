@@ -2286,7 +2286,10 @@ img[data-icon-source="desktop"] {
 }
 
 .nowplaying-xart[data-wide] {
-  width: 100%;
+  /* Keep the 34vh art cap, and reserve room for the header, metadata,
+     scrubber and transport inside the chrome-excluded player. On very
+     short surfaces keep a small thumbnail and let the player scroll. */
+  width: min(100%, calc(max(64px, min(34vh, 100cqh - 260px)) * var(--art-ratio)));
 }
 
 .nowplaying-xart .nowplaying-art-img {

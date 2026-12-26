@@ -87,3 +87,19 @@ for (const fixture of [
     if (fixture.width) expect(artBox!.width).toBeCloseTo(controlsBox!.width, 0);
   });
 }
+
+for (const [width, height] of [[500, 450], [560, 560]]) {
+  test(`${width}×${height} Firefox: wide art keeps the single-column transport in view`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const player = await openPlayer(page, { app: "Firefox", width: 320, height: 180 });
+    const art = player.locator(".nowplaying-xart");
+    const controls = player.locator(".nowplaying-xcontrols");
+    await expect(art).toHaveAttribute("data-wide", "");
+    const [artBox, controlsBox] = await Promise.all([art.boundingBox(), controls.boundingBox()]);
+    expect(artBox!.y + artBox!.height).toBeLessThan(controlsBox!.y);
+    expect(artBox!.width / artBox!.height).toBeCloseTo(16 / 9, 2);
+    for (const label of ["Pause", "Back 10 seconds", "Forward 10 seconds"]) {
+      await expect(player.getByRole("button", { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+  });
+}
