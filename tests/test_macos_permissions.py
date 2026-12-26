@@ -2,7 +2,9 @@
 the Automation and the Accessibility grant."""
 from __future__ import annotations
 
+import re
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -29,8 +31,8 @@ STDERR_1002 = (
 def _isolated(monkeypatch):
     """Trusted for Accessibility and named like the packaged app. (conftest
     already stubs the Automation probe and gives each test a fresh ledger.)"""
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: True)
-    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "deckd.app")
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: True)
+    monkeypatch.setattr(tcc, "responsible_app_name", lambda: "deckd.app")
 
 
 @pytest.mark.parametrize(
@@ -123,13 +125,13 @@ def test_automation_status_mapping(status: int, expected: bool | None) -> None:
 def test_automation_probe_runs_on_macos(monkeypatch) -> None:
     """The real ctypes call answers without prompting or raising."""
     monkeypatch.undo()  # drop the autouse stub for this one
-    assert tcc._automation_permission() in (True, False, None)
+    assert tcc.automation_permission() in (True, False, None)
 
 
 def test_automation_probe_is_unknown_off_macos(monkeypatch) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(sys, "platform", "linux")
-    assert tcc._automation_permission() is None
+    assert tcc.automation_permission() is None
 
 
 def _ids(backend: mac.MacFocusBackend) -> list[str]:
@@ -137,7 +139,7 @@ def _ids(backend: mac.MacFocusBackend) -> list[str]:
 
 
 def test_proactive_automation_denial_raises_the_issue(monkeypatch) -> None:
-    monkeypatch.setattr(tcc, "_automation_permission", lambda: False)
+    monkeypatch.setattr(tcc, "automation_permission", lambda: False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
 
     issues = mac.MacFocusBackend().health_issues()
@@ -154,8 +156,8 @@ def test_proactive_automation_denial_raises_the_issue(monkeypatch) -> None:
 
 
 def test_automation_issue_from_a_checkout_offers_no_tccutil(monkeypatch) -> None:
-    monkeypatch.setattr(tcc, "_automation_permission", lambda: False)
-    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "iTerm.app")
+    monkeypatch.setattr(tcc, "automation_permission", lambda: False)
+    monkeypatch.setattr(tcc, "responsible_app_name", lambda: "iTerm.app")
     monkeypatch.delattr(sys, "frozen", raising=False)
 
     (issue,) = mac.MacFocusBackend().health_issues()
@@ -166,13 +168,13 @@ def test_automation_issue_from_a_checkout_offers_no_tccutil(monkeypatch) -> None
 
 @pytest.mark.parametrize("answer", [True, None])
 def test_no_automation_issue_when_granted_or_unknown(monkeypatch, answer) -> None:
-    monkeypatch.setattr(tcc, "_automation_permission", lambda: answer)
+    monkeypatch.setattr(tcc, "automation_permission", lambda: answer)
     assert _ids(mac.MacFocusBackend()) == []
 
 
 def test_both_grants_missing_lists_both(monkeypatch) -> None:
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
-    monkeypatch.setattr(tcc, "_automation_permission", lambda: False)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "automation_permission", lambda: False)
     assert _ids(mac.MacFocusBackend()) == [ACCESSIBILITY, AUTOMATION]
 
 
@@ -211,7 +213,7 @@ def test_no_probe_while_nothing_is_held() -> None:
 
 
 def test_reactive_accessibility_is_not_listed_twice(monkeypatch) -> None:
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: False)
     ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1002, keystroke=True)
     backend = mac.MacFocusBackend(ledger=ledger, keystroke_probe=lambda: (1, STDERR_1002))
@@ -361,7 +363,7 @@ def test_packaged_accessibility_fix_points_at_the_menu_item(monkeypatch) -> None
     user to the menu item, not to the + button."""
     from deckd.macos_app import GRANT_ACCESSIBILITY_TITLE
 
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
 
     (issue,) = mac.MacFocusBackend().health_issues()
@@ -374,7 +376,7 @@ def test_checkout_accessibility_fix_has_no_menu_item(monkeypatch) -> None:
     """A checkout's grant belongs to the terminal: there's no deckd menu."""
     from deckd.macos_app import GRANT_ACCESSIBILITY_TITLE
 
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: False)
     monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(tcc, "_terminal_name", lambda: "iTerm.app")
 
@@ -389,3 +391,22 @@ def test_terminal_name_names_the_enclosing_app_bundle(monkeypatch) -> None:
         tcc.sys, "executable", "/Applications/deckd.app/Contents/MacOS/deckd"
     )
     assert tcc._terminal_name() == "deckd.app"
+
+
+_REPO = Path(__file__).resolve().parents[1]
+_PRIVATE_USE = re.compile(
+    r"\btcc\._[a-z]|macos_permissions import [^\n]*(?<![A-Za-z0-9])_[a-z]"
+)
+
+
+def test_other_modules_use_only_the_public_interface() -> None:
+    sources = [*(_REPO / "daemon" / "deckd").glob("*.py"), *(_REPO / "packaging").rglob("*.py")]
+    offenders = [
+        f"{path.relative_to(_REPO)}: {match.group(0)}"
+        for path in sources
+        if path.name != "macos_permissions.py"
+        for match in _PRIVATE_USE.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+    for name in tcc.__all__:
+        assert not name.startswith("_") and hasattr(tcc, name)

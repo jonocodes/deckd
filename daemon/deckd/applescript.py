@@ -60,7 +60,7 @@ def _permission_refusal(script: str, stderr: str) -> PermissionDenied | None:
     issue = tcc.classify_osascript_error(stderr)
     if issue is None:
         return None
-    app = tcc._responsible_app_name()
+    app = tcc.responsible_app_name()
     if issue == tcc.ACCESSIBILITY_MISSING:
         tcc.PERMISSIONS.record_failure(stderr)
         return PermissionDenied(

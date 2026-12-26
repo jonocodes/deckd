@@ -173,7 +173,7 @@ def test_ax_trust_warning_names_the_silent_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An untrusted process tree drops every Quartz event silently."""
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: False)
     with caplog.at_level(logging.WARNING, logger="deckd.input_macos"):
         MacKeySink._check_ax_trust()
 
@@ -185,7 +185,7 @@ def test_ax_trust_warning_silent_when_trusted_or_unknown(
     trusted, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """``None`` means "can't tell" (no PyObjC / not macOS), so a Linux checkout stays quiet."""
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: trusted)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: trusted)
     with caplog.at_level(logging.WARNING, logger="deckd.input_macos"):
         MacKeySink._check_ax_trust()
 
@@ -212,7 +212,7 @@ class _FakeKeyboardQuartz:
 
 
 def _typing_sink(monkeypatch: pytest.MonkeyPatch, *, trusted: bool | None = True):
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: trusted)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: trusted)
     sink = MacKeySink.__new__(MacKeySink)
     quartz = _FakeKeyboardQuartz()
     sink._Q, sink._has_quartz = quartz, True

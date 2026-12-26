@@ -109,7 +109,7 @@ class MacKeySink(KeySink):
                 "(install the macos extra: just setup-macos)"
             )
         else:
-            tcc._log_input_monitoring_hint("[mac key]")
+            tcc.log_input_monitoring_hint("[mac key]")
         self._dragging_left = False
         self._check_system_events()
         self._check_ax_trust()
@@ -119,7 +119,7 @@ class MacKeySink(KeySink):
         the client's banner come before the first press, not after it.
         macOS 14+ may deny keystrokes even for an app listed as granted
         (a re-add often fixes it)."""
-        returncode, stderr = tcc._probe_keystroke()
+        returncode, stderr = tcc.probe_keystroke()
         issue = self._ledger.observe(returncode, stderr, keystroke=True)
         if returncode == 0:
             return
@@ -131,14 +131,14 @@ class MacKeySink(KeySink):
             "  If already listed, remove it, re-add it, then restart the app.",
             reason,
             grant,
-            tcc._responsible_app_name(),
+            tcc.responsible_app_name(),
         )
 
     @staticmethod
     def _check_ax_trust() -> None:
         """Without Accessibility, keys and focus can still work while every
         Quartz event is dropped with no error, so say so at startup."""
-        if tcc._ax_trusted() is not False:
+        if tcc.ax_trusted() is not False:
             return
         log.warning(
             "[mac key] Accessibility is not granted to %s — Quartz pointer / "
@@ -146,7 +146,7 @@ class MacKeySink(KeySink):
             "raise_window will fail (kAXErrorAPIDisabled).\n"
             "  Grant it in System Settings > Privacy & Security > "
             "Accessibility, then restart that app.",
-            tcc._responsible_app_name(),
+            tcc.responsible_app_name(),
         )
 
     def emit_key(self, keycodes: list[int]) -> None:
@@ -165,7 +165,7 @@ class MacKeySink(KeySink):
         if issue is not None:
             # Raise so the client gets a toast instead of the press vanishing.
             log.warning("[mac key] osascript refused (%s): %s", issue, err.strip())
-            raise PermissionDenied(issue, tcc._blocked_message(issue))
+            raise PermissionDenied(issue, tcc.blocked_message(issue))
         if err:
             log.warning("[mac key] osascript stderr: %s", err.strip())
         else:
@@ -179,9 +179,9 @@ class MacKeySink(KeySink):
             for combo in text_to_combos(text):
                 self.emit_key(combo)
             return
-        if tcc._ax_trusted() is False:
+        if tcc.ax_trusted() is False:
             raise PermissionDenied(
-                tcc.ACCESSIBILITY_MISSING, tcc._blocked_message(tcc.ACCESSIBILITY_MISSING)
+                tcc.ACCESSIBILITY_MISSING, tcc.blocked_message(tcc.ACCESSIBILITY_MISSING)
             )
         for ch in text:
             if not ch.isprintable():
@@ -268,7 +268,7 @@ class MacScrollSink(ScrollSink):
         self._Quartz, self._available = _load_quartz()
         if self._available:
             log.info("[mac scroll] Quartz loaded; wheel events will be injected")
-            tcc._log_input_monitoring_hint("[mac scroll]")
+            tcc.log_input_monitoring_hint("[mac scroll]")
         else:
             log.warning(
                 "[mac scroll] PyObjC Quartz not available; "

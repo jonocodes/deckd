@@ -61,7 +61,7 @@ class MacFocusBackend(PlatformBackend):
         keystroke_probe: Callable[[], tuple[int, str]] | None = None,
     ) -> None:
         self._ledger = ledger if ledger is not None else tcc.PERMISSIONS
-        self._keystroke_probe = keystroke_probe or tcc._probe_keystroke
+        self._keystroke_probe = keystroke_probe or tcc.probe_keystroke
 
     async def get_active_app(self) -> AppInfo:
         try:
@@ -77,7 +77,7 @@ class MacFocusBackend(PlatformBackend):
             title=title.strip() or None,
         )
 
-    # Resolved once: ``_terminal_name`` shells out to ``ps`` and the
+    # Resolved once: ``responsible_app_name`` shells out to ``ps`` and the
     # health poller asks every few seconds.
     _app_name: str | None = None
 
@@ -101,18 +101,18 @@ class MacFocusBackend(PlatformBackend):
             returncode, stderr = self._keystroke_probe()
             self._ledger.observe(returncode, stderr, keystroke=True)
         held = self._ledger.denied()
-        accessibility = tcc.ACCESSIBILITY_MISSING in held or tcc._ax_trusted() is False
-        automation = tcc.AUTOMATION_MISSING in held or tcc._automation_permission() is False
+        accessibility = tcc.ACCESSIBILITY_MISSING in held or tcc.ax_trusted() is False
+        automation = tcc.AUTOMATION_MISSING in held or tcc.automation_permission() is False
         if not (accessibility or automation):
             return []
         if self._app_name is None:
-            self._app_name = tcc._responsible_app_name()
+            self._app_name = tcc.responsible_app_name()
         bundle_id = BUNDLE_ID if getattr(sys, "frozen", False) else None
         issues: list[HealthIssue] = []
         if accessibility:
-            issues.append(tcc._accessibility_missing_issue(self._app_name, bundle_id))
+            issues.append(tcc.accessibility_missing_issue(self._app_name, bundle_id))
         if automation:
-            issues.append(tcc._automation_missing_issue(self._app_name, bundle_id))
+            issues.append(tcc.automation_missing_issue(self._app_name, bundle_id))
         return issues
 
     async def watch_windows(

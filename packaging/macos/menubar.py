@@ -30,7 +30,7 @@ from deckd.macos_app import (
     resource_root,
     seed_decks,
 )
-from deckd.macos_permissions import _ax_trusted, request_accessibility
+from deckd.macos_permissions import ax_trusted, request_accessibility
 
 log = logging.getLogger("deckd.menubar")
 
@@ -152,7 +152,7 @@ def main() -> None:
         # disappears once Accessibility is on (no restart needed).
         def menuNeedsUpdate_(self, _menu):
             if self._grant_item is not None:
-                self._grant_item.setHidden_(_ax_trusted() is not False)
+                self._grant_item.setHidden_(ax_trusted() is not False)
 
         def toggleLan_(self, sender):
             sender.setState_(1 if self._lan.toggle() else 0)
@@ -208,7 +208,7 @@ def main() -> None:
     menu.setDelegate_(target)
     # Only shown while Accessibility is missing (menuNeedsUpdate_).
     grant_item = add_item(menu, target, GRANT_ACCESSIBILITY_TITLE, "grantAccessibility:")
-    grant_item.setHidden_(_ax_trusted() is not False)
+    grant_item.setHidden_(ax_trusted() is not False)
     target._grant_item = grant_item
     add_item(menu, target, "Open deckd surface", "openSurface:")
     add_item(menu, target, "Open decks folder", "openDecks:")

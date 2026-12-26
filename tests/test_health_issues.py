@@ -37,7 +37,7 @@ def test_mac_backend_reports_missing_accessibility(monkeypatch) -> None:
     import deckd.macos_permissions as tcc
     import deckd.platform_macos as mac
 
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)  # the packaged app
 
     issues = mac.MacFocusBackend().health_issues()
@@ -63,7 +63,7 @@ def test_mac_backend_from_a_checkout_names_the_terminal(monkeypatch) -> None:
     import deckd.macos_permissions as tcc
     import deckd.platform_macos as mac
 
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: False)
     monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(tcc, "_terminal_name", lambda: "iTerm.app")
 
@@ -81,7 +81,7 @@ def test_input_monitoring_hint_names_the_bundle_when_frozen(monkeypatch, caplog)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(tcc, "_terminal_name", lambda: "/sbin/launchd")
     with caplog.at_level(logging.INFO, logger="deckd.macos_permissions"):
-        tcc._log_input_monitoring_hint("[mac scroll]")
+        tcc.log_input_monitoring_hint("[mac scroll]")
     assert "deckd.app" in caplog.text
     assert "/sbin/launchd" not in caplog.text
 
@@ -92,7 +92,7 @@ def test_mac_backend_quiet_when_trusted_or_unknown(monkeypatch, trusted) -> None
     import deckd.macos_permissions as tcc
     import deckd.platform_macos as mac
 
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: trusted)
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: trusted)
     assert mac.MacFocusBackend().health_issues() == []
 
 
@@ -103,8 +103,8 @@ def test_mac_backend_rechecks_trust_on_every_call(monkeypatch) -> None:
     import deckd.platform_macos as mac
 
     trusted = {"value": False}
-    monkeypatch.setattr(tcc, "_ax_trusted", lambda: trusted["value"])
-    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "deckd.app")
+    monkeypatch.setattr(tcc, "ax_trusted", lambda: trusted["value"])
+    monkeypatch.setattr(tcc, "responsible_app_name", lambda: "deckd.app")
     backend = mac.MacFocusBackend()
 
     assert backend.health_issues()
@@ -116,7 +116,7 @@ def test_responsible_app_is_the_bundle_when_frozen(monkeypatch) -> None:
     import deckd.macos_permissions as tcc
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert tcc._responsible_app_name() == "deckd.app"
+    assert tcc.responsible_app_name() == "deckd.app"
 
 
 def test_responsible_app_is_the_terminal_from_a_checkout(monkeypatch) -> None:
@@ -124,7 +124,7 @@ def test_responsible_app_is_the_terminal_from_a_checkout(monkeypatch) -> None:
 
     monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(tcc, "_terminal_name", lambda: "iTerm.app")
-    assert tcc._responsible_app_name() == "iTerm.app"
+    assert tcc.responsible_app_name() == "iTerm.app"
 
 
 def test_health_message_wire_shape() -> None:
