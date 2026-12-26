@@ -4,11 +4,10 @@
  * the rule in the stylesheet: below 430px a badge that has an icon collapses
  * to the icon (the name goes sr-only) instead of truncating to "Y…".
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { appStylesheet } from "./app-stylesheet";
 
-const css = readFileSync(resolve(__dirname, "style.css"), "utf8");
+const css = appStylesheet();
 
 describe("app badge on a narrow bottom bar", () => {
   it("collapses an icon badge to its icon inside the 430px container query", () => {

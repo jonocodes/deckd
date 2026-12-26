@@ -1,0 +1,275 @@
+/* ---------------------------------------------------------------------
+   Deck editor chrome view.
+
+   Three-pane layout: palette · canvas · properties. The header bar
+   sits above the panes and holds the exit button, deck picker, and
+   save button. The panes fill the remaining space in a flex row.
+   --------------------------------------------------------------------- */
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #12161b;
+}
+
+.editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid #21262d;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.editor-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-exit-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: #8b949e;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 120ms;
+}
+.editor-exit-btn:hover,
+.editor-exit-btn:focus-visible {
+  background: #21262d;
+  color: #e6e9ef;
+}
+
+.editor-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #e6e9ef;
+}
+
+.editor-picker {
+  position: relative;
+}
+
+.editor-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #161b21;
+  border: 1px solid #30363d;
+  color: #c9d1d9;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 120ms;
+}
+.editor-picker-trigger:hover,
+.editor-picker-trigger:focus-visible {
+  border-color: #58a6ff;
+}
+
+.editor-picker-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-picker-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 240px;
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: #161b21;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  z-index: 100;
+}
+
+.editor-picker-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+  color: #c9d1d9;
+  cursor: pointer;
+  transition: background 100ms;
+  gap: 8px;
+}
+.editor-picker-option:hover {
+  background: #1c2128;
+}
+.editor-picker-option-active {
+  background: #1c2128;
+  color: #e6e9ef;
+}
+
+.editor-picker-option-view {
+  color: #8b949e;
+  font-style: italic;
+}
+
+.editor-picker-tag {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #8b949e;
+  background: #21262d;
+  padding: 0 5px;
+  border-radius: 3px;
+  margin-left: auto;
+}
+
+.editor-save-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: #238636;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid #2ea043;
+  cursor: pointer;
+  transition: background 120ms;
+}
+.editor-save-btn:hover:not(:disabled),
+.editor-save-btn:focus-visible:not(:disabled) {
+  background: #2ea043;
+}
+.editor-save-btn:active:not(:disabled) {
+  background: #196c2e;
+}
+.editor-save-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.editor-save-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.editor-save-error {
+  margin: 0;
+  font-size: 11px;
+  color: #da3633;
+  white-space: nowrap;
+}
+
+.editor-panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editor-pane {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.editor-palette {
+  width: 180px;
+  flex-shrink: 0;
+  border-right: 1px solid #21262d;
+  background: #0d1117;
+}
+
+.editor-canvas {
+  flex: 1;
+  min-width: 0;
+  background: #12161b;
+}
+
+.editor-properties {
+  width: 220px;
+  flex-shrink: 0;
+  border-left: 1px solid #21262d;
+  background: #0d1117;
+}
+
+/* Mobile: stack panes vertically, shrink side panels, allow scroll.
+   Below ~700px the two fixed sidebars (180+220=400px) can't coexist
+   with a legible canvas grid, so they share width with the canvas. */
+@media screen and (max-width: 700px) {
+  .editor-header {
+    flex-wrap: wrap;
+  }
+
+  .editor-header-left {
+    flex-basis: 100%;
+  }
+
+  .editor-panes {
+    flex-direction: column;
+    overflow-y: auto;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .editor-pane {
+    overflow-y: visible;
+  }
+
+  .editor-palette {
+    display: none;
+  }
+
+  .editor-canvas {
+    min-height: 320px;
+    flex: 1 0 auto;
+  }
+
+  .editor-properties {
+    width: 100%;
+    max-height: 220px;
+    flex-shrink: 1;
+    border-left: none;
+    border-top: 1px solid #21262d;
+  }
+}
+
+.editor-pane-title {
+  margin: 0 0 8px 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8b949e;
+}
+
+.editor-pane-placeholder {
+  margin: 0;
+  font-size: 13px;
+  color: #484f58;
+  font-style: italic;
+}

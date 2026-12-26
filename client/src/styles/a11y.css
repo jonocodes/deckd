@@ -1,0 +1,202 @@
+/* ---------------------------------------------------------------------
+   prefers-reduced-motion: drop every non-essential animation /
+   transition. Motion can be a vestibular trigger,
+   so users who opt out should see the surface snap into its final
+   state instantly. The list is intentionally explicit — a blanket
+   ``* { transition: none; animation: none; }`` would also kill the
+   cursor blink, the focus ring's appearance, and any future
+   accessibility-driven motion the user does want.
+   --------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  /* Connection-state pulse is the only motion that fires constantly
+     without user interaction — kill it first. */
+  .connection-connecting .connection-dot { animation: none; }
+  /* Media icon's passive playback dot: keep the dot, drop the pulse. */
+  .chrome-btn-playing::after { animation: none; }
+  /* Press feedback: the scale-down was a tactile cue, but a static
+     brightness shift still reads as feedback. */
+  .chrome-btn:active,
+  .cell-button:active,
+  .nowplaying-skip:active:not(:disabled),
+  .nowplaying-play:active,
+  .media-play:active,
+  .media-skip:active { transform: none; }
+  /* Tooltip fade-in already disabled above; keyframes parity kept
+     for any future motion-bearing surface. */
+}
+
+/* ---------------------------------------------------------------------
+   prefers-contrast: more.
+
+   When the OS bumps contrast (macOS Increase Contrast, iOS Smart
+   Invert, Windows High Contrast), the chrome's subtle dark-on-dark
+   borders become hard to distinguish from the background. Bump
+   borders, brighten backgrounds, and thicken the focus ring so the
+   surface stays navigable.
+
+   The block uses ``:where`` so the high-contrast selectors carry
+   zero specificity — they layer on top of the dark-mode defaults
+   instead of fighting them, which keeps the original rules inspectable.
+   --------------------------------------------------------------------- */
+@media (prefers-contrast: more) {
+  /* Same intent as the tooltip: bump border + drop shadow so the
+     tooltip stays readable in high-contrast mode. */
+  .tooltip-floating {
+    background: #ffffff;
+    color: #000000;
+    border: 2px solid #000000;
+    box-shadow: none;
+  }
+
+  /* Cell chrome: thicker, brighter borders; flat background so a
+     focus ring has somewhere bright to sit. */
+  .cell-button,
+  .cell-jogstrip,
+  .cell-meter,
+  .cell-stats,
+  .cell-media,
+  .nowplaying-row,
+  .app-badge {
+    border-width: 2px;
+    border-color: #6b7785;
+  }
+  .chrome-btn,
+  .kbd-strip-btn {
+    border-width: 2px;
+    border-color: #6b7785;
+  }
+  .slider,
+  .toggle-track {
+    border-width: 2px;
+    border-color: #6b7785;
+  }
+
+  /* Focus ring: 3px wide instead of 2px, pure white inside a black
+     halo so it reads against any background. The triple-shadow
+     pattern is the same one the default ring uses — only the
+     ring widths change — so behaviour stays predictable. */
+  button:focus-visible {
+    box-shadow:
+      0 0 0 2px #000000,
+      0 0 0 5px #ffffff,
+      0 0 0 7px #000000;
+  }
+  .cell-jogstrip:focus-visible,
+  .trackpad:focus-visible {
+    box-shadow:
+      0 0 0 2px #000000,
+      0 0 0 5px #ffffff,
+      0 0 0 7px #000000;
+  }
+
+  /* Connection indicator: keep the colour state (open / connecting /
+     closed) but add an icon-style glyph next to the dot so colour is
+     never the only carrier of state. The
+     ``content`` here is a Unicode signal; the visible label is the
+     existing ``.connection-label`` text. */
+  .connection-open .connection-dot { background: #4ade80; box-shadow: 0 0 0 1px #ffffff; }
+  .connection-connecting .connection-dot { background: #f59e0b; box-shadow: 0 0 0 1px #ffffff; }
+  .connection-closed .connection-dot { background: #f87171; box-shadow: 0 0 0 1px #ffffff; }
+  .connection-unauthorized .connection-dot { background: #c084fc; box-shadow: 0 0 0 1px #ffffff; }
+}
+
+/* ---------------------------------------------------------------------
+   Accessibility class-driven overrides.
+
+   When the user toggles a setting in the Accessibility section of the
+   settings page, the root .app element carries a CSS class that
+   applies the treatment independent of OS-level media queries. Each
+   class duplicates the intent of the corresponding prefers-* media
+   query so the user can opt in without changing their OS setting.
+   --------------------------------------------------------------------- */
+
+/* Larger controls: minimum 48x48 CSS pixel touch targets across chrome,
+   grid buttons, jogstrip, and trackpad; bigger slider thumbs so they
+   stay east to grip. */
+.a11y-larger-controls .chrome-btn,
+.a11y-larger-controls .kbd-strip-btn {
+  min-width: 48px;
+  min-height: 48px;
+}
+.a11y-larger-controls .cell-button {
+  min-width: 48px;
+  min-height: 48px;
+}
+.a11y-larger-controls .cell-jogstrip {
+  min-width: 48px;
+  min-height: 48px;
+}
+.a11y-larger-controls .slider::-webkit-slider-thumb {
+  width: 32px;
+  height: 32px;
+  margin-top: -13px;
+}
+.a11y-larger-controls .slider::-moz-range-thumb {
+  width: 32px;
+  height: 32px;
+}
+.a11y-larger-controls .toggle {
+  width: 60px;
+  height: 44px;
+}
+.a11y-larger-controls .toggle-track {
+  height: 36px;
+}
+.a11y-larger-controls .toggle-thumb {
+  width: 28px;
+  height: 28px;
+}
+
+/* High contrast: thicker borders, brighter backgrounds, and wider focus
+   rings — same palette as prefers-contrast: more but opt-in per-device. */
+.a11y-high-contrast .cell-button,
+.a11y-high-contrast .cell-jogstrip,
+.a11y-high-contrast .cell-meter,
+.a11y-high-contrast .cell-stats,
+.a11y-high-contrast .cell-media,
+.a11y-high-contrast .nowplaying-row,
+.a11y-high-contrast .app-badge {
+  border-width: 2px;
+  border-color: #6b7785;
+}
+.a11y-high-contrast .chrome-btn,
+.a11y-high-contrast .kbd-strip-btn {
+  border-width: 2px;
+  border-color: #6b7785;
+}
+.a11y-high-contrast .slider,
+.a11y-high-contrast .toggle-track {
+  border-width: 2px;
+  border-color: #6b7785;
+}
+.a11y-high-contrast button:focus-visible {
+  box-shadow:
+    0 0 0 2px #000000,
+    0 0 0 5px #ffffff,
+    0 0 0 7px #000000;
+}
+.a11y-high-contrast .cell-jogstrip:focus-visible,
+.a11y-high-contrast .trackpad:focus-visible {
+  box-shadow:
+    0 0 0 2px #000000,
+    0 0 0 5px #ffffff,
+    0 0 0 7px #000000;
+}
+.a11y-high-contrast .connection-open .connection-dot { box-shadow: 0 0 0 1px #ffffff; }
+.a11y-high-contrast .connection-connecting .connection-dot { box-shadow: 0 0 0 1px #ffffff; }
+.a11y-high-contrast .connection-closed .connection-dot { box-shadow: 0 0 0 1px #ffffff; }
+.a11y-high-contrast .connection-unauthorized .connection-dot { box-shadow: 0 0 0 1px #ffffff; }
+
+/* Reduce motion: disable transition/transform animations (same set as
+   prefers-reduced-motion but opt-in per-device). Keep the static
+   brightness feedback for press — the affordance still reads. */
+.a11y-reduce-motion .connection-connecting .connection-dot { animation: none; }
+.a11y-reduce-motion .chrome-btn-playing::after { animation: none; }
+.a11y-reduce-motion .chrome-btn:active,
+.a11y-reduce-motion .cell-button:active,
+.a11y-reduce-motion .nowplaying-skip:active:not(:disabled),
+.a11y-reduce-motion .nowplaying-play:active,
+.a11y-reduce-motion .media-play:active,
+.a11y-reduce-motion .media-skip:active { transform: none; }
+.a11y-reduce-motion .tooltip-floating { animation: none; }
+.a11y-reduce-motion .nowplaying-progress-fill { transition: none; }

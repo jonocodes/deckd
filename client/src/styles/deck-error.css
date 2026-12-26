@@ -1,0 +1,64 @@
+/* ---------------------------------------------------------------------------
+ * Deck error state: shown in place of the grid when the daemon fails to
+ * load decks (bad YAML, schema violation). Restored automatically on the
+ * next successful reload.
+ * ------------------------------------------------------------------------- */
+
+.deck-error {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 20px;
+  border: 2px solid #f87171;
+  border-radius: 16px;
+  background: #1a1113;
+  color: #fca5a5;
+  overflow: auto;
+}
+
+.deck-error-title {
+  font-size: clamp(16px, 3vw, 22px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f87171;
+}
+
+.deck-error-body {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: clamp(11px, 1.8vw, 14px);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #fecaca;
+}
+
+.deck-error-summary {
+  font-size: clamp(13px, 2.2vw, 16px);
+  color: #fecaca;
+}
+
+.deck-error-summary strong {
+  color: #fff;
+}
+
+.deck-error-return {
+  align-self: flex-start;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #7f1d1d;
+  background: #2a1b1b;
+  color: #fee2e2;
+  font-weight: 600;
+}
+
+.deck-error-return:active {
+  transform: scale(0.97);
+}
+
+.a11y-reduce-motion .deck-error-return:active {
+  transform: none;
+}

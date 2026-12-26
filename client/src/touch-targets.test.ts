@@ -1,10 +1,9 @@
 // jsdom computes no layout, so this guards the CSS text; the real
 // measurement is e2e/touch-targets.spec.ts.
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { appStylesheet } from "./app-stylesheet";
 
-const css = readFileSync(resolve(__dirname, "style.css"), "utf8");
+const css = appStylesheet();
 
 function ruleBody(selector: string): string {
   const match = css.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`, "s"));

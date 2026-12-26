@@ -1,0 +1,316 @@
+/* ---------------------------------------------------------------------------
+ * Media browser cell. A scrollable list of compact rows, one
+ * per discovered MPRIS player. Each row is full-width, equal-height, and
+ * top-aligned; the art slot falls back to a Lucide ``Disc`` icon when the
+ * player's ``art_token`` is null and the client doesn't recognise its
+ * ``DesktopEntry``.
+ *
+ * Deck (per row):
+ *   ┌──────────────────────────────────────────┐
+ *   │ App name ›                               │
+ *   │ [art]  Title             [⏮  ▶/⏸  ⏭]     │
+ *   │        Artist                            │
+ *   └──────────────────────────────────────────┘
+ *   └── open target (button) ──┘ └ transport ┘
+ *
+ * Tapping the open target (app name, art, text) opens the expanded player
+ * (``.nowplaying-expanded`` below), which holds the ±10 s skips.
+ *
+ * Transport buttons stay in the DOM and become non-reactive (disabled) when
+ * the player reports ``CanGoPrevious`` / ``CanGoNext`` / ``CanSeek`` (the
+ * ±10 s pair) = false. Play-pause is always reactive. Capability gating is at render time, not schema time.
+ * ------------------------------------------------------------------------- */
+
+.nowplaying-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Long lists stay usable: scroll within the placement, not the surface. */
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.nowplaying-row {
+  display: grid;
+  /* Open target | transport. Bottom-aligned so the transport sits on the
+     art / title line, under the app-name header. */
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #1b222a;
+  border: 1px solid #2a333d;
+  border-radius: 10px;
+  min-height: 56px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.nowplaying-row-empty {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  color: #8a96a3;
+  font-size: calc(14px * var(--label-scale, 1));
+  border-style: dashed;
+  background: transparent;
+}
+
+/* The row's tap target for the expanded player: app header,
+   art and title/artist, laid out as [art | text] under a full-width header.
+   A real <button>, so it is keyboard-reachable and announced; the transport
+   is its sibling, so row buttons never open the player. */
+.nowplaying-open {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+  min-width: 0;
+  /* Touch target floor. */
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-open:active {
+  background: #222b35;
+}
+
+/* GNOME-style per-player header: the MPRIS ``Identity`` (e.g. "Firefox")
+   spanning the full row above the art/title line. The chevron hints that
+   the row opens. */
+.nowplaying-app {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: clamp(11px, 1.4vw, 13px);
+  font-weight: 600;
+  color: #8a96a3;
+}
+
+.nowplaying-app-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* CanControl = false: the player can be watched but not
+   driven. A small dashed tag after the app name, as in the mockup. */
+.nowplaying-viewonly {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px dashed #3a4654;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.nowplaying-app-chevron {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  opacity: 0.7;
+}
+
+.nowplaying-art {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #161b21;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.nowplaying-art-icon {
+  width: 60%;
+  height: 60%;
+  color: #8a96a3;
+}
+
+/* The album-art ``<img>`` for rows whose daemon state carries an
+ * ``art_token``. Fills the same 40x40 slot as the icon
+ * fallbacks so the row layout stays stable as the source switches
+ * between the brand icon, the disc glyph, and the actual cover. */
+.nowplaying-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.nowplaying-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  /* Match the 44px transport so the title line and the buttons share a
+     centre line. */
+  min-height: 44px;
+}
+
+.nowplaying-title {
+  font-weight: 700;
+  font-size: clamp(13px, 1.8vw, 16px);
+  color: #e6e9ef;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nowplaying-subtitle {
+  font-size: clamp(11px, 1.4vw, 13px);
+  color: #8a96a3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nowplaying-transport {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.nowplaying-skip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Touch target floor. */
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: #c4d2dd;
+  border-radius: 8px;
+}
+
+.nowplaying-skip svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+  stroke-width: 0;
+}
+
+.nowplaying-skip:active:not(:disabled) {
+  background: #2a333d;
+  color: #7dd3fc;
+}
+
+.nowplaying-skip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Skip back / forward 10 s (MPRIS ``Seek``). Lucide's rotate arrows are
+   stroke icons, so undo the filled-glyph styling ``.nowplaying-skip svg``
+   applies, and centre the step ("10") inside the arrow's circle. */
+.nowplaying-seek {
+  position: relative;
+}
+
+.nowplaying-seek svg {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+}
+
+.nowplaying-seek-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 1px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.nowplaying-play {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Touch target floor. */
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  background: #7dd3fc;
+  color: #0e1720;
+}
+
+.nowplaying-play svg {
+  width: 60%;
+  height: 60%;
+  fill: currentColor;
+  stroke-width: 0;
+}
+
+.nowplaying-play:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+/* Play-pause goes non-reactive when the action it would take isn't allowed
+   (``CanPlay`` / ``CanPause`` false, or a view-only player). */
+.nowplaying-play:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Passive progress line along the row's bottom edge, only for
+   rows with a known track length. The row clips it to its rounded corners;
+   the fill scales rather than resizes so the 4 Hz ticks skip layout. */
+.nowplaying-row {
+  position: relative;
+  overflow: hidden;
+}
+
+.nowplaying-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #2a333d;
+  pointer-events: none;
+}
+
+.nowplaying-progress-fill {
+  height: 100%;
+  background: #7dd3fc;
+  transform-origin: left center;
+  transition: transform 0.25s linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nowplaying-progress-fill {
+    transition: none;
+  }
+}
