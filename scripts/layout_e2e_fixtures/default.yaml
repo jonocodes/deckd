@@ -1,0 +1,31 @@
+# Private fixture for scripts/layout_e2e.py, which presses these widget ids
+# by name.
+match:
+  - default
+display_name: Layout e2e
+widgets:
+  - id: undo
+    kind: button
+    label: Undo
+    action:
+      key: "primary+z"
+
+  - id: select-all
+    kind: button
+    label: Select all
+    action:
+      key: "primary+a"
+
+  - id: greeting
+    kind: button
+    label: Greeting
+    action:
+      text: "Grüße @ 3€ <ok>"
+
+  # Left on the clipboard so the test can read back what was pasted.
+  - id: emoji
+    kind: button
+    label: Emoji
+    action:
+      text: "ok 🎉"
+      restore_clipboard: false

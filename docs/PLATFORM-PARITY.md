@@ -117,7 +117,10 @@ Checked again 2026-12-20: the installed `/Applications/deckd.app` is 20261119.0,
 The Linux columns are code-and-CI truth. No dated hardware run backs them, and
 the GNOME rows in particular have a history of passing tests while broken on a
 live session — treat them as *unverified* until someone repeats the exercise
-above on a GNOME box and dates it here.
+above on a GNOME box and dates it here. One exception: keys and text on
+non-US keyboard layouts are machine-verified on every CI run, against a real
+X server rather than a GNOME or KDE session (the `layout-e2e` job; see
+[TESTING.md](TESTING.md)).
 
 ## Reading the matrix
 

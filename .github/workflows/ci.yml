@@ -115,6 +115,32 @@ jobs:
           npm run test:e2e
         working-directory: client
 
+  # Real uinput injection into a real X server on non-US layouts. It needs
+  # sudo, so it stays out of the local ladder; `just layout-e2e` runs it on a
+  # Linux box.
+  layout-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install Python deps (uv.lock)
+        run: |
+          scripts/sync_python.sh dev uinput dbus
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - uses: extractions/setup-just@v4
+
+      - name: "[layout-e2e] real key injection on German, French and US layouts"
+        run: just layout-e2e --apt
+
   # Mirrors `just nix-check`; see nix/tests/.
   nix:
     runs-on: ubuntu-24.04

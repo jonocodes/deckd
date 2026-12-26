@@ -19,6 +19,7 @@ Bottom to top, fast to slow. Full commands live in the
 | Smoke | `scripts/smoke.py` | Boots daemon, fires every action primitive | uinput (log-only) |
 | Private bus | `tests/test_dbus_action_bus.py`, `tests/test_platform_gnome_bus.py` | `dbus:` actions and the GNOME focus backend (signals, reconnects, raises, session state) over a real throwaway `dbus-daemon` | the services on the bus (a fake `org.deckd.Focus` extension, ScreenSaver, login1); skipped when `dbus-daemon` isn't on `PATH` |
 | Live-bus smoke (opt-in) | `scripts/smoke_mpris_live.py` (`just smoke-mpris`), `scripts/smoke_focus_live.py` (`just smoke-focus`) | Real `DbusMprisBackend` picks up a real MPRIS player; real `GnomeShellFocusBackend` drives `org.deckd.Focus` (GetActiveWindow / ListWindows / RaiseWindow) over the real session bus (#129) | nothing — needs a desktop session bus (focus one needs the GNOME extension + a window open); skips (exit 0) when absent, so **not** in CI |
+| Layout injection (CI) | `scripts/layout_e2e.py` (`just layout-e2e`, the `layout-e2e` CI job) | deckd's real uinput keyboard, adopted by a root Xorg through udev hotplug like real hardware, under German, French and US layouts: what X delivers for `primary+` combos, `text:` and manual-control typing, the emoji paste fallback, layout switches picked up without a restart, and `deckctl diag`'s detection from setxkbmap, GNOME's input sources and `--keyboard-layout`. A control run with the keymap pinned to US shows the checks can fail | the desktop: plain Xorg with no window manager, GNOME's settings in a keyfile with no GNOME Shell, and a Tk window instead of a GTK or Qt app. Needs sudo, so it isn't in `just test-all` |
 | Browser MPRIS capture (opt-in) | `scripts/mpris-capture/` (`just capture-mpris`) | Real Firefox or Chromium in a Linux container plays a URL and prints the MPRIS metadata and art it exports. Works on macOS too. The source of the art fixtures in `client/e2e/fixtures/art/` | nothing. Needs podman or docker and the network, so **not** in CI |
 
 > **Why the e2e daemon is doubly muzzled.** The evdev shadow is Linux-only —
@@ -57,7 +58,7 @@ Three tiers, cheapest first. A is done; B and C are open.
 
 - **A — contract checks.** A live-bus smoke that `ListWindows` / `GetActiveWindow` / `RaiseWindow` answer well-formed over the real session bus (`just smoke-focus`, skips without a bus; [#129](https://github.com/jonocodes/deckd/issues/129)), and a pure check that the extension and the KWin script produce the window JSON the daemon parses (`scripts/test_focus_wire_shape.mjs`, `scripts/test_kwin_focus_bridge.mjs`, in the ladder; [#130](https://github.com/jonocodes/deckd/issues/130)).
 - **B — nested/headless compositor.** Open real windows, assert they're enumerated, and close the loop on raise ([#131](https://github.com/jonocodes/deckd/issues/131)). Nightly / opt-in, not the PR gate.
-- **C — input closed loop.** An echo app records injected events and the test asserts they match ([#132](https://github.com/jonocodes/deckd/issues/132)). Nightly / opt-in.
+- **C — input closed loop.** An echo app records injected events and the test asserts they match ([#132](https://github.com/jonocodes/deckd/issues/132)). Nightly / opt-in. The keyboard half exists for X11: the layout injection job above. Pointer, click and scroll, and a Wayland compositor, are still open.
 
 ### Rule: keep the desktop tier off the blocking PR gate
 
@@ -68,6 +69,10 @@ drift. Budget for occasional flakiness, run them as a separate nightly / opt-in
 `desktop-integration` workflow, and treat them as *"catch the class of bug mocks
 can't"* rather than a per-commit gate. The fast pytest / vitest suites stay the
 gate; the desktop tier is the safety net.
+
+The layout injection job is the exception and runs on every PR: it has no
+compositor or session to race, only an X server and a window that holds focus.
+If it starts to flake, move it out of the gate rather than retrying it.
 
 ## Are these GNOME-specific?
 
