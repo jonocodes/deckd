@@ -16,7 +16,6 @@
   "client/src/NowPlayingTransport.tsx": 8,
   "client/src/NowPlayingVolume.test.tsx": 2,
   "client/src/NowPlayingVolume.tsx": 3,
-  "client/src/style.css": 79,
   "scripts/check_comments.py": 1,
   "scripts/test_focus_wire_shape.mjs": 2
 }

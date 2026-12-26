@@ -1,0 +1,370 @@
+/* ---------------------------------------------------------------------------
+ * Expanded player. Replaces the list inside the
+ * now-playing view when a row is tapped. Vertical order follows
+ * docs/mockups/nowplaying-expanded.html:
+ *
+ *   ‹ Players                     App name
+ *   [view-only banner, CanControl = false]
+ *               ┌─────────┐
+ *               │   art   │
+ *               └─────────┘
+ *   Title
+ *   Artist
+ *   Album · Track 3
+ *   [scrubber]
+ *   ⏮   ↺10   ( ▶/⏸ )   ↻10   ⏭
+ *   ◁)  ───●────  70   volume (hidden for browsers or when unreported)
+ *   0.75×  1×  1.25×  1.5×  2×   (speed, in-range chips only)
+ *
+ * Scrolls on its own when a short (landscape) surface can't fit it all.
+ * ------------------------------------------------------------------------- */
+
+.nowplaying-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 12px 12px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.nowplaying-xbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  /* Pull the back button's padding out to the edge so its chevron lines
+     up with the art / title column. */
+  margin: 0 -8px;
+  min-width: 0;
+}
+
+.nowplaying-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  /* Touch target floor. */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #7dd3fc;
+  font: inherit;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-back svg {
+  width: 22px;
+  height: 22px;
+}
+
+.nowplaying-back:active {
+  background: #2a333d;
+}
+
+.nowplaying-xapp {
+  min-width: 0;
+  /* Pinned right, with or without ‹ Players beside it (a lone player has
+     none), so the name doesn't jump when a second player appears. */
+  margin-left: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8a96a3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The app name as a "show on desktop" button: a pill, so it reads
+   as tappable next to the plain ``‹ Players`` link. */
+.nowplaying-raise {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  margin-left: auto;
+  min-width: 44px;
+  /* Touch target floor. */
+  min-height: 44px;
+  max-width: 60%;
+  padding: 0 14px;
+  border: 1px solid #2a333d;
+  border-radius: 999px;
+  background: #1b222a;
+  color: #e6edf3;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-raise span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nowplaying-raise svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.nowplaying-raise:active:not(:disabled) {
+  background: #2a333d;
+  color: #7dd3fc;
+}
+
+/* View-only player: the name stays readable, the raise is off. */
+.nowplaying-raise:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Big art: same ``ArtSlot`` as the row (the image fills it; the brand /
+   disc fallback is 60% of it). Capped by height too, so a landscape
+   surface still shows the transport without scrolling. */
+.nowplaying-xart {
+  flex: 0 0 auto;
+  width: min(62%, 34vh);
+  aspect-ratio: 1;
+  margin: 4px auto 2px;
+  border-radius: 14px;
+  background: #161b21;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.nowplaying-xmeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nowplaying-xtitle {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #e6e9ef;
+  /* Long video titles wrap to two lines, then ellipsise. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.nowplaying-xsubtitle {
+  font-size: 13px;
+  color: #8a96a3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ``Album · Track 3``: a quieter line under the artist. */
+.nowplaying-xalbum {
+  font-size: 12px;
+  color: #8a96a3;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* View-only notice (CanControl = false), under the header. */
+.nowplaying-banner {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px dashed #3a4654;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #8a96a3;
+  text-align: center;
+}
+
+/* Position scrubber. Reuses the settings ``.slider`` (a 44px tall
+   hit area with a thin visible track, larger thumb under "larger
+   controls"); the track is filled up to the thumb from ``--scrub-fill``.
+   Elapsed / remaining sit tucked under the track. */
+.nowplaying-scrub {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nowplaying-scrub-input {
+  /* Vertical swipes still scroll the player; horizontal drags seek. */
+  touch-action: pan-y;
+}
+
+.nowplaying-scrub-input::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    90deg,
+    #7dd3fc var(--scrub-fill, 0%),
+    #2a333d var(--scrub-fill, 0%)
+  );
+}
+
+.nowplaying-scrub-input::-moz-range-track {
+  background: #2a333d;
+}
+
+.nowplaying-scrub-input::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #7dd3fc;
+}
+
+.nowplaying-scrub-input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.nowplaying-scrub-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -10px;
+  /* The times tuck under the slider's 44px hit box and paint on top of
+     it; they're display-only (aria-hidden), so let taps fall through to
+     the slider. */
+  pointer-events: none;
+  font-size: 11px;
+  color: #8a96a3;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Live stream: no length, so no scrubber — a red LIVE tag in its place. */
+.nowplaying-scrub-live {
+  min-height: 28px;
+  justify-content: center;
+}
+
+.nowplaying-live {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f87171;
+}
+
+/* prev / −10 / play-pause / +10 / next spread across the width, with a
+   bigger play-pause. Each keeps its 44x44 floor from the row rules. */
+.nowplaying-xtransport {
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.nowplaying-xtransport .nowplaying-play {
+  width: 64px;
+  height: 64px;
+}
+
+.nowplaying-xtransport .nowplaying-play svg {
+  width: 30px;
+  height: 30px;
+}
+
+.nowplaying-xtransport .nowplaying-seek svg {
+  width: 30px;
+  height: 30px;
+}
+
+/* Speed chips: one row of equal-width chips, only the ones
+   inside the player's rate range. The pressed chip is the current rate. */
+.nowplaying-speed {
+  display: flex;
+  gap: 6px;
+}
+
+.nowplaying-speed-chip {
+  flex: 1 1 0;
+  /* Touch target floor. */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #2a333d;
+  border-radius: 10px;
+  background: #161b21;
+  color: #c4d2dd;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nowplaying-speed-chip[aria-pressed="true"] {
+  background: #7dd3fc;
+  border-color: #7dd3fc;
+  color: #0e1720;
+}
+
+.nowplaying-speed-chip:active:not([aria-pressed="true"]):not(:disabled) {
+  background: #2a333d;
+  color: #7dd3fc;
+}
+
+/* View-only player: the chips stay so the current speed reads. */
+.nowplaying-speed-chip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Per-player volume: speaker icon, slider, number. Only
+   rendered when the daemon sends a volume (not for browser players). */
+.nowplaying-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  color: #8a96a3;
+}
+
+.nowplaying-volume-icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+}
+
+.nowplaying-volume input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* Touch target floor: the whole 44px band grabs the thumb. */
+  height: 44px;
+  margin: 0;
+  accent-color: #7dd3fc;
+  /* Own the horizontal drag so it moves the slider rather than scrolling
+     the player out from under the finger. */
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* View-only player: the slider stays so the volume reads. */
+.nowplaying-volume input[type="range"]:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.nowplaying-volume output {
+  flex: 0 0 auto;
+  width: 3ch;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

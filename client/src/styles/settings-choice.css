@@ -1,0 +1,64 @@
+/* ---------------------------------------------------------------------------
+ * Settings: segmented choice control (ADR-0011's "when there's no room").
+ * A radio group in behaviour, buttons in markup so the pressed state is
+ * conveyed by ``aria-pressed`` and the whole row stays thumb-sized.
+ * ------------------------------------------------------------------------- */
+
+.settings-control-choice {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.settings-choice {
+  display: flex;
+  gap: 6px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.settings-choice-option {
+  flex: 1 1 0;
+  min-width: 0;
+  /* Touch target floor. */
+  min-height: 44px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid #2a333d;
+  background: #1b222a;
+  color: #e6e9ef;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  touch-action: manipulation;
+}
+
+.settings-choice-option[aria-pressed="true"] {
+  background: #59b8df;
+  border-color: #59b8df;
+  color: #06222e;
+  font-weight: 700;
+}
+
+/* Link into the in-app layout explainer (ADR-0011), sitting under the sizing
+   controls it describes. Full-width so it reads as a row, not a stray button. */
+.settings-help-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  /* Touch target floor. */
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid #2a333d;
+  border-radius: 9px;
+  background: #161c22;
+  color: #7dd3fc;
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.settings-help-link:hover {
+  border-color: #3a4a57;
+}

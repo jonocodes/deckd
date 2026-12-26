@@ -1,0 +1,12 @@
+/* App-mirrored "lit" state (ADR-0015): the button whose app control is
+   active, e.g. the GIMP tool in use. A bright inset ring plus a lifted
+   background, so it reads at a glance and still shows on a button with its
+   own ``color:``. Announced as ``aria-pressed="true"``. */
+.cell-button.cell-active {
+  background: #2f4054;
+  border-color: #e2e8f0;
+  box-shadow: inset 0 0 0 2px #e2e8f0;
+}
+.cell-button.cell-active .label {
+  color: #ffffff;
+}

@@ -1,0 +1,216 @@
+/* ---------------------------------------------------------------------------
+ * Settings / diagnostics view: read-only key/value list shown in place of
+ * the grid when the chrome settings button is toggled on.
+ * ------------------------------------------------------------------------- */
+
+.settings {
+  width: 100%;
+  height: 100%;
+  padding: 20px 16px;
+  border: 1px solid #2a333d;
+  border-radius: 16px;
+  background: #11161b;
+  color: #e6e9ef;
+  overflow: auto;
+}
+
+.settings-title {
+  margin: 0 0 14px 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.settings-title-sub {
+  margin-top: 22px;
+}
+
+/* Prominent launch point for the deck editor. The editor lives in Settings,
+   not the bottom chrome, so this button has to read as the primary action
+   of the page — full-width, cyan accent, icon + label. */
+.settings-editor-launch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #3fb1d8;
+  background: #14313d;
+  color: #7dd3fc;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  touch-action: manipulation;
+  transition: background 80ms ease, transform 80ms ease;
+}
+
+.settings-editor-launch:hover {
+  background: #17394a;
+}
+
+.settings-editor-launch:active {
+  transform: scale(0.99);
+  background: #1b4557;
+}
+
+/* Editable controls (scroll tuning). Steppers and toggles are laid out
+   as rows: [label] [control] [hint]. */
+
+.settings-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.settings-control {
+  display: grid;
+  grid-template-columns: minmax(100px, 25%) 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-control-label {
+  font-size: 12px;
+  color: #8a96a3;
+  letter-spacing: 0.04em;
+}
+
+.settings-control-value {
+  min-width: 48px;
+  text-align: right;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  /* Touch target: the input box is 44px tall so a tap
+     anywhere across the row lands, while the visible track is drawn
+     thin via the runnable-track pseudo-element below. */
+  height: 44px;
+  background: transparent;
+  outline: none;
+  touch-action: pan-x;
+  cursor: pointer;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #14364a, #2a333d);
+}
+.slider::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #14364a, #2a333d);
+}
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  /* Centre the thumb on the 6px track inside the 44px hit area. */
+  margin-top: -9px;
+  border-radius: 50%;
+  background: #7dd3fc;
+  border: 2px solid #101418;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  cursor: grab;
+}
+.slider::-webkit-slider-thumb:active { cursor: grabbing; }
+.slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #7dd3fc;
+  border: 2px solid #101418;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  cursor: grab;
+}
+.slider::-moz-range-thumb:active { cursor: grabbing; }
+
+.toggle {
+  position: relative;
+  width: 54px;
+  /* Touch target: 44px tall button; the visible track stays
+     30px and is vertically centred inside it. */
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.toggle-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 30px;
+  border-radius: 999px;
+  background: #1b222a;
+  border: 1px solid #2a333d;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.toggle-thumb {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: #6b7785;
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.toggle-on .toggle-track {
+  background: #14364a;
+  border-color: #3fb1d8;
+}
+.toggle-on .toggle-thumb {
+  transform: translateY(-50%) translateX(24px);
+  background: #7dd3fc;
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 32%) 1fr;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid #1b222a;
+}
+
+.settings-row dt {
+  font-size: 12px;
+  color: #8a96a3;
+  letter-spacing: 0.04em;
+}
+
+.settings-row dd {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #e6e9ef;
+  word-break: break-all;
+}

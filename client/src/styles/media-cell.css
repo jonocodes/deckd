@@ -1,0 +1,296 @@
+/* ---------------------------------------------------------------------------
+ * Media widget
+ * ------------------------------------------------------------------------- */
+/* The VLC media cell is a single responsive card. It's a query container, so
+   its own shape drives the layout: portrait stacks everything vertically
+   (art, metadata, seek, transport, volume, speed); a wide/landscape slot
+   switches to a horizontal "now playing" layout (art beside a compact body,
+   sliders dropped) via the @container rule further down. */
+.cell-media {
+  background: linear-gradient(160deg, #1c2833, #12181e);
+  border: 1px solid #344150;
+  border-radius: 18px;
+  display: grid; /* the single .media-inner child stretches to fill the cell */
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  --media-accent: #59b8df;
+  /* cqmin/cqh/cqw below resolve against this box, so the art and gaps size to
+     the cell (not the viewport) and the layout can react to the cell's shape. */
+  container-type: size;
+}
+
+.media-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(7px, 1.5cqh, 16px);
+  padding: clamp(12px, 2.5cqmin, 24px);
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Everything except the art, grouped so the landscape layout can place it as a
+   column beside the cover. */
+.media-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(7px, 1.5cqh, 16px);
+  width: 100%;
+  min-width: 0;
+}
+
+/* Album art: the hero of the cell. Sized to a large fraction of the smaller
+   cell dimension so it fills the space and stays square, capped so it doesn't
+   get gratuitously large on a big tablet slot. Falls back to the VLC glyph
+   when there's no cover. */
+.media-art {
+  flex: 0 0 auto;
+  aspect-ratio: 1 / 1;
+  width: min(52cqmin, 300px);
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 30% 25%, #26384a, #16202a 75%);
+  border: 1px solid #33445685;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.media-art-icon {
+  width: 52%;
+  height: 52%;
+  color: #ff8c00;
+}
+
+.media-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 16px;
+}
+
+.media-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  text-align: center;
+}
+
+.media-title,
+.media-subtitle {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-title {
+  font-size: clamp(16px, 2.6vw, 28px);
+  font-weight: 700;
+  color: #f2f5f8;
+}
+
+.media-subtitle {
+  color: #9aa7b4;
+  font-size: clamp(11px, 1.6vw, 16px);
+}
+
+.media-range {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  color: #9aa7b4;
+  font-size: clamp(10px, 1.4vw, 13px);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-range-position {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.media-range-volume {
+  grid-template-columns: auto minmax(0, 1fr);
+  max-width: min(100%, 320px);
+}
+
+.media-range input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--media-accent);
+  /* Own the touch gesture so a horizontal drag seeks instead of scrolling
+     the surface out from under the user's finger. */
+  touch-action: none;
+  cursor: pointer;
+}
+
+.media-range input[type="range"]:disabled {
+  opacity: 0.4;
+}
+
+.media-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 5vw, 40px);
+}
+
+.media-play {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(48px, 9vw, 68px);
+  height: clamp(48px, 9vw, 68px);
+  border-radius: 50%;
+  border: 0;
+  background: var(--media-accent);
+  color: #0e1720;
+  box-shadow: 0 4px 14px rgba(89, 184, 223, 0.35);
+}
+
+.media-play svg {
+  width: 62%;
+  height: 62%;
+  fill: currentColor;
+  stroke-width: 0;
+}
+
+.media-play:active {
+  transform: scale(0.94);
+}
+
+.media-skip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Touch target floor. */
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #c4d2dd;
+  padding: 8px;
+}
+
+.media-skip svg {
+  width: clamp(22px, 4vw, 30px);
+  height: clamp(22px, 4vw, 30px);
+}
+
+.media-skip:active {
+  color: var(--media-accent);
+  transform: scale(0.9);
+}
+
+.media-speed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #9aa7b4;
+  font-size: clamp(11px, 1.5vw, 14px);
+}
+
+.media-speed button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid #3b4d5b;
+  border-radius: 8px;
+  background: #1b2a36;
+  color: #e6f7ff;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.media-speed button:active {
+  background: #31536a;
+}
+
+.media-speed output {
+  min-width: 52px;
+  text-align: center;
+  color: #e6e9ef;
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-media-unavailable {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+.media-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.media-volume-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #9aa7b4;
+}
+
+.media-volume-fallback button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid #3b4d5b;
+  border-radius: 8px;
+  background: #1b2a36;
+  color: #e6f7ff;
+  font-size: 22px;
+}
+
+.media-volume-fallback button:disabled {
+  opacity: 0.4;
+}
+
+/* Landscape / wide slot: a horizontal "now playing" layout. The cover sits
+   beside a compact body (metadata + transport), and the sliders are dropped —
+   a wide glance view is for at-a-glance status and skip, not scrubbing. */
+@container (min-aspect-ratio: 4 / 3) {
+  .media-inner {
+    flex-direction: row;
+    gap: clamp(16px, 4cqw, 44px);
+  }
+  .media-art {
+    width: auto;
+    height: min(62cqmin, 240px);
+  }
+  .media-body {
+    align-items: flex-start;
+    text-align: left;
+    width: auto;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .media-meta {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .media-transport {
+    justify-content: flex-start;
+  }
+  .media-speed {
+    justify-content: flex-start;
+  }
+}

@@ -1,9 +1,8 @@
 // jsdom doesn't apply media queries, so these assert on the stylesheet text.
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { appStylesheet } from "./app-stylesheet";
 
-const css = readFileSync(resolve(__dirname, "style.css"), "utf8");
+const css = appStylesheet();
 
 function mediaBlock(query: string): string {
   const start = css.indexOf(`@media ${query} {`);

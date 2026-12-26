@@ -4,7 +4,7 @@
  * the two mounts look identical without the standalone page having to pull in
  * the whole app stylesheet. Everything is namespaced `help-` for that reason.
  *
- * The base block below duplicates style.css intentionally: help.html does not
+ * The base block below duplicates styles/base.css intentionally: help.html does not
  * import style.css (it would ship the entire app CSS for one page), so it
  * needs its own reset. In the app these declarations are simply redundant. */
 
@@ -262,7 +262,7 @@ button {
   color: #7dd3fc;
 }
 
-/* Mirrors `.slider` in style.css; kept separate so help.html doesn't need the
+/* Mirrors `.slider` in styles/settings.css; kept separate so help.html doesn't need the
    app stylesheet. */
 .help-slider {
   -webkit-appearance: none;

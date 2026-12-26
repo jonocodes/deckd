@@ -1,0 +1,80 @@
+:root {
+  color-scheme: dark;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* App background: a touch lighter than near-black, kept a step darker than
+     the bottom chrome bar (#161b21) so the bar still reads as raised chrome. */
+  background: #12161b;
+  color: #e6e9ef;
+  /* Multiplier for grid content (buttons + in-grid jogstrip). App sets this
+     on the deck area (.surface) from the user's Button-size setting; the
+     default of 1 here keeps chrome — and any context that doesn't set it,
+     e.g. Ladle stories — at the responsive base size. */
+  --content-scale: 1;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+/* ---------------------------------------------------------------------
+   Accessible focus ring.
+
+   Default: no outline, to keep the dark chrome clean. A keyboard user
+   can't see which control is focused without it, so we replace the
+   outline with a custom ring: a 2px cyan outline + 2px transparent
+   offset, drawn as a
+   double-ring box-shadow so it sits flush against rounded borders
+   without clipping. ``focus-visible`` keeps the ring off mouse
+   clicks — only keyboard focus surfaces it — matching the
+   well-established ``:focus-visible`` pattern.
+
+   Colour: #7dd3fc on a near-black chrome has > 7:1 contrast
+   (WCAG 2.1 SC 1.4.11 AA = 3:1, AAA = 4.5:1) so it reads in normal
+   and high-contrast mode alike.
+
+   The ring scales with ``--bottom-scale`` so it stays the same
+   optical weight when the user bumps the bottom-bar size, and
+   doesn't outgrow the button on a small device. */
+button:focus { outline: none; }
+button:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px #0e1720,
+    0 0 0 calc(2px + 2px) #7dd3fc,
+    0 0 0 calc(4px + 4px) #0e1720;
+}
+
+/* Same ring on any non-button interactive control (the
+   jogstrip / trackpad surface, the meter bar, etc.). */
+.cell-jogstrip:focus-visible,
+.trackpad:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px #0e1720,
+    0 0 0 4px #7dd3fc,
+    0 0 0 6px #0e1720;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* Standalone PWAs on iOS / Android may sit under the status bar,
+     notch, or home indicator. Insets keep chrome away from those edges;
+     zero on browsers without the env() function. */
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+}

@@ -1,0 +1,365 @@
+/* ---------------------------------------------------------------------------
+ * Chrome page: deck area (left) + persistent right-side jogstrip.
+ * The bottom strip lives outside this row.
+ * ------------------------------------------------------------------------- */
+
+.chrome-page {
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  min-width: 0;
+}
+
+.surface {
+  flex: 1;
+  padding: 10px;
+  min-height: 0;
+  min-width: 0;
+  /* Anchors the reconnect overlay. */
+  position: relative;
+}
+
+.chrome-jogstrip {
+  flex: 0 0 auto;
+  /* Base responsive width, scaled by the user's scroll-bar width preference
+     (``--jog-width``, default 1). App sets the var on this element. */
+  width: calc(clamp(56px, 12vw, 88px) * var(--jog-width, 1));
+  /* Touch floor: even at the thinnest width preference the
+     drag strip never narrows below the 44px minimum. */
+  min-width: 44px;
+  padding: 8px 8px 8px 0;
+  /* In landscape a notch/camera-cutout on the right side would eat into
+     the strip; pad it out so the touch target stays clear. */
+  padding-right: max(8px, env(safe-area-inset-right));
+  min-height: 0;
+}
+
+.chrome-jogstrip .cell-jogstrip {
+  height: 100%;
+  width: 100%;
+  border-radius: 14px;
+}
+
+/* The chrome strip shows only a texture mark; suppress the label/hint pill.
+   The "scroll" hint reads vertically down the tall, narrow strip. */
+.chrome-jogstrip .chrome-jogstrip-hint {
+  color: #7dd3fc;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  opacity: 0.5;
+  writing-mode: vertical-rl;
+}
+
+/* ---------------------------------------------------------------------------
+ * Bottom chrome strip: app badge (icon + name, optionally themed) +
+ * connection dot + trackpad + settings.
+ * ------------------------------------------------------------------------- */
+
+.chrome-bottom {
+  /* Height-driving metrics (padding, gap, font-size, and the child badge /
+     button sizes below) scale by the user's bottom-bar size preference
+     (``--bottom-scale``, default 1). App sets the var on this element. */
+  --bottom-scale: 1;
+  display: flex;
+  align-items: center;
+  /* At least 8px between adjacent controls even when the
+     user shrinks the bar below the default gap. */
+  gap: max(8px, calc(10px * var(--bottom-scale)));
+  padding: calc(10px * var(--bottom-scale)) calc(14px * var(--bottom-scale));
+  /* Extend the bar into the iOS home-indicator area so the background
+     colour still reaches the screen edge; the extra space is added
+     below the flex row via padding-bottom, not layout gap. */
+  padding-bottom: max(calc(10px * var(--bottom-scale)), env(safe-area-inset-bottom));
+  background: #181818;
+  border-top: 1px solid #232a32;
+  font-size: calc(13px * var(--bottom-scale));
+  letter-spacing: 0.04em;
+  flex: 0 0 auto;
+  /* Size container so the connection text label can drop out reactively
+     when the bar is too narrow to hold it (portrait phones) and return on
+     its own when there's room again (rotate to landscape, wider device).
+     The dot + its colour still carry the connection state; the label text
+     stays in the a11y tree (see the ``@container`` rule below). */
+  container-type: inline-size;
+}
+
+/* Below this width the app badge + action buttons leave no comfortable room
+   for the status word, so the ``.connection-label`` collapses to sr-only —
+   visually hidden, still announced. This is a viewport-width heuristic, not
+   a per-badge measurement: a very long app name on a mid-width device can
+   still crowd the label. The dot remains the always-visible state carrier.
+   The app badge likewise collapses to its icon when it has one (the name
+   stays announced), rather than truncating to "Y…"; a badge with no icon
+   keeps its name. */
+@container (max-width: 430px) {
+  .app-badge:has(.app-badge-icon) {
+    padding-right: calc(4px * var(--bottom-scale, 1));
+  }
+  .app-badge:has(.app-badge-icon) .app-badge-name,
+  .app-badge:has(.app-badge-icon) .app-badge-webapp {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .connection-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
+/* Chrome app badge (ADR-0007): a compact pill in the bottom strip that
+   carries the focused app's brand identity — optional icon + display name,
+   optionally tinted by the deck's ``theme`` colour. A deck that
+   declares neither a theme nor an icon falls back to the un-themed
+   ``app-name`` (bold text, no pill). */
+.app-name {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 700;
+  font-size: calc(13px * var(--bottom-scale, 1));
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.app-badge {
+  /* The themed pill hugs its content (icon + name) instead of stretching
+     across the strip, so the border reads as wrapping the app identity
+     rather than the whole chrome. ``margin-right: auto`` keeps the
+     connection dot / trackpad / settings buttons pushed to the right
+     edge, matching the un-themed ``.app-name`` layout. */
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  margin-right: auto;
+  padding: calc(4px * var(--bottom-scale, 1)) calc(12px * var(--bottom-scale, 1))
+    calc(4px * var(--bottom-scale, 1)) calc(4px * var(--bottom-scale, 1));
+  border-radius: 999px;
+  background: #1b222a;
+  border: 1px solid #2a333d;
+  font-weight: 700;
+  font-size: calc(13px * var(--bottom-scale, 1));
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.app-badge-icon {
+  width: calc(clamp(18px, 4vw, 24px) * var(--bottom-scale, 1));
+  height: calc(clamp(18px, 4vw, 24px) * var(--bottom-scale, 1));
+  flex: 0 0 auto;
+  color: #e6e9ef;
+}
+
+/* A brand glyph sits in a colored disc when the deck sets a ``theme``;
+   otherwise the icon uses the default chrome foreground. The disc lets a
+   monochrome brand logo read against any age of theme. */
+.app-badge-themed .app-badge-icon {
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--badge-theme);
+  color: #fff;
+}
+
+/* A full-colour app icon (``source: desktop``) already carries its own
+   colours and shape, so it skips the disc. */
+.app-badge-themed img.app-badge-icon[data-icon-source="desktop"] {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.app-badge-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Web-app marker: a subdued globe after the name, signalling the deck was
+   matched by the browser tab title rather than a desktop app identity. */
+.app-badge-webapp {
+  flex: 0 0 auto;
+  margin-left: 0.25em;
+  opacity: 0.6;
+}
+
+/* A theme colour tints the badge border + a thin accent stripe along the
+   top edge of the bottom chrome, so the focused app reads at a glance from
+   across the room even when the badge itself is off-screen in landscape
+   pan. ``color-mix`` halves the theme so it doesn't fight the chrome
+   treatment on bright brand colours. */
+.app-badge-themed {
+  border-color: color-mix(in srgb, var(--badge-theme) 65%, #2a333d);
+}
+
+.chrome-bottom:has(.app-badge-themed) {
+  box-shadow: inset 0 2px 0 0 color-mix(in srgb, var(--badge-theme) 70%, transparent);
+}
+
+.connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #8a96a3;
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-dot {
+  display: inline-block;
+  width: calc(9px * var(--bottom-scale, 1));
+  height: calc(9px * var(--bottom-scale, 1));
+  border-radius: 50%;
+  background: #6b7785;
+}
+
+.connection-open .connection-dot { background: #4ade80; }
+.connection-open { color: #4ade80; }
+.connection-connecting .connection-dot { background: #f59e0b; animation: connection-pulse 1.1s ease-in-out infinite; }
+.connection-connecting { color: #f59e0b; }
+.connection-closed .connection-dot { background: #f87171; }
+.connection-closed { color: #f87171; }
+/* Unauthorized (locked) state: a distinct violet so the four
+   connection states are each colour-unique, alongside their text
+   label. The text label is the primary carrier of state — the
+   colour is the secondary cue — so a colour-blind user still sees
+   "locked" on the dot. */
+.connection-unauthorized .connection-dot { background: #c084fc; }
+.connection-unauthorized { color: #c084fc; }
+
+@keyframes connection-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.chrome-btn {
+  /* Icon-only chrome controls: the glyph may scale down with
+     the bottom-bar preference, but the hit area never drops below the
+     44px touch minimum. Inline-flex keeps the glyph centred in the
+     expanded box. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: calc(8px * var(--bottom-scale, 1)) calc(12px * var(--bottom-scale, 1));
+  border-radius: 9px;
+  background: #1b222a;
+  border: 1px solid #2a333d;
+  color: #e6e9ef;
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  touch-action: manipulation;
+  transition: background 80ms ease, transform 80ms ease;
+}
+
+/* The trackpad / settings glyphs are Lucide SVGs sized via a JSX ``size``
+   prop (fixed px); override here so they scale with the bottom-bar size
+   preference like the rest of the chrome. */
+.chrome-btn > svg {
+  width: calc(18px * var(--bottom-scale, 1));
+  height: calc(18px * var(--bottom-scale, 1));
+}
+
+.chrome-btn:active { transform: scale(0.97); background: #2a333d; }
+.chrome-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.chrome-btn-active { background: #2a333d; border-color: #3fb1d8; color: #7dd3fc; }
+
+/* Passive playback indicator: the media icon stays in
+   its idle outlined / active accent treatment (matching the rest of
+   the chrome), and a small green dot in the top-right corner pulses
+   outward whenever at least one MPRIS player is ``Playing``. The
+   dot reads as the same "live signal" affordance chat apps use for
+   recording indicators, and crucially doesn't compete with the
+   cyan accent of ``chrome-btn-active`` — the icon stays cyan when
+   the view is open, the dot independently tells you something is
+   playing, and the two stack cleanly when both are true.
+
+   The dot sits on top of the icon's corner instead of replacing
+   anything, so the visual stays calm: the icon itself never moves,
+   and the only motion is a single 7px pulse on a 1.6s loop.
+   ``prefers-reduced-motion`` users get the static dot
+   with no animation, keeping the affordance without the motion. */
+.chrome-btn-playing {
+  position: relative;
+}
+.chrome-btn-playing::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+  animation: chrome-media-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes chrome-media-dot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+  50%      { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chrome-btn-playing::after {
+    animation: none;
+  }
+}
+
+/* Reusable screen-reader-only utility. Elements with this class are
+   invisible to sighted users but read by screen readers. Uses the
+   1px-clip trick: width/height 1px, overflow hidden, and clip to
+   zero-rect so the text stays in the accessibility tree without
+   occupying visual space. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Screen-reader-only state label for the now playing button.
+   The pulsing green dot is a colour-only
+   carrier — a colour-blind user sees a dot they can't tell apart
+   from a "ready" state, and a screen reader user gets no signal
+   at all. The hidden text below surfaces the same info via the
+   standard "screen-reader-only" 1px-clip trick (same as
+   .media-status below). */
+.chrome-btn-sr-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -1,0 +1,145 @@
+/* ---------------------------------------------------------------------------
+ * Trackpad view: absolute pointing surface for relative cursor movement.
+ * ------------------------------------------------------------------------- */
+
+.trackpad {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 2px solid #2a333d;
+  border-radius: 16px;
+  color: #2a333d;
+  background: linear-gradient(180deg, #11161b, #0d1116);
+  /* Pointer Events only — must not scroll, pinch, or bounce. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+
+.trackpad-hint {
+  font-size: clamp(20px, 4vw, 30px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Manual control mode: strip at the top, trackpad fills
+ * the surface area, hidden input sits BEHIND the trackpad (pointer-events:
+ * none, opacity 0) so it can host the IME without ever intercepting
+ * touches. The IME is opt-in via the strip's keyboard-icon button.
+ * ------------------------------------------------------------------------- */
+
+.manual-control {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+}
+
+.manual-surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.manual-surface .trackpad {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.kbd-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  outline: none;
+  color: transparent;
+  caret-color: #7dd3fc;
+  /* >=16px keeps iOS from auto-zooming the page when the input focuses. */
+  font-size: 16px;
+  /* Pointer events go to the trackpad on top; this field exists only to
+     host the IME. opacity:0 keeps the field invisible without disabling
+     hit-testing (which would prevent focus()). */
+  pointer-events: none;
+  opacity: 0;
+}
+
+.kbd-strip {
+  /* Fixed 4x2 keypad: arrows on the top row, the command keys
+     + Ctrl + IME on the bottom. A deliberate grid (rather than flex-wrap)
+     keeps the four arrows from splitting across rows at phone widths,
+     while every key still clears the 44px touch minimum with an 8px gap. */
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.kbd-strip-btn {
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Armed sticky Ctrl: the next key press is sent as ctrl+<key>, then the
+   modifier disarms. Same cyan accent as an active chrome view so the
+   armed state is unmistakable. */
+.kbd-strip-ctrl-armed {
+  background: #2a333d;
+  border-color: #3fb1d8;
+  color: #7dd3fc;
+}
+
+.kbd-strip-ime {
+  flex: 0 0 auto;
+  padding: 0 14px;
+}
+
+.kbd-strip-ime-open {
+  background: #2a333d;
+  border-color: #3fb1d8;
+  color: #7dd3fc;
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: #6b7785;
+}
+
+/* Chrome now-playing view. Holds the
+   ``NowPlayingCell``; stays the same shell whether the cell is
+   showing rows or its single "Nothing playing" row. */
+.nowplaying {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 8px 4px 0 4px;
+  min-height: 0;
+}
+
+.nowplaying-empty {
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: #1b222a;
+  border: 1px dashed #2a333d;
+  color: #8a96a3;
+  font-size: calc(14px * var(--label-scale, 1));
+  text-align: center;
+  margin: auto;
+}

@@ -16,7 +16,7 @@ import { keyHint } from "./key-hint";
 import type { HostPlatform } from "./key-hint";
 import { applyFace, hasControl } from "./widget-state";
 
-/** Must match ``.grid { gap }`` in ``style.css``. */
+/** Must match ``.grid { gap }`` in ``styles/grid.css``. */
 const GRID_GAP = 8;
 
 type Props = {

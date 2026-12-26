@@ -16,7 +16,7 @@ import { computeReflow, fillRows } from "./reflow";
 import type { OverflowMode } from "./reflow";
 import { CELL_SIZE_MAX, CELL_SIZE_MIN, CELL_SIZE_STEP } from "./settings-store";
 
-/** Must match ``.grid { gap }`` in ``style.css`` and ``GRID_GAP`` in ``ButtonGrid.tsx``. */
+/** Must match ``.grid { gap }`` in ``styles/grid.css`` and ``GRID_GAP`` in ``ButtonGrid.tsx``. */
 const GAP = 8;
 
 /* Sandbox bounds, in the drawing's own pixels. */
