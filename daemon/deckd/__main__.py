@@ -25,9 +25,10 @@ from .input import (
 )
 from .keymap import LayoutKeymaps
 from .logging_setup import setup_logging
-from .platform import default_backend, default_sensor_manager
+from .platform import default_backend
 from .media import MediaManager
 from .origin import normalize_allowed_origins
+from .sensors import default_sensor_manager
 from .server import PortInUseError, Server
 
 
@@ -90,7 +91,7 @@ def _build_sinks() -> tuple[object | None, ScrollSink, KeySink]:
         return None, LoggingScrollSink(), LoggingKeySink()
     try:
         if sys.platform == "darwin":
-            from .platform_macos import MacKeySink, MacScrollSink
+            from .input_macos import MacKeySink, MacScrollSink
 
             sink = MacKeySink()
             return sink, MacScrollSink(), sink

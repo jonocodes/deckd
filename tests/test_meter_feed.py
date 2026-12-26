@@ -11,7 +11,7 @@ import pytest
 from deckd import protocol as p
 from deckd.decks import Deck
 from deckd.meters import MeterFeed
-from deckd.platform import SensorReading
+from deckd.sensors import SensorReading
 from deckd.sessions import SessionHub
 from deckd.tasks import run_pump
 

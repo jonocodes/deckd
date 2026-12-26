@@ -20,7 +20,8 @@ if TYPE_CHECKING:
     from .decks import Deck, DeckStore
     from .media import MediaState
     from .mpris import ChromeMediaState, MprisBackend
-    from .platform import AppInfo, PlatformBackend, SensorManager
+    from .platform import AppInfo, PlatformBackend
+    from .sensors import SensorManager
 
 log = logging.getLogger("deckd.diagnostics")
 

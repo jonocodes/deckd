@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from conftest import DECKS_DIR, ServerHandle, make_test_server
 from deckd.decks import DeckLoadError
-from deckd.platform import SensorManager, SensorReading, SensorSource
+from deckd.sensors import SensorManager, SensorReading, SensorSource
 from deckd.protocol import WidgetUpdateMessage
 
 

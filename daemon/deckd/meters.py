@@ -11,7 +11,7 @@ from .tasks import run_pump
 
 if TYPE_CHECKING:
     from .decks import Deck, Widget
-    from .platform import SensorManager, SensorReading
+    from .sensors import SensorManager, SensorReading
     from .sessions import Session, SessionHub
 
 

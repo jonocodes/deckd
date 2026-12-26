@@ -55,22 +55,22 @@ def _refused_target(script: str, stderr: str) -> str | None:
 def _permission_refusal(script: str, stderr: str) -> PermissionDenied | None:
     """System Events refusals are the grants deckd's own keys and focus use, so
     they feed the shared ledger (and banner); other apps only toast."""
-    from . import platform_macos as mac
+    from . import macos_permissions as tcc
 
-    issue = mac.classify_osascript_error(stderr)
+    issue = tcc.classify_osascript_error(stderr)
     if issue is None:
         return None
-    app = mac._responsible_app_name()
-    if issue == mac.ACCESSIBILITY_MISSING:
-        mac.PERMISSIONS.record_failure(stderr)
+    app = tcc._responsible_app_name()
+    if issue == tcc.ACCESSIBILITY_MISSING:
+        tcc.PERMISSIONS.record_failure(stderr)
         return PermissionDenied(
             issue, f"AppleScript blocked: {app} needs Accessibility permission."
         )
     target = _refused_target(script, stderr)
     if target == _SYSTEM_EVENTS:
-        mac.PERMISSIONS.record_failure(stderr)
+        tcc.PERMISSIONS.record_failure(stderr)
         return PermissionDenied(
-            mac.AUTOMATION_MISSING,
+            tcc.AUTOMATION_MISSING,
             f"AppleScript blocked: {app} needs Automation permission to "
             f"control {_SYSTEM_EVENTS}.",
         )

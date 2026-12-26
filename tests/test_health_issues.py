@@ -34,9 +34,10 @@ def test_base_backend_reports_no_issues() -> None:
 
 
 def test_mac_backend_reports_missing_accessibility(monkeypatch) -> None:
+    import deckd.macos_permissions as tcc
     import deckd.platform_macos as mac
 
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)  # the packaged app
 
     issues = mac.MacFocusBackend().health_issues()
@@ -59,11 +60,12 @@ def test_mac_backend_reports_missing_accessibility(monkeypatch) -> None:
 def test_mac_backend_from_a_checkout_names_the_terminal(monkeypatch) -> None:
     """From a source checkout the grant belongs to the terminal, whose
     bundle id deckd doesn't know, so no tccutil command is offered."""
+    import deckd.macos_permissions as tcc
     import deckd.platform_macos as mac
 
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
     monkeypatch.delattr(sys, "frozen", raising=False)
-    monkeypatch.setattr(mac, "_terminal_name", lambda: "iTerm.app")
+    monkeypatch.setattr(tcc, "_terminal_name", lambda: "iTerm.app")
 
     (issue,) = mac.MacFocusBackend().health_issues()
     assert "iTerm.app" in " ".join(issue.fix_steps)
@@ -74,12 +76,12 @@ def test_input_monitoring_hint_names_the_bundle_when_frozen(monkeypatch, caplog)
     """The packaged app's parent process is /sbin/launchd."""
     import logging
 
-    import deckd.platform_macos as mac
+    import deckd.macos_permissions as tcc
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(mac, "_terminal_name", lambda: "/sbin/launchd")
-    with caplog.at_level(logging.INFO, logger="deckd.platform_macos"):
-        mac._log_input_monitoring_hint("[mac scroll]")
+    monkeypatch.setattr(tcc, "_terminal_name", lambda: "/sbin/launchd")
+    with caplog.at_level(logging.INFO, logger="deckd.macos_permissions"):
+        tcc._log_input_monitoring_hint("[mac scroll]")
     assert "deckd.app" in caplog.text
     assert "/sbin/launchd" not in caplog.text
 
@@ -87,20 +89,22 @@ def test_input_monitoring_hint_names_the_bundle_when_frozen(monkeypatch, caplog)
 @pytest.mark.parametrize("trusted", [True, None])
 def test_mac_backend_quiet_when_trusted_or_unknown(monkeypatch, trusted) -> None:
     """``None`` is "can't tell" (no PyObjC): never cry wolf."""
+    import deckd.macos_permissions as tcc
     import deckd.platform_macos as mac
 
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: trusted)
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: trusted)
     assert mac.MacFocusBackend().health_issues() == []
 
 
 def test_mac_backend_rechecks_trust_on_every_call(monkeypatch) -> None:
     """The poller relies on each call re-reading trust, so a grant made
     while the daemon runs clears the issue without a restart."""
+    import deckd.macos_permissions as tcc
     import deckd.platform_macos as mac
 
     trusted = {"value": False}
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: trusted["value"])
-    monkeypatch.setattr(mac, "_responsible_app_name", lambda: "deckd.app")
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: trusted["value"])
+    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "deckd.app")
     backend = mac.MacFocusBackend()
 
     assert backend.health_issues()
@@ -109,18 +113,18 @@ def test_mac_backend_rechecks_trust_on_every_call(monkeypatch) -> None:
 
 
 def test_responsible_app_is_the_bundle_when_frozen(monkeypatch) -> None:
-    import deckd.platform_macos as mac
+    import deckd.macos_permissions as tcc
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert mac._responsible_app_name() == "deckd.app"
+    assert tcc._responsible_app_name() == "deckd.app"
 
 
 def test_responsible_app_is_the_terminal_from_a_checkout(monkeypatch) -> None:
-    import deckd.platform_macos as mac
+    import deckd.macos_permissions as tcc
 
     monkeypatch.delattr(sys, "frozen", raising=False)
-    monkeypatch.setattr(mac, "_terminal_name", lambda: "iTerm.app")
-    assert mac._responsible_app_name() == "iTerm.app"
+    monkeypatch.setattr(tcc, "_terminal_name", lambda: "iTerm.app")
+    assert tcc._responsible_app_name() == "iTerm.app"
 
 
 def test_health_message_wire_shape() -> None:

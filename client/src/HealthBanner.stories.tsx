@@ -5,7 +5,7 @@ import type { HealthIssue } from "./protocol";
 export default { title: "HealthBanner" };
 
 /** The macOS Accessibility issue, worded like the daemon's
- * (``deckd.platform_macos._accessibility_missing_issue``) for the packaged
+ * (``deckd.macos_permissions._accessibility_missing_issue``) for the packaged
  * app. A hand copy for layout review; the daemon's text is the source. */
 const AX: HealthIssue = {
   id: "accessibility_missing",
@@ -42,7 +42,7 @@ export const Warning: Story = () => (
 );
 
 /** The macOS Automation issue, worded like
- * ``deckd.platform_macos._automation_missing_issue`` for the packaged app. */
+ * ``deckd.macos_permissions._automation_missing_issue`` for the packaged app. */
 const AUTOMATION: HealthIssue = {
   id: "automation_system_events_missing",
   severity: "error",

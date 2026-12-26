@@ -63,6 +63,7 @@ a = Analysis(
         "deckd.macos_app",
         "deckd._version",  # setuptools-scm, written at install (ADR-0013)
         "deckd.platform_macos",
+        "deckd.input_macos",
         "deckd.mac_app_icons",  # imported lazily by desktop_icons on darwin
         "objc",
         "AppKit",

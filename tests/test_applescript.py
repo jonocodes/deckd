@@ -12,7 +12,7 @@ from aiohttp.test_utils import TestServer
 from pydantic import ValidationError
 
 import deckd.applescript as applescript_mod
-import deckd.platform_macos as mac
+import deckd.macos_permissions as tcc
 from deckd.actions import ActionContext, action_label, execute as run_action
 from deckd.decks import Action, Macro, MacroStep, Widget, load_deck
 from deckd.input import PermissionDenied
@@ -73,11 +73,11 @@ def spawner(monkeypatch: pytest.MonkeyPatch) -> _Spawner:
 
 
 @pytest.fixture
-def ledger(monkeypatch: pytest.MonkeyPatch) -> mac.PermissionLedger:
+def ledger(monkeypatch: pytest.MonkeyPatch) -> tcc.PermissionLedger:
     """The ledger is process-wide; a fresh one keeps denials from leaking."""
-    fresh = mac.PermissionLedger()
-    monkeypatch.setattr(mac, "PERMISSIONS", fresh)
-    monkeypatch.setattr(mac, "_responsible_app_name", lambda: "deckd.app")
+    fresh = tcc.PermissionLedger()
+    monkeypatch.setattr(tcc, "PERMISSIONS", fresh)
+    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "deckd.app")
     return fresh
 
 
@@ -159,7 +159,7 @@ def test_argv_keeps_blank_lines_inside_the_script() -> None:
 
 
 async def test_press_runs_osascript_without_a_shell(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     await run_action(_widget('tell application "Music" to playpause'), _ctx())
 
@@ -172,7 +172,7 @@ async def test_press_runs_osascript_without_a_shell(
 
 
 async def test_press_logs_output_at_debug(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     spawner.proc = _FakeProc(stdout=b"2\n")
@@ -183,14 +183,14 @@ async def test_press_logs_output_at_debug(
 
 
 async def test_run_applescript_returns_stdout(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(stdout=b"Finder\n")
     assert await applescript_mod.run_applescript("return 1") == "Finder"
 
 
 async def test_timeout_kills_osascript_and_logs(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setattr(applescript_mod, "OSASCRIPT_TIMEOUT_S", 0.05)
@@ -202,7 +202,7 @@ async def test_timeout_kills_osascript_and_logs(
 
 
 async def test_timeout_raises_from_run_applescript(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(hang=True)
     with pytest.raises(applescript_mod.AppleScriptFailed, match="timed out"):
@@ -211,7 +211,7 @@ async def test_timeout_raises_from_run_applescript(
 
 
 async def test_cancelled_press_kills_osascript(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(hang=True)
     task = asyncio.create_task(run_action(_widget("delay 60"), _ctx()))
@@ -223,7 +223,7 @@ async def test_cancelled_press_kills_osascript(
 
 
 async def test_unrelated_script_error_is_logged_not_raised(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     spawner.proc = _FakeProc(
@@ -237,7 +237,7 @@ async def test_unrelated_script_error_is_logged_not_raised(
 
 
 async def test_automation_refused_for_target_app(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(
         returncode=1,
@@ -258,7 +258,7 @@ async def test_automation_refused_for_target_app(
 
 
 async def test_automation_target_falls_back_to_the_script(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     """The error text is localised; the number and the script are not."""
     spawner.proc = _FakeProc(
@@ -271,7 +271,7 @@ async def test_automation_target_falls_back_to_the_script(
 
 
 async def test_automation_target_unknown_still_names_the_permission(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(
         returncode=1, stderr=b"0:35: execution error: nope. (-1743)\n",
@@ -286,7 +286,7 @@ async def test_automation_target_unknown_still_names_the_permission(
 
 
 async def test_automation_refused_for_system_events_feeds_the_banner(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(
         returncode=1,
@@ -300,13 +300,13 @@ async def test_automation_refused_for_system_events_feeds_the_banner(
             _widget('tell application "System Events" to get name of processes'),
             _ctx(),
         )
-    assert info.value.issue_id == mac.AUTOMATION_MISSING
+    assert info.value.issue_id == tcc.AUTOMATION_MISSING
     assert "System Events" in info.value.message
-    assert ledger.denied() == frozenset({mac.AUTOMATION_MISSING})
+    assert ledger.denied() == frozenset({tcc.AUTOMATION_MISSING})
 
 
 async def test_keystroke_refused_maps_to_accessibility(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(
         returncode=1,
@@ -319,9 +319,9 @@ async def test_keystroke_refused_maps_to_accessibility(
         await run_action(
             _widget('tell application "System Events" to keystroke "a"'), _ctx(),
         )
-    assert info.value.issue_id == mac.ACCESSIBILITY_MISSING
+    assert info.value.issue_id == tcc.ACCESSIBILITY_MISSING
     assert "Accessibility" in info.value.message
-    assert ledger.denied() == frozenset({mac.ACCESSIBILITY_MISSING})
+    assert ledger.denied() == frozenset({tcc.ACCESSIBILITY_MISSING})
 
 
 async def test_non_macos_press_logs_and_does_nothing(
@@ -349,7 +349,7 @@ async def test_non_macos_macro_step_fails_the_step(
 
 
 async def test_macro_step_runs_osascript_on_macos(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     widget = Widget(
         id="m",
@@ -362,7 +362,7 @@ async def test_macro_step_runs_osascript_on_macos(
 
 
 async def test_macro_step_refusal_propagates(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
 ) -> None:
     spawner.proc = _FakeProc(
         returncode=1, stderr=b"0:9: execution error: x (-1743)\n",
@@ -400,7 +400,7 @@ async def _read_until(ws, msg_type: str, timeout: float = 2.0) -> dict:
 
 
 async def test_refused_script_toasts_the_presser(
-    spawner: _Spawner, as_macos: None, ledger: mac.PermissionLedger,
+    spawner: _Spawner, as_macos: None, ledger: tcc.PermissionLedger,
     tmp_path: Path,
 ) -> None:
     spawner.proc = _FakeProc(

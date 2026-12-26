@@ -9,12 +9,8 @@ from __future__ import annotations
 
 import asyncio
 
-from deckd.platform import (
-    AppInfo,
-    GnomeShellFocusBackend,
-    RaiseWindowFailed,
-    WindowInfo,
-)
+from deckd.platform import AppInfo, RaiseWindowFailed, WindowInfo
+from deckd.platform_gnome import GnomeShellFocusBackend
 
 BOGUS_WINDOW_ID = "deckd-smoke-bogus-window-id"
 

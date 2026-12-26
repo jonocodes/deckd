@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "daemon"))
 
-from deckd.platform import _window_info_from_payload  # noqa: E402  (path mutation above)
+from deckd.platform_gnome import _window_info_from_payload  # noqa: E402  (path mutation above)
 
 
 async def _xdotool_windows() -> list[dict]:

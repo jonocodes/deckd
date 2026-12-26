@@ -9,16 +9,10 @@ import pytest
 from conftest import requires_dbus
 
 from deckd import platform as plat
-from deckd.platform import (
-    AppInfo,
-    DeckdFocusCache,
-    DeckdFocusDBusService,
-    FocusBackendUnavailable,
-    GnomeShellFocusBackend,
-    KdeFocusBackend,
-    PlatformBackend,
-    X11FocusBackend,
-)
+from deckd.platform import AppInfo, FocusBackendUnavailable, PlatformBackend
+from deckd.platform_gnome import GnomeShellFocusBackend
+from deckd.platform_kde import DeckdFocusCache, DeckdFocusDBusService, KdeFocusBackend
+from deckd.platform_x11 import X11FocusBackend
 
 # The KDE backend imports ``dbus_fast.service``, an optional extra.
 pytestmark = requires_dbus
@@ -543,7 +537,7 @@ async def test_kde_backend_start_logs_install_hint_on_success(caplog) -> None:
 
     bus = FakeKdeBus()
     backend = KdeFocusBackend(bus_factory=lambda: bus)
-    with caplog.at_level(logging.INFO, logger="deckd.platform"):
+    with caplog.at_level(logging.INFO, logger="deckd.platform_kde"):
         await backend.start()
     hint_records = [r for r in caplog.records if "install-focus-kwin" in r.getMessage()]
     assert hint_records, "expected the install-focus-kwin hint to be logged on start"

@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+import deckd.input_macos as input_mac
+import deckd.macos_permissions as tcc
 import deckd.platform_macos as mac
 from deckd.input import PermissionDenied
 
@@ -27,8 +29,8 @@ STDERR_1002 = (
 def _isolated(monkeypatch):
     """Trusted for Accessibility and named like the packaged app. (conftest
     already stubs the Automation probe and gives each test a fresh ledger.)"""
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: True)
-    monkeypatch.setattr(mac, "_responsible_app_name", lambda: "deckd.app")
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: True)
+    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "deckd.app")
 
 
 @pytest.mark.parametrize(
@@ -43,7 +45,7 @@ def _isolated(monkeypatch):
     ],
 )
 def test_classifies_permission_errors(stderr: str, expected: str) -> None:
-    assert mac.classify_osascript_error(stderr) == expected
+    assert tcc.classify_osascript_error(stderr) == expected
 
 
 @pytest.mark.parametrize(
@@ -61,17 +63,17 @@ def test_classifies_permission_errors(stderr: str, expected: str) -> None:
     ],
 )
 def test_unrelated_errors_are_not_permission_errors(stderr: str) -> None:
-    assert mac.classify_osascript_error(stderr) is None
+    assert tcc.classify_osascript_error(stderr) is None
 
 
 def test_ledger_records_a_denial() -> None:
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     assert ledger.observe(1, STDERR_1743, keystroke=True) == AUTOMATION
     assert ledger.denied() == {AUTOMATION}
 
 
 def test_ledger_ignores_unrelated_failures() -> None:
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1743, keystroke=False)
     assert ledger.observe(1, "0:1: execution error: boom (-1719)", keystroke=True) is None
     # An unrelated failure says nothing about the grant either way.
@@ -81,7 +83,7 @@ def test_ledger_ignores_unrelated_failures() -> None:
 def test_ledger_accessibility_denial_proves_automation() -> None:
     """``(1002)`` comes back *from* System Events, so the Apple event got
     through: Automation is granted even if an earlier call said otherwise."""
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1743, keystroke=True)
     ledger.observe(1, STDERR_1002, keystroke=True)
     assert ledger.denied() == {ACCESSIBILITY}
@@ -89,7 +91,7 @@ def test_ledger_accessibility_denial_proves_automation() -> None:
 
 def test_ledger_focus_success_clears_automation_only() -> None:
     """A focus query only proves Automation; it sends no keystrokes."""
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1002, keystroke=True)
     ledger.observe(1, STDERR_1743, keystroke=False)
     ledger.observe(0, "", keystroke=False)
@@ -97,7 +99,7 @@ def test_ledger_focus_success_clears_automation_only() -> None:
 
 
 def test_ledger_keystroke_success_clears_both() -> None:
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1002, keystroke=True)
     ledger.observe(0, "", keystroke=True)
     assert ledger.denied() == frozenset()
@@ -114,20 +116,20 @@ def test_ledger_keystroke_success_clears_both() -> None:
     ],
 )
 def test_automation_status_mapping(status: int, expected: bool | None) -> None:
-    assert mac._automation_status(status) is expected
+    assert tcc._automation_status(status) is expected
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs CoreServices")
 def test_automation_probe_runs_on_macos(monkeypatch) -> None:
     """The real ctypes call answers without prompting or raising."""
     monkeypatch.undo()  # drop the autouse stub for this one
-    assert mac._automation_permission() in (True, False, None)
+    assert tcc._automation_permission() in (True, False, None)
 
 
 def test_automation_probe_is_unknown_off_macos(monkeypatch) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(sys, "platform", "linux")
-    assert mac._automation_permission() is None
+    assert tcc._automation_permission() is None
 
 
 def _ids(backend: mac.MacFocusBackend) -> list[str]:
@@ -135,7 +137,7 @@ def _ids(backend: mac.MacFocusBackend) -> list[str]:
 
 
 def test_proactive_automation_denial_raises_the_issue(monkeypatch) -> None:
-    monkeypatch.setattr(mac, "_automation_permission", lambda: False)
+    monkeypatch.setattr(tcc, "_automation_permission", lambda: False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
 
     issues = mac.MacFocusBackend().health_issues()
@@ -152,8 +154,8 @@ def test_proactive_automation_denial_raises_the_issue(monkeypatch) -> None:
 
 
 def test_automation_issue_from_a_checkout_offers_no_tccutil(monkeypatch) -> None:
-    monkeypatch.setattr(mac, "_automation_permission", lambda: False)
-    monkeypatch.setattr(mac, "_responsible_app_name", lambda: "iTerm.app")
+    monkeypatch.setattr(tcc, "_automation_permission", lambda: False)
+    monkeypatch.setattr(tcc, "_responsible_app_name", lambda: "iTerm.app")
     monkeypatch.delattr(sys, "frozen", raising=False)
 
     (issue,) = mac.MacFocusBackend().health_issues()
@@ -164,20 +166,20 @@ def test_automation_issue_from_a_checkout_offers_no_tccutil(monkeypatch) -> None
 
 @pytest.mark.parametrize("answer", [True, None])
 def test_no_automation_issue_when_granted_or_unknown(monkeypatch, answer) -> None:
-    monkeypatch.setattr(mac, "_automation_permission", lambda: answer)
+    monkeypatch.setattr(tcc, "_automation_permission", lambda: answer)
     assert _ids(mac.MacFocusBackend()) == []
 
 
 def test_both_grants_missing_lists_both(monkeypatch) -> None:
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
-    monkeypatch.setattr(mac, "_automation_permission", lambda: False)
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "_automation_permission", lambda: False)
     assert _ids(mac.MacFocusBackend()) == [ACCESSIBILITY, AUTOMATION]
 
 
 def test_reactive_denial_raises_the_issue_while_the_probe_still_fails() -> None:
     """The proactive check says nothing (or is wrong), but an action saw
     -1743: the issue stands as long as a re-probe still fails."""
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1743, keystroke=True)
     probes: list[int] = []
 
@@ -191,7 +193,7 @@ def test_reactive_denial_raises_the_issue_while_the_probe_still_fails() -> None:
 
 
 def test_reactive_issue_clears_once_the_probe_succeeds() -> None:
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1002, keystroke=True)
     result = {"value": (1, STDERR_1002)}
     backend = mac.MacFocusBackend(ledger=ledger, keystroke_probe=lambda: result["value"])
@@ -209,8 +211,8 @@ def test_no_probe_while_nothing_is_held() -> None:
 
 
 def test_reactive_accessibility_is_not_listed_twice(monkeypatch) -> None:
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
-    ledger = mac.PermissionLedger()
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1002, keystroke=True)
     backend = mac.MacFocusBackend(ledger=ledger, keystroke_probe=lambda: (1, STDERR_1002))
     assert _ids(backend) == [ACCESSIBILITY]
@@ -221,7 +223,7 @@ async def test_focus_query_denial_is_recorded(monkeypatch) -> None:
         raise RuntimeError(f"osascript -e ... failed: {STDERR_1743}")
 
     monkeypatch.setattr(mac, "_run", denied)
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     with pytest.raises(RuntimeError):
         await mac.MacFocusBackend(ledger=ledger).get_active_app()
     assert ledger.denied() == {AUTOMATION}
@@ -232,7 +234,7 @@ async def test_focus_query_success_clears_automation(monkeypatch) -> None:
         return "Firefox|||New Tab"
 
     monkeypatch.setattr(mac, "_run", ok)
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1743, keystroke=False)
     app = await mac.MacFocusBackend(ledger=ledger).get_active_app()
     assert app.app_id == "Firefox"
@@ -252,9 +254,9 @@ class _FakePopen:
         return "", self._stderr
 
 
-def _sink(ledger: mac.PermissionLedger) -> mac.MacKeySink:
+def _sink(ledger: tcc.PermissionLedger) -> input_mac.MacKeySink:
     # Skip __init__: it runs real osascript / Quartz probes.
-    sink = mac.MacKeySink.__new__(mac.MacKeySink)
+    sink = input_mac.MacKeySink.__new__(input_mac.MacKeySink)
     sink._ledger = ledger
     return sink
 
@@ -270,8 +272,8 @@ CMD_N = [125, 49]  # super+n
     ],
 )
 def test_key_sink_raises_permission_denied(monkeypatch, stderr, issue_id, named) -> None:
-    monkeypatch.setattr(mac.subprocess, "Popen", _FakePopen(1, stderr))
-    ledger = mac.PermissionLedger()
+    monkeypatch.setattr(input_mac.subprocess, "Popen", _FakePopen(1, stderr))
+    ledger = tcc.PermissionLedger()
 
     with pytest.raises(PermissionDenied) as info:
         _sink(ledger).emit_key(CMD_N)
@@ -285,16 +287,16 @@ def test_key_sink_raises_permission_denied(monkeypatch, stderr, issue_id, named)
 
 def test_key_sink_unrelated_error_does_not_raise(monkeypatch) -> None:
     monkeypatch.setattr(
-        mac.subprocess, "Popen", _FakePopen(1, "0:1: execution error: boom (-1719)")
+        input_mac.subprocess, "Popen", _FakePopen(1, "0:1: execution error: boom (-1719)")
     )
-    ledger = mac.PermissionLedger()
+    ledger = tcc.PermissionLedger()
     _sink(ledger).emit_key(CMD_N)  # logged, not raised
     assert ledger.denied() == frozenset()
 
 
 def test_key_sink_success_clears_the_ledger(monkeypatch) -> None:
-    monkeypatch.setattr(mac.subprocess, "Popen", _FakePopen(0, ""))
-    ledger = mac.PermissionLedger()
+    monkeypatch.setattr(input_mac.subprocess, "Popen", _FakePopen(0, ""))
+    ledger = tcc.PermissionLedger()
     ledger.observe(1, STDERR_1002, keystroke=True)
     _sink(ledger).emit_key(CMD_N)
     assert ledger.denied() == frozenset()
@@ -308,8 +310,8 @@ def test_startup_probe_feeds_the_ledger(monkeypatch) -> None:
         returncode = 1
         stderr = STDERR_1743
 
-    monkeypatch.setattr(mac.subprocess, "run", lambda *a, **k: _Done())
-    ledger = mac.PermissionLedger()
+    monkeypatch.setattr(tcc.subprocess, "run", lambda *a, **k: _Done())
+    ledger = tcc.PermissionLedger()
     _sink(ledger)._check_system_events()
     assert ledger.denied() == {AUTOMATION}
 
@@ -338,13 +340,13 @@ def test_request_accessibility_asks_with_the_prompt_option(
     fake = _FakeAX(trusted, export_constant=export_constant)
     monkeypatch.setitem(sys.modules, "ApplicationServices", fake)
 
-    assert mac.request_accessibility() is trusted
+    assert tcc.request_accessibility() is trusted
     assert fake.calls == [{"AXTrustedCheckOptionPrompt": True}]
 
 
 def test_request_accessibility_is_unknown_without_pyobjc(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "ApplicationServices", None)  # import fails
-    assert mac.request_accessibility() is None
+    assert tcc.request_accessibility() is None
 
 
 def test_accessibility_settings_url_opens_the_accessibility_pane() -> None:
@@ -359,7 +361,7 @@ def test_packaged_accessibility_fix_points_at_the_menu_item(monkeypatch) -> None
     user to the menu item, not to the + button."""
     from deckd.macos_app import GRANT_ACCESSIBILITY_TITLE
 
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
 
     (issue,) = mac.MacFocusBackend().health_issues()
@@ -372,9 +374,18 @@ def test_checkout_accessibility_fix_has_no_menu_item(monkeypatch) -> None:
     """A checkout's grant belongs to the terminal: there's no deckd menu."""
     from deckd.macos_app import GRANT_ACCESSIBILITY_TITLE
 
-    monkeypatch.setattr(mac, "_ax_trusted", lambda: False)
+    monkeypatch.setattr(tcc, "_ax_trusted", lambda: False)
     monkeypatch.delattr(sys, "frozen", raising=False)
-    monkeypatch.setattr(mac, "_terminal_name", lambda: "iTerm.app")
+    monkeypatch.setattr(tcc, "_terminal_name", lambda: "iTerm.app")
 
     (issue,) = mac.MacFocusBackend().health_issues()
     assert GRANT_ACCESSIBILITY_TITLE not in " ".join(issue.fix_steps)
+
+
+def test_terminal_name_names_the_enclosing_app_bundle(monkeypatch) -> None:
+    """Launched from Finder, deckd's parent is launchd, but the grant belongs to the .app."""
+    monkeypatch.delenv("TERM_PROGRAM", raising=False)
+    monkeypatch.setattr(
+        tcc.sys, "executable", "/Applications/deckd.app/Contents/MacOS/deckd"
+    )
+    assert tcc._terminal_name() == "deckd.app"
