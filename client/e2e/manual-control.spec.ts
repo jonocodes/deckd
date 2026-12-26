@@ -1,7 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
-import { unlinkSync } from "node:fs";
-
-import { daemonLogPath, keyLogEntries, readDaemonLog, waitForKeyLog } from "./daemon-log.js";
+import { keyLogEntries, readDaemonLog, waitForKeyLog } from "./daemons.js";
+import { test, expect, type Page } from "./test.js";
 
 const KEY_A = 30;
 const KEY_B = 48;
@@ -59,22 +57,22 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
     await expect(page.locator(".kbd-strip-ime")).toHaveAttribute("aria-pressed", "false");
   });
 
-  test("iOS-style keydown → type message → daemon logs the literal keycode", async ({ page }) => {
+  test("iOS-style keydown → type message → daemon logs the literal keycode", async ({ page, daemonLog }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
-    const baseline = readDaemonLog().length;
+    const baseline = readDaemonLog(daemonLog).length;
     await raiseIme(page);
     await page.locator(".kbd-input").evaluate((el) =>
       el.dispatchEvent(
         new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }),
       ),
     );
-    await waitForKeyLog([KEY_A], baseline);
-    expect(keyLogEntries(baseline)).toEqual([[KEY_A]]);
+    await waitForKeyLog(daemonLog, [KEY_A], baseline);
+    expect(keyLogEntries(daemonLog, baseline)).toEqual([[KEY_A]]);
   });
 
-  test("Android-style input event → sendDelta diff → daemon logs the inserted keycodes", async ({ page }) => {
+  test("Android-style input event → sendDelta diff → daemon logs the inserted keycodes", async ({ page, daemonLog }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
-    const baseline = readDaemonLog().length;
+    const baseline = readDaemonLog(daemonLog).length;
     await raiseIme(page);
     await page.locator(".kbd-input").evaluate((el) => {
       el.value = "h";
@@ -82,13 +80,13 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
         new InputEvent("input", { bubbles: true, inputType: "insertText", data: "h" }),
       );
     });
-    await waitForKeyLog([KEY_H], baseline);
-    expect(keyLogEntries(baseline)).toEqual([[KEY_H]]);
+    await waitForKeyLog(daemonLog, [KEY_H], baseline);
+    expect(keyLogEntries(daemonLog, baseline)).toEqual([[KEY_H]]);
   });
 
-  test("beforeinput deleteContentBackward on empty field → daemon logs backspace", async ({ page }) => {
+  test("beforeinput deleteContentBackward on empty field → daemon logs backspace", async ({ page, daemonLog }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
-    const baseline = readDaemonLog().length;
+    const baseline = readDaemonLog(daemonLog).length;
     await raiseIme(page);
     await page.locator(".kbd-input").evaluate((el) =>
       el.dispatchEvent(
@@ -99,13 +97,13 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
         }),
       ),
     );
-    await waitForKeyLog([KEY_BACKSPACE], baseline);
-    expect(keyLogEntries(baseline)).toEqual([[KEY_BACKSPACE]]);
+    await waitForKeyLog(daemonLog, [KEY_BACKSPACE], baseline);
+    expect(keyLogEntries(daemonLog, baseline)).toEqual([[KEY_BACKSPACE]]);
   });
 
-  test("beforeinput insertParagraph → daemon logs enter", async ({ page }) => {
+  test("beforeinput insertParagraph → daemon logs enter", async ({ page, daemonLog }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
-    const baseline = readDaemonLog().length;
+    const baseline = readDaemonLog(daemonLog).length;
     await raiseIme(page);
     await page.locator(".kbd-input").evaluate((el) =>
       el.dispatchEvent(
@@ -116,13 +114,13 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
         }),
       ),
     );
-    await waitForKeyLog([KEY_ENTER], baseline);
-    expect(keyLogEntries(baseline)).toEqual([[KEY_ENTER]]);
+    await waitForKeyLog(daemonLog, [KEY_ENTER], baseline);
+    expect(keyLogEntries(daemonLog, baseline)).toEqual([[KEY_ENTER]]);
   });
 
-  test("caps and shifted symbols ride Shift + base key (US layout)", async ({ page }) => {
+  test("caps and shifted symbols ride Shift + base key (US layout)", async ({ page, daemonLog }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
-    const baseline = readDaemonLog().length;
+    const baseline = readDaemonLog(daemonLog).length;
     await raiseIme(page);
     const input = page.locator(".kbd-input");
     for (const [set, expected] of [
@@ -139,16 +137,17 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
         },
         set,
       );
-      await waitForKeyLog(expected, baseline);
+      await waitForKeyLog(daemonLog, expected, baseline);
     }
-    expect(keyLogEntries(baseline)).toEqual([[KEY_A], [42, KEY_B], [42, 2]]);
+    expect(keyLogEntries(daemonLog, baseline)).toEqual([[KEY_A], [42, KEY_B], [42, 2]]);
   });
 
   test("strip key button click → named combo (esc, tab, up, left) — IME not needed for keys", async ({
     page,
+    daemonLog,
   }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
-    const baseline = readDaemonLog().length;
+    const baseline = readDaemonLog(daemonLog).length;
     await enterManualControl(page);
     const strip = page.locator(".kbd-strip-btn:not(.kbd-strip-ime)");
     for (const [label, expected] of [
@@ -158,9 +157,9 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
       ["←", [KEY_LEFT]],
     ] as const) {
       await strip.filter({ hasText: label }).click();
-      await waitForKeyLog(expected, baseline);
+      await waitForKeyLog(daemonLog, expected, baseline);
     }
-    expect(keyLogEntries(baseline)).toEqual([
+    expect(keyLogEntries(daemonLog, baseline)).toEqual([
       [KEY_ESC],
       [KEY_TAB],
       [KEY_UP],
@@ -168,9 +167,9 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
     ]);
   });
 
-  test("input resets to empty after a non-composition insert (ephemeral field)", async ({ page }) => {
+  test("input resets to empty after a non-composition insert (ephemeral field)", async ({ page, daemonLog }) => {
     await page.goto("/index.html", { waitUntil: "networkidle" });
-    const baseline = readDaemonLog().length;
+    const baseline = readDaemonLog(daemonLog).length;
     await raiseIme(page);
     await page.locator(".kbd-input").evaluate((el) => {
       el.value = "abc";
@@ -178,7 +177,7 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
         new InputEvent("input", { bubbles: true, inputType: "insertText", data: "abc" }),
       );
     });
-    await waitForKeyLog([KEY_B], baseline);
+    await waitForKeyLog(daemonLog, [KEY_B], baseline);
     await page.waitForFunction(() => {
       const el = document.querySelector(".kbd-input") as HTMLInputElement | null;
       return !!el && el.value === "";
@@ -217,11 +216,3 @@ test.describe("manual control (issue #23 merge) — full pipeline against a logg
   });
 
   });
-
-test.afterAll(() => {
-  try {
-    unlinkSync(daemonLogPath);
-  } catch {
-    /* ignore */
-  }
-});
