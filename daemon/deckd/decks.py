@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fnmatch
+import io
 import logging
 import os
 import re
@@ -456,8 +457,12 @@ def _identify_widget(data: Any, errors: list[Any]) -> str | None:
 
 
 def load_deck(path: Path) -> Deck:
+    return _parse_deck(path.read_text(), path)
+
+
+def _parse_deck(text: str, path: Path) -> Deck:
     try:
-        data = yaml.safe_load(path.read_text())
+        data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise DeckLoadError(
             f"invalid deck YAML at {path}:\n{exc}",
@@ -686,6 +691,22 @@ def _yaml_round_trip() -> Any:
     return y
 
 
+_PYYAML_RESOLVER = yaml.resolver.Resolver()
+_YAML_STR_TAG = "tag:yaml.org,2002:str"
+
+
+def _scalar_for_disk(value: Any) -> Any:
+    """ruamel writes YAML 1.2 but :func:`load_deck` reads YAML 1.1, where a
+    plain ``Off`` is a bool and ``1:30`` an int, so quote those."""
+    from ruamel.yaml.scalarstring import SingleQuotedScalarString
+
+    if isinstance(value, str) and _PYYAML_RESOLVER.resolve(
+        yaml.ScalarNode, value, (True, False)
+    ) != _YAML_STR_TAG:
+        return SingleQuotedScalarString(value)
+    return value
+
+
 def _to_commented(value: Any) -> Any:
     """ruamel keeps key order and block style only for its own containers,
     not plain ``dict`` / ``list``."""
@@ -701,7 +722,7 @@ def _to_commented(value: Any) -> Any:
         for item in value:
             seq.append(_to_commented(item))
         return seq
-    return value
+    return _scalar_for_disk(value)
 
 
 _WIDGET_ID_KEY = "id"
@@ -737,7 +758,7 @@ def _reconcile_map(existing: Any, snapshot: dict) -> Any:
                 out[key] = _to_commented(snap_value)
         else:
             if existing != snap_value:
-                out[key] = snap_value
+                out[key] = _scalar_for_disk(snap_value)
     return out
 
 
@@ -781,9 +802,15 @@ def _reconcile_widgets(existing: Any, snapshot_widgets: list[dict]) -> Any:
     return out
 
 
-def reconcile_and_write_deck(path: Path, snapshot: dict) -> None:
+def reconcile_and_write_deck(path: Path, snapshot: dict) -> Deck:
     """Atomic (temp file + ``os.replace``) so the file watcher sees one
-    event, never a half-written file."""
+    event, never a half-written file. Returns the deck as :func:`load_deck`
+    will read it back.
+
+    Raises :class:`DeckLoadError`, leaving the file alone, when the merged
+    document wouldn't load: a valid snapshot can still merge into an invalid
+    file, e.g. when a YAML merge key re-supplies a field the snapshot dropped.
+    """
     from ruamel.yaml.comments import CommentedMap
 
     y = _yaml_round_trip()
@@ -796,6 +823,10 @@ def reconcile_and_write_deck(path: Path, snapshot: dict) -> None:
         loaded = CommentedMap()
 
     writeable = _reconcile_map(loaded, _snapshot_for_disk(snapshot))
+    buf = io.StringIO()
+    y.dump(writeable, buf)
+    text = buf.getvalue()
+    deck = _parse_deck(text, path)
     tmp = tempfile.NamedTemporaryFile(
         mode="w",
         delete=False,
@@ -804,14 +835,17 @@ def reconcile_and_write_deck(path: Path, snapshot: dict) -> None:
         encoding="utf-8",
     )
     try:
-        y.dump(writeable, tmp)
-        tmp.flush()
+        with tmp:
+            tmp.write(text)
+            tmp.flush()
+            os.fsync(tmp.fileno())
         os.replace(tmp.name, path)
     finally:
         try:
             os.unlink(tmp.name)
         except FileNotFoundError:
             pass
+    return deck
 
 
 def _snapshot_for_disk(snapshot: dict) -> dict:
