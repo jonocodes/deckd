@@ -2148,6 +2148,7 @@ img[data-icon-source="desktop"] {
  * ------------------------------------------------------------------------- */
 
 .nowplaying-expanded {
+  container: expanded-player / size;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2260,13 +2261,20 @@ img[data-icon-source="desktop"] {
   cursor: not-allowed;
 }
 
-/* Big art: same ``ArtSlot`` as the row (the image fills it; the brand /
-   disc fallback is 60% of it). Capped by height too, so a landscape
-   surface still shows the transport without scrolling. */
+/* Keep the portrait spacing while allowing the controls to move as a
+   unit when the player itself (rather than the viewport) is wide. */
+.nowplaying-xlayout,
+.nowplaying-xcontrols {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .nowplaying-xart {
   flex: 0 0 auto;
   width: min(62%, 34vh);
-  aspect-ratio: 1;
+  aspect-ratio: var(--art-ratio, 1);
   margin: 4px auto 2px;
   border-radius: 14px;
   background: #161b21;
@@ -2275,6 +2283,50 @@ img[data-icon-source="desktop"] {
   justify-content: center;
   overflow: hidden;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.nowplaying-xart[data-wide] {
+  /* Keep the 34vh art cap, and reserve room for the header, metadata,
+     scrubber and transport inside the chrome-excluded player. On very
+     short surfaces keep a small thumbnail and let the player scroll. */
+  width: min(100%, calc(max(64px, min(34vh, 100cqh - 260px)) * var(--art-ratio)));
+}
+
+.nowplaying-xart .nowplaying-art-img {
+  object-fit: contain;
+}
+
+@container expanded-player (min-width: 520px) and (min-aspect-ratio: 4/3) {
+  .nowplaying-xlayout {
+    display: grid;
+    grid-template-columns: minmax(0, 45%) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 16px;
+  }
+
+  .nowplaying-xart-column {
+    /* Center within the visible player, not the whole scrollable row.
+       Optional volume and speed controls can make that row taller. */
+    display: grid;
+    place-items: center;
+    min-block-size: max(0px, 100cqh - 54px);
+  }
+
+  .nowplaying-xcontrols {
+    gap: 4px;
+  }
+
+  .nowplaying-xcontrols .nowplaying-xtransport .nowplaying-play {
+    width: 52px;
+    height: 52px;
+  }
+
+  .nowplaying-xart,
+  .nowplaying-xart[data-wide] {
+    /* Preserve the ratio while leaving room for the header and padding. */
+    width: min(100%, calc(max(0px, 100cqh - 66px) * var(--art-ratio, 1)));
+    margin: 0 auto;
+  }
 }
 
 .nowplaying-xmeta {

@@ -231,9 +231,11 @@ describe("expanded player — scrubber slot", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Open VLC media player/ }));
     const player = screen.getByRole("region", { name: "VLC media player player" });
-    const order = Array.from(player.children).map((el) => el.className.split(" ")[0]);
-    const meta = order.indexOf("nowplaying-xmeta");
-    expect(order[meta + 1]).toBe("nowplaying-scrub");
-    expect(order[meta + 2]).toBe("nowplaying-transport");
+    const orders = player.querySelectorAll(".nowplaying-xmeta, .nowplaying-scrub, .nowplaying-transport");
+    expect(Array.from(orders).map((el) => el.className.split(" ")[0])).toEqual([
+      "nowplaying-xmeta",
+      "nowplaying-scrub",
+      "nowplaying-transport",
+    ]);
   });
 });
