@@ -20,6 +20,11 @@ export const EDITOR_VIEW_ID = "editor";
  */
 export const WS_CLOSE_UNAUTHORIZED = 4401;
 /**
+ * ``<meta name=...>`` the daemon stamps into the served shell with its
+ * ``client_build``, so a page can tell which build it was loaded from.
+ */
+export const CLIENT_BUILD_META = "deckd-client-build";
+/**
  * The daemon's best-known identity of the currently focused application.
  *
  *     ``app_id`` and ``wm_class`` are the tokens deck ``match`` entries are

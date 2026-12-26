@@ -39,6 +39,7 @@ export {
   MPRIS_VIEW_ID,
   EDITOR_VIEW_ID,
   WS_CLOSE_UNAUTHORIZED,
+  CLIENT_BUILD_META,
   PASSWORD_HEADER,
   ROUTES,
 } from "./protocol.generated";
