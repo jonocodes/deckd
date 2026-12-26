@@ -54,16 +54,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-
-      # `npm ci` so the runner installs the exact lockfile versions.
       - name: Install client deps
-        run: npm ci
-        working-directory: client
+        uses: ./.github/actions/client-deps
 
       # Pure-node contracts for the GNOME/KWin focus producers, so the wire
       # shape is guarded without a compositor.
@@ -96,12 +88,6 @@ jobs:
         with:
           python-version: "3.11"
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-
       - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install Python deps (uv.lock)
@@ -110,8 +96,7 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install client deps
-        run: npm ci
-        working-directory: client
+        uses: ./.github/actions/client-deps
 
       - uses: actions/cache@v6
         with:
