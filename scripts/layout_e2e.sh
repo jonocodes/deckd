@@ -48,28 +48,7 @@ sudo mkdir -p "$(dirname "$rule")"
 echo "SUBSYSTEM==\"input\", ATTRS{name}==\"deckd\", ENV{ID_SEAT}=\"$seat\"" | sudo tee "$rule" >/dev/null
 sudo udevadm control --reload
 
-# Every input device is ignored except deckd's, so the host's own keyboards
-# can't type into the test and the test can't grab them.
 cat > "$work/xorg.conf" <<'EOF'
-Section "ServerFlags"
-    Option "AutoAddDevices" "true"
-    Option "DontVTSwitch" "true"
-EndSection
-
-Section "InputClass"
-    Identifier "ignore everything"
-    MatchDevicePath "/dev/input/event*"
-    Option "Ignore" "true"
-EndSection
-
-Section "InputClass"
-    Identifier "deckd"
-    MatchProduct "deckd"
-    MatchDevicePath "/dev/input/event*"
-    Driver "libinput"
-    Option "Ignore" "false"
-EndSection
-
 Section "Device"
     Identifier "dummy"
     Driver "dummy"
