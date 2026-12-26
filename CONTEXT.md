@@ -81,7 +81,7 @@ _Avoid_: touchpad, pad widget
 ### Actions
 
 **Action**:
-What the daemon does when a widget is activated: a keystroke, a subprocess, a D-Bus call, an AppleScript, opening a URL, typing text, and so on. The primitives are the fields of `Action` in `daemon/deckd/decks.py`. Nothing app-specific is ever hard-coded; all behavior lives in config.
+What the daemon does when a widget is activated: a keystroke, a subprocess, a D-Bus call, an AppleScript, opening a URL, typing text, and so on. Each kind of action (the primitive recorded when it runs) is an entry in `ACTION_KINDS` in `daemon/deckd/actions.py`; its YAML key is a field of `Action` in `daemon/deckd/decks.py`. Nothing app-specific is ever hard-coded; all behavior lives in config.
 _Avoid_: command, handler, binding
 
 **Macro**:

@@ -20,7 +20,7 @@ from pydantic import TypeAdapter, ValidationError
 from . import __version__
 from . import protocol as p
 from .a11y import AppStateWatcher, FaceState, ToggleSource, deck_has_controls
-from .actions import ActionContext, MacroOutcome, execute as run_action
+from .actions import ActionContext, MacroOutcome, action_label, execute as run_action
 from .input import (
     PermissionDenied,
     ScrollController,
@@ -85,7 +85,6 @@ if TYPE_CHECKING:
 
     from .bind import ResolvedBind
     from .input import KeySink
-    from .decks import Macro
     from .platform import AppInfo, PlatformBackend, SensorManager, SensorReading, SessionState, WindowInfo
 
 from . import PASSWORD_HEADER
@@ -172,30 +171,6 @@ def _widget_sources(widget: "Widget") -> list[str]:
 
 def _widget_uses_source(widget: "Widget", source: str) -> bool:
     return source in _widget_sources(widget)
-
-
-def _action_primitive(action: "Action | None", macro: "Macro | None" = None) -> tuple[str, str | None]:
-    """Map a widget's action to ``(primitive, command_text)`` for diagnostics."""
-    if macro is not None:
-        return "macro", f"{len(macro.steps)} steps"
-    if action is None:
-        return "press", None
-    if action.shell is not None:
-        return "shell", action.shell
-    if action.terminal:
-        return "terminal", None
-    if action.key is not None:
-        return "key", action.key
-    if action.dbus is not None:
-        return "dbus", action.dbus
-    if action.applescript is not None:
-        return "applescript", action.applescript
-    if action.url is not None:
-        return "url", action.url
-    if action.text is not None:
-        mode = action.text_mode or "simulate"
-        return "text", f"[{mode}] {action.text[:40]}"
-    return "press", None
 
 
 def _url_host_for_log(bind: "ResolvedBind") -> str:
@@ -2174,7 +2149,7 @@ class Server:
         if self._lock_gate_active():
             return web.json_response({"ok": False, "error": "the desktop is locked"}, status=423)
         widget = Widget(id="editor:try", kind="button", action=action)
-        primitive, command_text = _action_primitive(action)
+        primitive, command_text = action_label(action)
         ctx = ActionContext(
             current_app=self._current_app_id,
             key_sink=self.key_sink,
@@ -2696,7 +2671,7 @@ class Server:
             try:
                 await run_action(widget.model_copy(update={"action": action}), ctx)
             except PermissionDenied as exc:
-                primitive, command_text = _action_primitive(action)
+                primitive, command_text = action_label(action)
                 await self._report_permission_denied(
                     session, exc, primitive=primitive, widget_id=press.id,
                     command_text=command_text,
@@ -2718,7 +2693,7 @@ class Server:
         A second press of the same widget supersedes the first.
         """
         confirm_id = secrets.token_urlsafe(12)
-        primitive, command_text = _action_primitive(widget.action, widget.macro)
+        primitive, command_text = action_label(widget.action, widget.macro)
         # The superseded token's late response becomes an unknown-id no-op.
         for old in [
             p for p in session.pending_confirms.values() if p.widget_id == widget.id
@@ -2831,7 +2806,7 @@ class Server:
         """Record, emit the ``action`` event, run, and forward any macro result."""
         action = widget.action
         macro = widget.macro
-        primitive, command_text = _action_primitive(action, macro)
+        primitive, command_text = action_label(action, macro)
         self.metrics.record_action(primitive, "ok")
         self.recent_actions.add(
             ActionRecord(

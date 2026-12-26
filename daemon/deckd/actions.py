@@ -19,6 +19,100 @@ if TYPE_CHECKING:
 log = logging.getLogger("deckd.actions")
 
 
+class ActionFailed(Exception):
+    """An action that could not do its job. A press logs it and carries on; a
+    macro step fails on it, so the macro can stop."""
+
+
+@dataclass
+class ActionContext:
+    current_app: str
+    key_sink: "KeySink | None" = None
+    dbus_bus_factory: "Callable[[BusTypeT], MessageBus] | None" = None
+    focus_backend: Any = None
+
+
+@dataclass(frozen=True)
+class ActionKind:
+    """One kind of action. ``name`` is its YAML key and the primitive recorded
+    when it runs. ``run`` gets the key's value, the whole action for any
+    options, and raises :class:`ActionFailed` when it couldn't run."""
+
+    name: str
+    run: Callable[[Any, Action, ActionContext], Awaitable[None]]
+    command_text: Callable[[Any, Action], str | None] = lambda value, _action: value
+    field: str | None = None
+
+    def value(self, action: Action) -> Any:
+        return getattr(action, self.field or self.name)
+
+
+# Order is precedence: an action that sets several keys runs the first.
+ACTION_KINDS: dict[str, ActionKind] = {
+    kind.name: kind
+    for kind in (
+        ActionKind("shell", lambda command, _a, _ctx: _run_shell(command)),
+        ActionKind(
+            "terminal",
+            lambda target, _a, _ctx: run_terminal(target),
+            command_text=lambda _value, _a: None,
+        ),
+        ActionKind("key", lambda combo, _a, ctx: _dispatch_key(combo, ctx)),
+        ActionKind("dbus", lambda call, _a, ctx: _dispatch_dbus(call, ctx)),
+        ActionKind("applescript", lambda script, _a, _ctx: _dispatch_applescript(script)),
+        ActionKind(
+            "raise", lambda identity, _a, ctx: _dispatch_raise(identity, ctx), field="raise_"
+        ),
+        ActionKind("url", lambda url, _a, _ctx: _dispatch_url(url)),
+        ActionKind(
+            "text",
+            lambda text, action, ctx: _dispatch_text(text, action, ctx),
+            command_text=lambda text, action: f"[{action.text_mode or 'simulate'}] {text[:40]}",
+        ),
+    )
+}
+
+# A step has only a value, so a kind run from a macro sees default options.
+_STEP_OPTIONS = Action()
+
+
+def action_kind(action: Action | None) -> ActionKind | None:
+    if action is None:
+        return None
+    return next((k for k in ACTION_KINDS.values() if k.value(action) is not None), None)
+
+
+def action_label(action: Action | None, macro: Macro | None = None) -> tuple[str, str | None]:
+    """``(primitive, command_text)`` recorded for a press of this action or macro."""
+    if macro is not None:
+        return "macro", f"{len(macro.steps)} steps"
+    kind = action_kind(action)
+    if action is None or kind is None:
+        return "press", None
+    return kind.name, kind.command_text(kind.value(action), action)
+
+
+async def execute(
+    widget: Widget,
+    ctx: ActionContext,
+) -> MacroOutcome | None:
+    if widget.macro is not None:
+        return await execute_macro(widget.macro, ctx)
+    action = widget.action
+    if action is None:
+        log.debug("widget %s has no action; ignoring", widget.id)
+        return None
+    kind = action_kind(action)
+    if kind is None:
+        log.warning("widget %s action has no recognised primitive: %s", widget.id, action)
+        return None
+    try:
+        await kind.run(kind.value(action), action, ctx)
+    except ActionFailed as exc:
+        log.warning("[%s] %s (widget=%s)", kind.name, exc, widget.id)
+    return None
+
+
 TERMINAL_CANDIDATES = ("foot", "kitty", "gnome-terminal", "konsole", "alacritty")
 
 
@@ -38,63 +132,20 @@ async def run_terminal(target: bool = True) -> None:
         return
     cmd = _resolve_terminal()
     if cmd is None:
-        log.warning("[terminal] no terminal emulator found; set $TERMINAL")
-        return
+        raise ActionFailed("no terminal emulator found; set $TERMINAL")
     await _run_shell(cmd)
 
 
-@dataclass
-class ActionContext:
-    current_app: str
-    key_sink: "KeySink | None" = None
-    dbus_bus_factory: "Callable[[BusTypeT], MessageBus] | None" = None
-    focus_backend: Any = None
-
-
-async def execute(
-    widget: Widget,
-    ctx: ActionContext,
-) -> MacroOutcome | None:
-    if widget.macro is not None:
-        return await execute_macro(widget.macro, ctx)
-    action = widget.action
-    if action is None:
-        log.debug("widget %s has no action; ignoring", widget.id)
-        return None
-    if action.shell is not None:
-        await _run_shell(action.shell)
-    elif action.terminal is not None:
-        await run_terminal(action.terminal)
-    elif action.key is not None:
-        await _dispatch_key(action.key, ctx)
-    elif action.dbus is not None:
-        await _dispatch_dbus(action.dbus, ctx, widget_id=widget.id)
-    elif action.applescript is not None:
-        await _dispatch_applescript(action.applescript, widget_id=widget.id)
-    elif action.raise_ is not None:
-        await _dispatch_raise(action.raise_, ctx, widget_id=widget.id)
-    elif action.url is not None:
-        await _dispatch_url(action.url)
-    elif action.text is not None:
-        await _dispatch_text(action, ctx)
-    else:
-        log.warning("widget %s action has no recognised primitive: %s",
-                    widget.id, action)
-    return None
-
-
-async def _dispatch_raise(identity: str, ctx: ActionContext, *, widget_id: str) -> None:
+async def _dispatch_raise(identity: str, ctx: ActionContext) -> None:
     backend = ctx.focus_backend
     if backend is None or "raise_app" not in backend.capabilities():
-        log.info("[raise] unsupported backend (identity=%r, widget=%s)", identity, widget_id)
-        return
+        raise ActionFailed(f"this focus backend can't raise apps (identity={identity!r})")
     try:
         raised = await backend.raise_app(identity)
     except Exception as exc:
-        log.warning("[raise] %r failed (widget=%s): %s", identity, widget_id, exc)
-        return
+        raise ActionFailed(f"raising {identity!r} failed: {exc}") from exc
     if not raised:
-        log.info("[raise] no running window matched %r (widget=%s)", identity, widget_id)
+        raise ActionFailed(f"no running window matched {identity!r}")
 
 
 async def _run_shell(command: str) -> None:
@@ -110,7 +161,7 @@ async def _run_shell(command: str) -> None:
             start_new_session=True,
         )
     except OSError as exc:
-        log.error("[shell] failed to start %r: %s", command, exc)
+        raise ActionFailed(f"failed to start {command!r}: {exc}") from exc
 
 
 async def _dispatch_key(key_string: str, ctx: ActionContext) -> None:
@@ -118,8 +169,7 @@ async def _dispatch_key(key_string: str, ctx: ActionContext) -> None:
 
     keycodes = parse_key_combo(key_string)
     if not keycodes:
-        log.warning("[key] widget key=%r parsed to empty keycode list", key_string)
-        return
+        raise ActionFailed(f"{key_string!r} parsed to an empty keycode list")
 
     sink = ctx.key_sink
     if sink is not None:
@@ -311,27 +361,17 @@ async def _call_dbus(bus: Any, parsed: ParsedDbusCall) -> tuple[str, str, Any]:
     return destination, path, reply
 
 
-async def _dispatch_dbus(
-    value: str,
-    ctx: ActionContext,
-    *,
-    widget_id: str | None = None,
-) -> None:
-    """Errors are logged, never propagated to the client."""
+async def _dispatch_dbus(value: str, ctx: ActionContext) -> None:
     factory = ctx.dbus_bus_factory
     if factory is None:
-        log.warning("[dbus] no bus factory wired (widget=%s); skipping", widget_id)
-        return
-
+        raise ActionFailed("no D-Bus bus factory wired")
     try:
         parsed = _parse_dbus_action(value)
     except ValueError as exc:
-        log.warning("[dbus] %s (widget=%s)", exc, widget_id)
-        return
+        raise ActionFailed(str(exc)) from exc
     except ImportError as exc:
         # ``dbus-fast`` is an optional extra; without it a stray ``dbus:`` button just logs.
-        log.warning("[dbus] dbus-fast not installed; skipping (widget=%s): %s", widget_id, exc)
-        return
+        raise ActionFailed(f"dbus-fast not installed: {exc}") from exc
 
     bus = None
     try:
@@ -341,30 +381,21 @@ async def _dispatch_dbus(
         from dbus_fast import MessageType
 
         if reply is not None and reply.message_type == MessageType.ERROR:
-            log.warning(
-                "[dbus] %s.%s on %s returned error: %s",
-                parsed.interface,
-                parsed.method,
-                destination,
-                reply.body,
+            raise ActionFailed(
+                f"{parsed.interface}.{parsed.method} on {destination} returned error: {reply.body}"
             )
-        else:
-            log.info(
-                "[dbus] %s.%s on %s@%s args=%s",
-                parsed.interface,
-                parsed.method,
-                destination,
-                path,
-                parsed.args,
-            )
-    except Exception as exc:
-        log.warning(
-            "[dbus] %s.%s failed: %s (widget=%s)",
+        log.info(
+            "[dbus] %s.%s on %s@%s args=%s",
             parsed.interface,
             parsed.method,
-            exc,
-            widget_id,
+            destination,
+            path,
+            parsed.args,
         )
+    except ActionFailed:
+        raise
+    except Exception as exc:
+        raise ActionFailed(f"{parsed.interface}.{parsed.method} failed: {exc}") from exc
     finally:
         if bus is not None:
             try:
@@ -373,18 +404,17 @@ async def _dispatch_dbus(
                 log.debug("[dbus] disconnect error: %s", exc)
 
 
-async def _dispatch_applescript(script: str, *, widget_id: str) -> None:
-    """Off macOS it only logs, so a shared deck still loads on Linux.
-    ``PermissionDenied`` propagates so the server can toast the presser."""
+async def _dispatch_applescript(script: str) -> None:
+    """Off macOS it fails rather than refusing the deck, so a shared deck still
+    loads on Linux. ``PermissionDenied`` propagates so the server can toast the presser."""
     if sys.platform != "darwin":
-        log.warning("[applescript] only runs on macOS; skipping (widget=%s)", widget_id)
-        return
+        raise ActionFailed("only runs on macOS")
     from .applescript import AppleScriptFailed, run_applescript
 
     try:
         await run_applescript(script)
     except AppleScriptFailed as exc:
-        log.warning("[applescript] %s (widget=%s)", exc, widget_id)
+        raise ActionFailed(str(exc)) from exc
 
 
 _URL_OPENERS_LINUX: list[tuple[str, ...]] = [
@@ -480,11 +510,7 @@ def _text_needs_paste_fallback(text: str, forced_mode: str | None) -> bool:
     return False
 
 
-async def _dispatch_text(action: "Action", ctx: ActionContext) -> None:
-    text = action.text
-    if text is None or text == "":
-        return
-
+async def _dispatch_text(text: str, action: Action, ctx: ActionContext) -> None:
     mode = action.text_mode or "simulate"
     needs_fallback = _text_needs_paste_fallback(text, action.text_mode)
     if needs_fallback and mode == "simulate":
@@ -616,7 +642,7 @@ async def execute_macro(macro: Macro, ctx: ActionContext) -> MacroOutcome:
             # ``continue_on_error``, so stop and let the server toast it.
             raise
         except Exception as exc:
-            err = f"{type(exc).__name__}: {exc}"
+            err = str(exc) if isinstance(exc, ActionFailed) else f"{type(exc).__name__}: {exc}"
             log.warning("macro step %d failed: %s", i, err)
             if macro.continue_on_error:
                 continue
@@ -624,113 +650,25 @@ async def execute_macro(macro: Macro, ctx: ActionContext) -> MacroOutcome:
     return MacroOutcome("ok")
 
 
-_StepFunc = Callable[[MacroStep, ActionContext], Awaitable[None]]
-
-
-_STEP_DISPATCH: dict[str, _StepFunc] = {}
-
-
-def _register(kind: str) -> Callable[[_StepFunc], _StepFunc]:
-    def decorator(func: _StepFunc) -> _StepFunc:
-        _STEP_DISPATCH[kind] = func
-        return func
-    return decorator
-
-
 async def _run_step(step: MacroStep, ctx: ActionContext) -> None:
-    handler = _STEP_DISPATCH.get(step.type)
-    if handler is None:
+    """A step is an action kind run with its value, or a ``delay``, which only
+    makes sense between steps."""
+    if step.type == "delay":
+        await _delay(step.value)
+        return
+    kind = ACTION_KINDS.get(step.type)
+    if kind is None:
         raise ValueError(f"unknown macro step type: {step.type!r}")
-    await handler(step, ctx)
+    await kind.run(step.value, _STEP_OPTIONS, ctx)
 
 
-@_register("delay")
-async def _step_delay(step: MacroStep, _ctx: ActionContext) -> None:
+async def _delay(value: str) -> None:
     try:
-        ms = int(step.value)
+        ms = int(value)
     except ValueError:
-        raise ValueError(f"invalid delay value: {step.value!r}, expected milliseconds as integer") from None
+        raise ActionFailed(
+            f"invalid delay value: {value!r}, expected milliseconds as integer"
+        ) from None
     if ms < 0:
-        raise ValueError(f"delay must be non-negative, got {ms}")
+        raise ActionFailed(f"delay must be non-negative, got {ms}")
     await asyncio.sleep(ms / 1000)
-
-
-@_register("shell")
-async def _step_shell(step: MacroStep, _ctx: ActionContext) -> None:
-    log.info("[macro shell] %s", step.value)
-    await asyncio.create_subprocess_shell(
-        step.value,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-        start_new_session=True,
-    )
-
-
-@_register("key")
-async def _step_key(step: MacroStep, ctx: ActionContext) -> None:
-    from .input import parse_key_combo
-
-    keycodes = parse_key_combo(step.value)
-    if not keycodes:
-        raise ValueError(f"key value {step.value!r} parsed to empty keycode list")
-    sink = ctx.key_sink
-    if sink is not None:
-        sink.emit_key(keycodes)
-        log.info("[macro key] keycodes=%s", keycodes)
-    else:
-        log.info("[macro key log] keycodes=%s (no sink wired)", keycodes)
-
-
-@_register("dbus")
-async def _step_dbus(step: MacroStep, ctx: ActionContext) -> None:
-    factory = ctx.dbus_bus_factory
-    if factory is None:
-        raise RuntimeError("no D-Bus bus factory wired")
-    parsed = _parse_dbus_action(step.value)
-    bus = factory(parsed.bus_type)
-    try:
-        await bus.connect()
-        destination, path, reply = await _call_dbus(bus, parsed)
-        from dbus_fast import MessageType
-
-        if reply is not None and reply.message_type == MessageType.ERROR:
-            raise RuntimeError(
-                f"D-Bus {parsed.interface}.{parsed.method} on "
-                f"{destination} returned error: {reply.body}"
-            )
-        log.info(
-            "[macro dbus] %s.%s on %s@%s args=%s",
-            parsed.interface,
-            parsed.method,
-            destination,
-            path,
-            parsed.args,
-        )
-    finally:
-        try:
-            bus.disconnect()
-        except Exception as exc:
-            log.debug("[macro dbus] disconnect error: %s", exc)
-
-
-@_register("applescript")
-async def _step_applescript(step: MacroStep, _ctx: ActionContext) -> None:
-    if sys.platform != "darwin":
-        raise RuntimeError("applescript steps only run on macOS")
-    from .applescript import run_applescript
-
-    await run_applescript(step.value)
-
-
-@_register("url")
-async def _step_url(step: MacroStep, _ctx: ActionContext) -> None:
-    await _dispatch_url(step.value)
-
-
-@_register("text")
-async def _step_text(step: MacroStep, ctx: ActionContext) -> None:
-    from .decks import Action
-    a = Action(text=step.value, text_mode=None, restore_clipboard=True,
-               restore_clipboard_delay_ms=1000)
-    await _dispatch_text(a, ctx)

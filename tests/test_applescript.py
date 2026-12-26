@@ -13,10 +13,9 @@ from pydantic import ValidationError
 
 import deckd.applescript as applescript_mod
 import deckd.platform_macos as mac
-from deckd.actions import ActionContext, execute as run_action
+from deckd.actions import ActionContext, action_label, execute as run_action
 from deckd.decks import Action, Macro, MacroStep, Widget, load_deck
 from deckd.input import PermissionDenied
-from deckd.server import _action_primitive
 
 from conftest import make_test_server
 
@@ -129,9 +128,9 @@ def test_macro_accepts_applescript_step() -> None:
     assert macro.steps[0].type == "applescript"
 
 
-def test_action_primitive_names_applescript() -> None:
+def test_action_label_names_applescript() -> None:
     action = Action(applescript='tell application "Music" to playpause')
-    assert _action_primitive(action) == (
+    assert action_label(action) == (
         "applescript", 'tell application "Music" to playpause',
     )
 
