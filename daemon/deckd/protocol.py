@@ -17,6 +17,10 @@ EDITOR_VIEW_ID = "editor"
 # onclose because a browser may have dropped the rejection frame.
 WS_CLOSE_UNAUTHORIZED = 4401
 
+# ``<meta name=...>`` the daemon stamps into the served shell with its
+# ``client_build``, so a page can tell which build it was loaded from.
+CLIENT_BUILD_META = "deckd-client-build"
+
 
 class FocusedAppInfo(BaseModel):
     """The daemon's best-known identity of the currently focused application.
