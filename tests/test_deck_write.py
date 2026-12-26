@@ -340,3 +340,79 @@ def test_write_preserves_comments_and_key_order_on_unchanged_widget(
     assert forward_block.index("label: Forward") < forward_block.index("action:")
     assert "label: Backward" in text
     assert _canonical(path)["id"] == "firefox"
+
+@pytest.mark.parametrize("text", ["Off", "On", "yes", "No", "1:30", "null", "~"])
+def test_write_quotes_strings_the_loader_would_read_as_another_type(
+    tmp_path: Path, text: str
+) -> None:
+    """ruamel writes YAML 1.2, where ``Off`` and ``1:30`` are plain strings;
+    ``load_deck`` reads YAML 1.1, where they are a bool and an int."""
+    path = tmp_path / "app.yaml"
+    path.write_text("match:\n  - app\nwidgets: []\n")
+    snap = _deck_dict([text], [_button("power", text)], display_name=text)
+
+    reconcile_and_write_deck(path, snap)
+
+    deck = load_deck(path)
+    assert deck.match == [text]
+    assert deck.widgets[0].label == text
+    assert deck.display_name == text
+
+
+_MERGE_KEY_DECK = (
+    "# hand-written: b inherits a's fields\n"
+    "match:\n  - app\n"
+    "widgets:\n"
+    "  - &base\n"
+    "    id: a\n"
+    "    kind: button\n"
+    "    label: A\n"
+    "    action:\n"
+    "      key: a\n"
+    "  - <<: *base\n"
+    "    id: b\n"
+    "    label: B\n"
+)
+
+
+def _merge_key_snapshot_blanking_b() -> dict:
+    # Valid on its own, but on disk ``<<: *base`` would hand ``b`` back the
+    # label and action a ``blank`` may not have.
+    return _deck_dict(
+        ["app"],
+        [
+            {"id": "a", "kind": "button", "label": "A", "action": {"key": "a"}},
+            {"id": "b", "kind": "blank"},
+        ],
+    )
+
+
+def test_write_refuses_a_merge_that_would_not_load(tmp_path: Path) -> None:
+    from deckd.decks import DeckLoadError
+
+    path = tmp_path / "app.yaml"
+    path.write_text(_MERGE_KEY_DECK)
+    snap = _merge_key_snapshot_blanking_b()
+    Deck.model_validate(snap)
+
+    with pytest.raises(DeckLoadError) as exc_info:
+        reconcile_and_write_deck(path, snap)
+
+    assert "blank widgets take only 'size'" in str(exc_info.value)
+    assert path.read_text() == _MERGE_KEY_DECK
+    assert [p.name for p in tmp_path.iterdir()] == ["app.yaml"]
+
+
+def test_write_fsyncs_the_temp_file_before_replacing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: (events.append("fsync"), real_fsync(fd))[1])
+    monkeypatch.setattr(
+        os, "replace", lambda src, dst: (events.append("replace"), real_replace(src, dst))[1]
+    )
+
+    reconcile_and_write_deck(tmp_path / "app.yaml", _deck_dict(["app"], []))
+
+    assert events == ["fsync", "replace"]

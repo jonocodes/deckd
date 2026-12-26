@@ -1726,16 +1726,15 @@ class Server:
         return web.json_response({"ok": True, "deck": load_deck(new_path).model_dump()})
 
     def _write_and_echo(self, path: Path, snapshot: dict) -> web.Response:
-        """Reconcile-and-write ``snapshot``, echoing the canonical re-read;
-        the file watcher owns the live-deck reload."""
+        """Reconcile-and-write ``snapshot``, echoing the deck as it now reads
+        from disk; the file watcher owns the live-deck reload."""
         try:
-            reconcile_and_write_deck(path, snapshot)
-            canonical = load_deck(path)
+            canonical = reconcile_and_write_deck(path, snapshot)
         except DeckLoadError as exc:
-            log.error("deck write/re-read failed for %s: %s", path, exc)
-            return web.json_response(
-                {"ok": False, "error": f"deck write failed: {exc}"}, status=500
-            )
+            log.warning("deck write refused for %s: %s", path, exc)
+            if isinstance(exc.__cause__, ValidationError):
+                return _validation_failed(exc.__cause__)
+            return web.json_response({"ok": False, "error": exc.message}, status=400)
         except OSError as exc:
             log.error("deck write failed for %s: %s", path, exc)
             return web.json_response(

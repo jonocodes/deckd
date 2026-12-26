@@ -457,3 +457,42 @@ async def test_saving_repairs_a_raise_key_an_older_client_wrote(tmp_path: Path) 
         assert "raise_" not in text
     finally:
         await ts.close()
+
+
+async def test_put_save_400_when_the_merged_file_would_not_load(tmp_path: Path) -> None:
+    """A valid snapshot can still merge into an invalid file (a YAML merge
+    key re-supplies fields the snapshot dropped); the save is refused and
+    the live file is left alone."""
+    server, ts = await _serve(tmp_path)
+    on_disk = (
+        "match:\n  - firefox\n"
+        "widgets:\n"
+        "  - &base\n    id: a\n    kind: button\n    label: A\n"
+        "  - <<: *base\n    id: b\n"
+    )
+    (tmp_path / "firefox.yaml").write_text(on_disk)
+    server.reload_decks()
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.put(
+                f"http://127.0.0.1:{ts.port}/decks/firefox",
+                json={
+                    "match": ["firefox"],
+                    "widgets": [
+                        {"id": "a", "kind": "button", "label": "A"},
+                        {"id": "b", "kind": "blank"},
+                    ],
+                },
+            ) as r:
+                assert r.status == 400, await r.text()
+                body = await r.json()
+        assert body["ok"] is False
+        assert body["error"] == "validation failed"
+        detail = body["details"][0]
+        assert set(detail.keys()) == {"loc", "msg", "type"}
+        assert detail["loc"][:2] == ["widgets", 1]
+        assert "blank widgets take only 'size'" in detail["msg"]
+        assert (tmp_path / "firefox.yaml").read_text() == on_disk
+    finally:
+        await ts.close()
+        await server.scroll.close()
