@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import string
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -102,14 +105,6 @@ def test_nothing_detected_without_any_tool() -> None:
     assert detect_layout({"XDG_CURRENT_DESKTOP": "GNOME", "DISPLAY": ":0"}, _runner({})) is None
 
 
-class _Clock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
 def _fake_keymap(spec: LayoutSpec) -> Keymap:
     return Keymap(str(spec), {"x": (1,)})
 
@@ -119,6 +114,7 @@ def test_override_skips_detection() -> None:
         raise AssertionError("override must not detect")
 
     keymaps = LayoutKeymaps("de(nodeadkeys)", detect=detect, compile=_fake_keymap)
+    keymaps.refresh()
     assert keymaps().name == "de(nodeadkeys)"
     assert keymaps.describe()["source"] == "override"
 
@@ -128,11 +124,34 @@ def test_plain_us_never_needs_libxkbcommon() -> None:
         raise AssertionError("plain US must use the built-in table")
 
     keymaps = LayoutKeymaps(env={}, detect=lambda _env: DetectedLayout(LayoutSpec("us"), "gnome"), compile=compile)
+    keymaps.refresh()
     assert keymaps() is US_KEYMAP
 
 
-def test_layout_switch_is_picked_up_after_the_ttl_and_each_layout_compiles_once() -> None:
-    clock = _Clock()
+def test_a_press_types_from_memory_and_never_detects_or_compiles() -> None:
+    calls: list[str] = []
+
+    def detect(_env):
+        calls.append("detect")
+        return DetectedLayout(LayoutSpec("de"), "gnome")
+
+    def compile(spec: LayoutSpec) -> Keymap:
+        calls.append("compile")
+        return _fake_keymap(spec)
+
+    keymaps = LayoutKeymaps(env={}, detect=detect, compile=compile)
+    assert keymaps() is US_KEYMAP
+    assert keymaps.describe()["keymap"] == "us"
+    assert calls == []
+
+    keymaps.refresh()
+    calls.clear()
+    assert keymaps().name == "de"
+    assert keymaps.describe()["detected"] == "de"
+    assert calls == []
+
+
+def test_layout_switch_is_picked_up_on_refresh_and_each_layout_compiles_once() -> None:
     current = {"spec": LayoutSpec("de")}
     compiled: list[LayoutSpec] = []
 
@@ -140,20 +159,47 @@ def test_layout_switch_is_picked_up_after_the_ttl_and_each_layout_compiles_once(
         compiled.append(spec)
         return _fake_keymap(spec)
 
-    keymaps = LayoutKeymaps(
-        env={}, detect=lambda _env: DetectedLayout(current["spec"], "gnome"),
-        compile=compile, clock=clock, ttl_s=2.0,
-    )
+    keymaps = LayoutKeymaps(env={}, detect=lambda _env: DetectedLayout(current["spec"], "gnome"), compile=compile)
+    keymaps.refresh()
     assert keymaps().name == "de"
     current["spec"] = LayoutSpec("fr")
-    clock.now = 1.0
     assert keymaps().name == "de"
-    clock.now = 2.0
+    keymaps.refresh()
     assert keymaps().name == "fr"
     current["spec"] = LayoutSpec("de")
-    clock.now = 4.0
+    keymaps.refresh()
     assert keymaps().name == "de"
     assert compiled == [LayoutSpec("de"), LayoutSpec("fr")]
+
+
+async def test_background_refresh_detects_off_the_event_loop_one_run_at_a_time() -> None:
+    loop_thread = threading.get_ident()
+    detect_threads: set[int] = set()
+    running = 0
+    overlapped = False
+
+    def slow_detect(_env):
+        nonlocal running, overlapped
+        running += 1
+        overlapped |= running > 1
+        detect_threads.add(threading.get_ident())
+        time.sleep(0.05)
+        running -= 1
+        return DetectedLayout(LayoutSpec("de"), "gnome")
+
+    keymaps = LayoutKeymaps(env={}, detect=slow_detect, compile=_fake_keymap, ttl_s=0.001)
+    task = asyncio.create_task(keymaps.run())
+    for _ in range(200):
+        if keymaps().name == "de":
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.15)
+    task.cancel()
+    await task
+
+    assert keymaps().name == "de"
+    assert loop_thread not in detect_threads
+    assert not overlapped
 
 
 def test_uncompilable_layout_types_as_us_and_says_why() -> None:
@@ -161,6 +207,7 @@ def test_uncompilable_layout_types_as_us_and_says_why() -> None:
         raise KeymapUnavailable("libxkbcommon not found")
 
     keymaps = LayoutKeymaps("de", compile=compile)
+    keymaps.refresh()
     assert keymaps() is US_KEYMAP
     assert keymaps.describe() == {
         "detected": "de", "source": "override", "keymap": "us", "error": "libxkbcommon not found",

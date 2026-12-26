@@ -85,6 +85,7 @@ if TYPE_CHECKING:
 
     from .bind import ResolvedBind
     from .input import KeySink
+    from .keymap import LayoutKeymaps
     from .platform import AppInfo, PlatformBackend, SessionState, WindowInfo
     from .sensors import SensorManager
 
@@ -234,8 +235,10 @@ class Server:
         desktop_icons: AppIconIndex | None = None,
         app_state_source_factory: "Callable[[], ToggleSource] | None" = None,
         allowed_origins: Sequence[str] = (),
+        keymaps: "LayoutKeymaps | None" = None,
     ) -> None:
         self.decks_dir = decks_dir
+        self.keymaps = keymaps
         # Browser origins other than the daemon's own that may call it.
         self.allowed_origins = normalize_allowed_origins(allowed_origins)
         # A ``None`` factory (tests, macOS, no dbus-fast) leaves every button static.
@@ -329,6 +332,7 @@ class Server:
         self._decks_task: asyncio.Task[None] | None = None
         self._sensor_task: asyncio.Task[None] | None = None
         self._media_task: asyncio.Task[None] | None = None
+        self._keymap_task: asyncio.Task[None] | None = None
         self._windows_task: asyncio.Task[None] | None = None
         self._session_state_task: asyncio.Task[None] | None = None
         self._health_task: asyncio.Task[None] | None = None
@@ -1099,6 +1103,12 @@ class Server:
             return None
         self._media_task = asyncio.create_task(self.run_media_pump())
         return self._media_task
+
+    def start_keymap_refresh(self) -> asyncio.Task[None] | None:
+        if self.keymaps is None or self._keymap_task is not None:
+            return None
+        self._keymap_task = asyncio.create_task(self.keymaps.run())
+        return self._keymap_task
 
     # Auth checks only the password in the ``hello`` frame / header, never the
     # peer IP, so it stays correct behind any proxy (Vite dev, TLS terminator).
@@ -2106,6 +2116,7 @@ class Server:
         self.start_decks_watcher()
         self.start_sensor_pump()
         self.start_media_pump()
+        self.start_keymap_refresh()
         self.app_state.start()
         while True:
             await asyncio.sleep(3600)
@@ -2117,7 +2128,7 @@ class Server:
 
     async def stop(self) -> None:
         await self.app_state.stop()
-        for task in (self._focus_task, self._windows_task, self._session_state_task, self._health_task, self._decks_task, self._sensor_task, self._media_task):
+        for task in (self._focus_task, self._windows_task, self._session_state_task, self._health_task, self._decks_task, self._sensor_task, self._media_task, self._keymap_task):
             if task is not None:
                 task.cancel()
                 try:
