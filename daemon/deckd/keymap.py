@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import configparser
 import ctypes
 import ctypes.util
@@ -8,10 +9,11 @@ import os
 import re
 import shutil
 import subprocess
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .tasks import run_pump
 
 log = logging.getLogger("deckd.keymap")
 
@@ -340,10 +342,19 @@ def _localectl_layout(run: Runner) -> LayoutSpec | None:
     )
 
 
+@dataclass(frozen=True)
+class _Current:
+    detected: DetectedLayout | None
+    keymap: Keymap
+    error: str | None = None
+
+
 class LayoutKeymaps:
-    """The keymap for the desktop's current layout. Re-detected every
+    """The keymap for the desktop's current layout. ``run`` re-detects every
     ``ttl_s`` so switching layouts takes effect without a restart; each
-    layout is compiled once."""
+    layout is compiled once. Detection shells out and compiling takes a
+    while, so both happen there, off the event loop, and a press only reads
+    the last result (US until the first detection lands)."""
 
     def __init__(
         self,
@@ -352,52 +363,48 @@ class LayoutKeymaps:
         env: Mapping[str, str] | None = None,
         detect: Callable[[Mapping[str, str]], DetectedLayout | None] = detect_layout,
         compile: Callable[[LayoutSpec], Keymap] = compile_xkb,
-        clock: Callable[[], float] = time.monotonic,
         ttl_s: float = 2.0,
     ) -> None:
         self._override = DetectedLayout(LayoutSpec.parse(override), "override") if override else None
         self._env = env if env is not None else os.environ
         self._detect = detect
         self._compile = compile
-        self._clock = clock
         self._ttl_s = ttl_s
-        self._detected: DetectedLayout | None = None
-        self._detected_at: float | None = None
+        self._current = _Current(None, US_KEYMAP)
         self._compiled: dict[LayoutSpec, Keymap] = {}
         self._errors: dict[LayoutSpec, str] = {}
 
     def __call__(self) -> Keymap:
-        detected = self._current()
+        return self._current.keymap
+
+    async def run(self) -> None:
+        if self._override is not None:
+            await asyncio.to_thread(self.refresh)
+            return
+        await run_pump("keyboard layout", lambda: asyncio.to_thread(self.refresh), self._ttl_s)
+
+    def refresh(self) -> None:
+        """Detect the layout and compile it if new. Blocking."""
+        detected = self._override or self._detect(self._env)
         if detected is None or detected.spec.is_plain_us:
-            return US_KEYMAP
+            self._current = _Current(detected, US_KEYMAP)
+            return
         spec = detected.spec
-        keymap = self._compiled.get(spec)
-        if keymap is None:
+        if spec not in self._compiled:
             try:
-                keymap = self._compile(spec)
+                self._compiled[spec] = self._compile(spec)
             except KeymapUnavailable as exc:
                 self._errors[spec] = str(exc)
                 log.warning("keyboard layout %s unavailable (%s); typing as if the layout were US", spec, exc)
-                keymap = US_KEYMAP
-            self._compiled[spec] = keymap
-        return keymap
-
-    def _current(self) -> DetectedLayout | None:
-        if self._override is not None:
-            return self._override
-        now = self._clock()
-        if self._detected_at is None or now - self._detected_at >= self._ttl_s:
-            self._detected = self._detect(self._env)
-            self._detected_at = now
-        return self._detected
+                self._compiled[spec] = US_KEYMAP
+        self._current = _Current(detected, self._compiled[spec], self._errors.get(spec))
 
     def describe(self) -> dict[str, str | None]:
         """For ``/diag``: what was detected, from where, and what typing uses."""
-        detected = self._current()
-        keymap = self()
+        current = self._current
         return {
-            "detected": str(detected.spec) if detected else None,
-            "source": detected.source if detected else None,
-            "keymap": keymap.name,
-            "error": self._errors.get(detected.spec) if detected else None,
+            "detected": str(current.detected.spec) if current.detected else None,
+            "source": current.detected.source if current.detected else None,
+            "keymap": current.keymap.name,
+            "error": current.error,
         }

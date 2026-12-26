@@ -255,8 +255,10 @@ def build_server(args: argparse.Namespace) -> Server:
         logging.getLogger().addHandler(file_handler)
 
     sink, scroll_sink, key_sink = _build_sinks()
+    keymaps = None
     if sys.platform != "darwin":
-        use_keymap(LayoutKeymaps(args.keyboard_layout))
+        keymaps = LayoutKeymaps(args.keyboard_layout)
+        use_keymap(keymaps)
 
     focus_backend = None if args.no_focus else default_backend()
     if focus_backend is not None:
@@ -340,6 +342,7 @@ def build_server(args: argparse.Namespace) -> Server:
         media_manager=MediaManager(),
         app_state_source_factory=app_state_source_factory,
         allowed_origins=args.allow_origin or (),
+        keymaps=keymaps,
     )
 
     if args.client_dist is not None:

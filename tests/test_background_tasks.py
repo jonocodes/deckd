@@ -13,6 +13,7 @@ from aiohttp.test_utils import TestServer
 
 from conftest import DECKS_DIR, make_test_server
 from deckd.events import DiagnosticEvent, EventBus
+from deckd.keymap import DetectedLayout, Keymap, LayoutKeymaps, LayoutSpec
 from deckd.media import MediaState
 from deckd.mpris import FakeMprisBackend
 from deckd.sensors import SensorManager, SensorReading, SensorSource
@@ -211,3 +212,28 @@ async def test_media_pump_survives_an_unexpected_error(tmp_path: Path, monkeypat
         await server.stop()
         await ts.close()
 
+
+
+async def test_keymap_refresh_survives_a_failing_detector_and_stops_with_the_server() -> None:
+    calls = {"n": 0}
+
+    def flaky_detect(_env):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise RuntimeError("localectl bug")
+        return DetectedLayout(LayoutSpec("de"), "localectl")
+
+    server, *_ = make_test_server(decks_dir=DECKS_DIR)
+    server.keymaps = LayoutKeymaps(
+        env={}, detect=flaky_detect, compile=lambda spec: Keymap(str(spec), {}), ttl_s=0.001
+    )
+    task = server.start_keymap_refresh()
+    try:
+        for _ in range(200):
+            if server.keymaps().name == "de":
+                break
+            await asyncio.sleep(0.01)
+        assert server.keymaps().name == "de"
+    finally:
+        await server.stop()
+    assert task is not None and task.done()
