@@ -292,6 +292,28 @@ def test_clipboard_tools_on_macos_are_pbcopy_pbpaste(as_macos: None) -> None:
     assert actions_mod._clipboard_read_args("pbpaste") == ["pbpaste"]
 
 
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}, ("/usr/bin/wl-copy", "/usr/bin/wl-paste")),
+        ({"DISPLAY": ":0"}, ("/usr/bin/xclip", "/usr/bin/xclip")),
+    ],
+)
+def test_clipboard_tools_follow_the_session_not_just_path(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], expected: tuple[str, str],
+) -> None:
+    """A package can bundle both tool families; wl-copy can't reach an X11 session."""
+    import deckd.actions as actions_mod
+
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(actions_mod.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    assert actions_mod._detect_clipboard_tools() == expected
+
+
 async def test_url_scheme_validation_rejects_unknown_schemes() -> None:
     with pytest.raises(ValueError, match="url action only accepts"):
         Action(url="ftp://example.com")
@@ -415,6 +437,7 @@ async def test_press_text_paste_writes_clipboard_and_sends_ctrl_v(
         return tools.get(name)
 
     monkeypatch.setattr(actions_mod.shutil, "which", fake_which)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
 
     key_sink = FakePointerSink()
     widget = Widget(
@@ -495,6 +518,7 @@ async def test_press_text_paste_refused_still_restores_clipboard(
         actions_mod.shutil, "which",
         lambda name: {"wl-copy": "/usr/bin/wl-copy", "wl-paste": "/usr/bin/wl-paste"}.get(name),
     )
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     slept: list[float] = []
 
     async def fake_sleep(seconds: float) -> None:

@@ -483,7 +483,7 @@ def _detect_clipboard_tools() -> tuple[str | None, str | None]:
 
     if sys.platform == "darwin":
         return ("pbcopy", "pbpaste")
-    copy_tool = shutil.which("wl-copy")
+    copy_tool = shutil.which("wl-copy") if os.environ.get("WAYLAND_DISPLAY") else None
     paste_tool = None
     if copy_tool is not None:
         paste_tool = shutil.which("wl-paste")
