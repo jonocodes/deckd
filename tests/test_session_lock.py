@@ -48,8 +48,7 @@ class FakeBusBackend(GnomeShellFocusBackend):
 
 
 @pytest.fixture
-def fake_bus(monkeypatch):
-    monkeypatch.setenv("XDG_SESSION_ID", "c1")  # login1 path resolves via this
+def fake_bus():
     return FakeBusBackend()
 
 
@@ -85,6 +84,16 @@ async def test_gnome_login1_failure_degrades_to_unlocked(fake_bus) -> None:
     fake_bus.script(GetActive=False)
     state = await fake_bus._session_state_once()
     assert state.locked is False
+
+
+async def test_gnome_login1_failure_warns_once(fake_bus, caplog) -> None:
+    """The warning is the only sign the lock gate is off; once, not every poll."""
+    fake_bus.script(GetActive=False)
+    with caplog.at_level("WARNING", logger="deckd.platform_gnome"):
+        for _ in range(3):
+            await fake_bus._session_state_once()
+    assert len(caplog.records) == 1
+    assert "LockedHint" in caplog.records[0].message
 
 
 async def test_gnome_non_boolean_reply_is_an_error(fake_bus) -> None:

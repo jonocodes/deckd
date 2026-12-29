@@ -324,14 +324,16 @@ def _session_services(locked: bool, blanked: bool) -> tuple[Any, Any]:
 
 
 async def test_session_state_reads_over_the_persistent_links(address: str, monkeypatch) -> None:
+    """A systemd user service has no ``XDG_SESSION_ID``; logind's ``auto``
+    path still resolves it to the user's graphical session."""
     from dbus_fast.aio import MessageBus
 
-    monkeypatch.setenv("XDG_SESSION_ID", "c1")
+    monkeypatch.delenv("XDG_SESSION_ID", raising=False)
     screensaver, login1 = _session_services(locked=True, blanked=True)
     bus = await MessageBus(bus_address=address).connect()
     bus.export("/org/gnome/ScreenSaver", screensaver)
     await bus.request_name("org.gnome.ScreenSaver")
-    bus.export("/org/freedesktop/login1/session/c1", login1)
+    bus.export("/org/freedesktop/login1/session/auto", login1)
     await bus.request_name("org.freedesktop.login1")
     try:
         async with _running(_backend(lambda: address)) as backend:
@@ -340,10 +342,9 @@ async def test_session_state_reads_over_the_persistent_links(address: str, monke
         bus.disconnect()
 
 
-async def test_login1_absent_reads_unlocked(address: str, monkeypatch) -> None:
+async def test_login1_absent_reads_unlocked(address: str) -> None:
     from dbus_fast.aio import MessageBus
 
-    monkeypatch.setenv("XDG_SESSION_ID", "c1")
     screensaver, _ = _session_services(locked=True, blanked=True)
     bus = await MessageBus(bus_address=address).connect()
     bus.export("/org/gnome/ScreenSaver", screensaver)
