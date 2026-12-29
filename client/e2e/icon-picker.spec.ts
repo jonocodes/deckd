@@ -1,4 +1,5 @@
 import { test, expect } from "./test.js";
+import { openEditor } from "./editor.js";
 
 const viewports = [
   { width: 320, height: 640 },
@@ -12,9 +13,7 @@ for (const viewport of viewports) {
     test.use({ viewport });
 
     test("dialog stays on screen", async ({ page }) => {
-      await page.goto("/index.html", { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "settings" }).click();
-      await page.getByRole("button", { name: /edit deck/i }).click();
+      await openEditor(page);
       await page.locator(".editor-canvas-cell").first().click();
       await page.locator(".icon-picker-trigger").click();
 
