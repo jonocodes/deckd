@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 import io
 import logging
 import os
 import re
-import tempfile
+import secrets
+import stat
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
@@ -728,6 +730,18 @@ def _to_commented(value: Any) -> Any:
 _WIDGET_ID_KEY = "id"
 
 
+_NO_DEFAULT = object()
+
+
+@functools.cache
+def _field_defaults(model: type[BaseModel]) -> dict[str, Any]:
+    return {
+        field.alias or name: field.default
+        for name, field in model.model_fields.items()
+        if not field.is_required() and field.default_factory is None
+    }
+
+
 def _merge_sources(node: Any) -> list[Any]:
     from ruamel.yaml.comments import merge_attrib
 
@@ -791,9 +805,13 @@ def _drop_key(node: Any, key: Any) -> None:
         node._ref = refs
 
 
-def _reconcile_map(existing: Any, snapshot: dict, aliased: set[int]) -> Any:
+def _reconcile_map(
+    existing: Any, snapshot: dict, aliased: set[int], defaults: dict[str, Any] | None = None
+) -> Any:
     """The snapshot is the complete desired state, so keys it lacks are
-    dropped. Keys a ``<<`` merge supplies are left to :func:`_settle_merges`."""
+    dropped. Keys a ``<<`` merge supplies are left to :func:`_settle_merges`.
+    A key the file leaves out stays out while the snapshot holds its
+    ``defaults`` value, since clients echo every field back."""
     from ruamel.yaml.comments import CommentedMap
 
     if not isinstance(existing, CommentedMap) or (
@@ -809,7 +827,7 @@ def _reconcile_map(existing: Any, snapshot: dict, aliased: set[int]) -> Any:
     inherited = _effective_items(out).keys() - own.keys() if _merge_sources(out) else set()
     for key, snap_value in snapshot.items():
         if key not in own:
-            if key not in inherited:
+            if key not in inherited and (defaults or {}).get(key, _NO_DEFAULT) != snap_value:
                 out[key] = _to_commented(snap_value)
             continue
         current = own[key]
@@ -842,7 +860,7 @@ def _reconcile_widgets(existing: Any, snapshot_widgets: list[dict], aliased: set
     for snap_widget in snapshot_widgets:
         wid = snap_widget.get(_WIDGET_ID_KEY)
         prior = existing_by_id.pop(wid, None) if wid is not None else None
-        out.append(_reconcile_map(prior, snap_widget, aliased))
+        out.append(_reconcile_map(prior, snap_widget, aliased, _field_defaults(Widget)))
     return out
 
 
@@ -923,41 +941,48 @@ def reconcile_and_write_deck(path: Path, snapshot: dict) -> Deck:
         loaded = CommentedMap()
 
     on_disk = _snapshot_for_disk(snapshot)
-    writeable = _reconcile_map(loaded, on_disk, _aliased_nodes(loaded))
+    writeable = _reconcile_map(loaded, on_disk, _aliased_nodes(loaded), _field_defaults(Deck))
     while _settle_merges(writeable, on_disk, set()):
         pass
     buf = io.StringIO()
     y.dump(writeable, buf)
     text = buf.getvalue()
     deck = _parse_deck(text, path)
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w",
-        delete=False,
-        suffix=".yaml.tmp",
-        dir=str(path.parent),
-        encoding="utf-8",
-    )
+    tmp = path.with_name(f".{path.stem}.{secrets.token_hex(6)}.yaml.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     try:
-        with tmp:
-            tmp.write(text)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp.name, path)
+        with open(fd, "w", encoding="utf-8") as f:
+            if path.exists():
+                os.fchmod(fd, stat.S_IMODE(path.stat().st_mode))
+            f.write(text)
+            f.flush()
+            os.fsync(fd)
+        os.replace(tmp, path)
     finally:
         try:
-            os.unlink(tmp.name)
+            os.unlink(tmp)
         except FileNotFoundError:
             pass
     return deck
 
 
 def _snapshot_for_disk(snapshot: dict) -> dict:
-    """Drop ``id``: on disk it is always the file name (ADR-0016)."""
-    cleaned = dict(snapshot)
+    """Drop ``id``: on disk it is always the file name (ADR-0016). Drop
+    ``null`` fields too: every nullable field defaults to ``None``, so a
+    ``null`` means the same as the key being absent."""
+    cleaned = _without_nulls(snapshot)
     cleaned.pop("id", None)
     if isinstance(cleaned.get("widgets"), list):
         cleaned["widgets"] = _yaml_keys(cleaned["widgets"])
     return cleaned
+
+
+def _without_nulls(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {k: _without_nulls(v) for k, v in node.items() if v is not None}
+    if isinstance(node, list):
+        return [_without_nulls(v) for v in node]
+    return node
 
 
 def _yaml_keys(node: Any) -> Any:
