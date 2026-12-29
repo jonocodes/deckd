@@ -238,6 +238,18 @@ def test_extension_declares_what_the_gnome_backend_uses() -> None:
     assert {"GetActiveWindow", "ListWindows", "RaiseWindow", "RaiseApp"} <= methods
 
 
+def test_extension_stays_enabled_behind_the_screen_shield() -> None:
+    """The shield pushes ``unlock-dialog`` on every blank, lock or not; an
+    extension without it is disabled and drops ``org.deckd.Focus`` until wake."""
+    metadata = json.loads(
+        (
+            Path(__file__).parent.parent
+            / "packaging/gnome-shell/deckd-focus@local/metadata.json"
+        ).read_text()
+    )
+    assert {"user", "unlock-dialog"} <= set(metadata.get("session-modes", []))
+
+
 @pytest.mark.asyncio
 async def test_gnome_start_without_dbus_fast_names_the_extra(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "dbus_fast", None)

@@ -159,8 +159,11 @@ export default class DeckdFocusExtension extends Extension {
     return mostRecentlyUsedFirst(rows, this._focusedWindowId(global.display.focus_window));
   }
 
-  // Main.activateWindow also unminimizes and switches workspace.
+  // Main.activateWindow also unminimizes and switches workspace. The
+  // extension stays enabled behind the screen shield so reads keep
+  // answering, but activating there would rearrange windows under a lock.
   RaiseWindow(window_id) {
+    if (Main.sessionMode.isLocked) return false;
     const metaWindow = this._windowMap ? this._windowMap.get(window_id) : undefined;
     if (!metaWindow) return false;
     Main.activateWindow(metaWindow);
@@ -168,7 +171,7 @@ export default class DeckdFocusExtension extends Extension {
   }
 
   RaiseApp(identity) {
-    if (!this._windowMap) return false;
+    if (Main.sessionMode.isLocked || !this._windowMap) return false;
     for (const entry of this._sortedWindowEntries()) {
       if (![entry.wm_class, entry.gtk_application_id, entry.sandboxed_app_id].includes(identity)) continue;
       const metaWindow = this._windowMap.get(entry.window_id);
