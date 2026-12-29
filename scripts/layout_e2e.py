@@ -330,6 +330,11 @@ def gnome_phase(capture: Capture, workdir: Path, env: dict[str, str]) -> None:
                      f"GNOME: switching input source picked up (limit {SWITCH_LIMIT_S:.0f}s)")
         check_combo(capture, deck, "select-all", "a", "GNOME French: primary+a arrives as Ctrl+a")
 
+        gsettings_set(gnome_env, "sources", "[('xkb', 'de')]")
+        setxkbmap("de")
+        check_layout(d, {"detected": "de", "source": "gnome", "keymap": "de"},
+                     f"GNOME: removing the active source falls back to one still configured (limit {SWITCH_LIMIT_S:.0f}s)")
+
 
 def override_phase(capture: Capture, workdir: Path, env: dict[str, str]) -> None:
     setxkbmap("us")

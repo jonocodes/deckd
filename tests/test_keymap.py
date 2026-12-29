@@ -58,6 +58,26 @@ def test_gnome_active_source_is_the_most_recently_used() -> None:
     )
 
 
+def test_gnome_skips_mru_entries_for_removed_sources() -> None:
+    # Removing a source doesn't rewrite mru-sources: GNOME Shell only saves
+    # the MRU on an interactive switch.
+    run = _runner({
+        f"{GSETTINGS} mru-sources": "[('xkb', 'fr'), ('xkb', 'de'), ('xkb', 'us')]",
+        f"{GSETTINGS} sources": "[('xkb', 'us'), ('xkb', 'de')]",
+        f"{GSETTINGS} xkb-options": "@as []",
+    })
+    assert detect_layout({"XDG_CURRENT_DESKTOP": "GNOME"}, run) == DetectedLayout(LayoutSpec("de"), "gnome")
+
+
+def test_gnome_mru_with_no_configured_source_uses_the_first_source() -> None:
+    run = _runner({
+        f"{GSETTINGS} mru-sources": "[('xkb', 'fr')]",
+        f"{GSETTINGS} sources": "[('xkb', 'us')]",
+        f"{GSETTINGS} xkb-options": "@as []",
+    })
+    assert detect_layout({"XDG_CURRENT_DESKTOP": "GNOME"}, run) == DetectedLayout(LayoutSpec("us"), "gnome")
+
+
 def test_gnome_without_mru_history_uses_the_first_source() -> None:
     run = _runner({
         f"{GSETTINGS} mru-sources": "@a(ss) []",
