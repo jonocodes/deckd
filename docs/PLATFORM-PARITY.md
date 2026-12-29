@@ -127,10 +127,23 @@ The input rows were not re-run; they still date from 2026-08-06 on macOS
 
 Checked again 2026-12-20: the installed `/Applications/deckd.app` is 20261119.0, older than the v20261217.0 and v20261218.0 releases. It launches, serves `/health`, is signed with the project certificate (Authority `deckd self-signed code signing`), and passes `codesign --verify --deep --strict`. Whether the menu-bar icon shows ([#200](https://github.com/jonocodes/deckd/issues/200)) couldn't be checked with the screen locked.
 
-The Linux columns are code-and-CI truth. No dated hardware run backs them, and
-the GNOME rows in particular have a history of passing tests while broken on a
-live session — treat them as *unverified* until someone repeats the exercise
-above on a GNOME box and dates it here. One exception: keys and text on
+**GNOME, hand-tested 2026-12-29 (GNOME Shell 50.6 on NixOS, Wayland; deckd
+`2e6a6df` as the home-manager systemd user service, focus extension v9; phone
+browser over the LAN; [#160](https://github.com/jonocodes/deckd/issues/160)):**
+
+| row | evidence | note |
+|---|---|---|
+| Session lock (`session_lock`) | machine-verified + human-observed | `locked=True` logged 2 s after `loginctl lock-session`, from a service with no `XDG_SESSION_ID` (before [#360](https://github.com/jonocodes/deckd/pull/360) it read every lock as unlocked). The phone on the deck view flipped to "Screen locked" and came back to the same deck on unlock; a reload mid-lock returned straight to the lock view, and a fresh client's first frame was `{"locked": true}` |
+| Lock gate | machine-verified | while locked, a `shell:` action through `/actions/try` got 423 and nothing ran, and a press from a client that missed the transition got `error: screen_locked`. Under `--allow-while-locked` the same action got 200 and ran |
+| Now playing while locked | human-observed | play/pause worked; the Now Playing view has no lock takeover by design |
+| Session blank (`session_blank`) | machine-verified + human-observed | with Automatic Screen Lock off, a blank logged `locked=False blanked=True`; the phone showed the "Screen asleep" banner and a tap woke the desktop without a password |
+| Focus across blank and lock | machine-verified | `/diag` `focus.healthy` stayed true throughout; before #360 the extension left the bus at every blank |
+
+The Linux columns are code-and-CI truth. Apart from the GNOME session rows
+above, no dated hardware run backs them, and the GNOME rows in particular have
+a history of passing tests while broken on a live session — treat them as
+*unverified* until someone repeats the exercise above on a GNOME box and dates
+it here. One exception: keys and text on
 non-US keyboard layouts are machine-verified on every CI run, against a real
 X server rather than a GNOME or KDE session (the `layout-e2e` job; see
 [TESTING.md](TESTING.md)).
