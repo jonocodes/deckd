@@ -95,7 +95,7 @@
   top: calc(100% + 4px);
   right: 0;
   min-width: 240px;
-  max-height: 320px;
+  max-height: min(320px, 60dvh);
   overflow-y: auto;
   margin: 0;
   padding: 4px;
