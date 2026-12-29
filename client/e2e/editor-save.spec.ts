@@ -1,10 +1,5 @@
-import { test, expect, type Page } from "./test.js";
-
-async function enterEditor(page: Page) {
-  await page.getByRole("button", { name: "settings" }).click();
-  await page.getByRole("button", { name: /edit deck/i }).click();
-  await page.locator(".editor-header").waitFor();
-}
+import { test, expect } from "./test.js";
+import { openEditor } from "./editor.js";
 
 interface DeckEntry {
   id: string;
@@ -21,11 +16,9 @@ test.describe("editor save cycle (e2e)", () => {
     page,
     request,
   }) => {
-    await page.goto("/index.html", { waitUntil: "networkidle" });
-
     // The e2e daemon only has default.yaml + editor.yaml, so the active deck
     // is "default" regardless of host focus.
-    await enterEditor(page);
+    await openEditor(page);
     await page.locator(".editor-canvas-grid").waitFor();
 
     const cell = page.locator(".editor-canvas-cell").first();
@@ -58,8 +51,7 @@ test.describe("editor save cycle (e2e)", () => {
     page,
     request,
   }) => {
-    await page.goto("/index.html", { waitUntil: "networkidle" });
-    await enterEditor(page);
+    await openEditor(page);
     await page.locator(".editor-canvas-grid").waitFor();
 
     // Palette click appends a minted widget and selects it.
