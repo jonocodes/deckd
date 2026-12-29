@@ -163,6 +163,8 @@ UI then fails silently.
   `WindowListChanged` on every change, and the daemon re-reads on each
   signal, so it polls only as a slow safety net. An extension without
   `WindowListChanged` (before version 8) is polled at the old 100 ms cadence.
+  From version 9 it stays enabled behind the screen shield, so focus and the
+  window list keep answering while blanked or locked.
 - **KDE Plasma** — reaches GNOME parity on all four compositor-axis surfaces,
   but by the opposite plumbing: the **daemon** owns `org.deckd.Focus` and the
   KWin script feeds it, because KWin scripts can only call D-Bus *outbound* —

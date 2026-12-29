@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, TypeVar
 
@@ -146,6 +145,7 @@ class GnomeShellFocusBackend(PlatformBackend):
             on_disconnect=self._wake_watchers,
         )
         self._system = _BusLink(system_bus_factory or _bus_factory("SYSTEM"))
+        self._warned_locked_hint = False
         self._focus_changed = asyncio.Event()
         self._windows_changed = asyncio.Event()
         # None until the extension is introspected, and again whenever its
@@ -359,34 +359,32 @@ class GnomeShellFocusBackend(PlatformBackend):
     async def _login_locked_hint(self) -> bool:
         """``login1`` session ``LockedHint`` on the system bus.
 
-        Cross-DE: also catches ``loginctl lock-session``. Needs
-        ``XDG_SESSION_ID``; without it the lock half reads false.
+        Cross-DE: also catches ``loginctl lock-session``. The ``auto``
+        session is logind's own resolution: the caller's session, or the
+        user's graphical session for a process outside one, such as the
+        systemd user service.
         """
-        session_id = os.environ.get("XDG_SESSION_ID", "")
-        if not session_id:
-            # Loud, because reading never-locked lets shell-out actions
-            # keep running behind a locked screen.
-            if not getattr(self, "_warned_no_session_id", False):
-                self._warned_no_session_id = True
-                log.warning(
-                    "XDG_SESSION_ID unset; login1 LockedHint (session lock "
-                    "detection, issue #160) cannot resolve — the daemon "
-                    "will treat this session as never-locked. Start deckd "
-                    "from inside the desktop session."
-                )
-            return False
         try:
             body = await self._system.call(
                 "org.freedesktop.login1",
-                f"/org/freedesktop/login1/session/{session_id}",
+                "/org/freedesktop/login1/session/auto",
                 "org.freedesktop.DBus.Properties",
                 "Get",
                 "ss",
                 ("org.freedesktop.login1.Session", "LockedHint"),
             )
         except Exception as exc:
-            log.debug("login1 LockedHint unreadable: %s", exc)
+            # Loud, because reading never-locked lets shell-out actions
+            # keep running behind a locked screen.
+            if not self._warned_locked_hint:
+                self._warned_locked_hint = True
+                log.warning(
+                    "login1 LockedHint unreadable (%s); session lock detection "
+                    "(issue #160) is off and the session reads as never-locked",
+                    exc,
+                )
             return False
+        self._warned_locked_hint = False
         return _require(bool, getattr(_single(body, "LockedHint"), "value", None))
 
 
