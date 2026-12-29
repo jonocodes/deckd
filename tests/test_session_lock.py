@@ -96,6 +96,18 @@ async def test_gnome_login1_failure_warns_once(fake_bus, caplog) -> None:
     assert "LockedHint" in caplog.records[0].message
 
 
+async def test_gnome_login1_warning_rearms_after_a_good_read(fake_bus, caplog) -> None:
+    """A startup blip must not spend the only warning a later outage gets."""
+    with caplog.at_level("WARNING", logger="deckd.platform_gnome"):
+        fake_bus.script(GetActive=False)
+        await fake_bus._session_state_once()
+        fake_bus.script(GetActive=False, LockedHint=False)
+        await fake_bus._session_state_once()
+        fake_bus.script(GetActive=False)
+        await fake_bus._session_state_once()
+    assert len(caplog.records) == 2
+
+
 async def test_gnome_non_boolean_reply_is_an_error(fake_bus) -> None:
     fake_bus.script(GetActive="yes")
     with pytest.raises(RuntimeError):

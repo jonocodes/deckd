@@ -215,11 +215,11 @@ def test_gnome_backend_advertises_watch_windows() -> None:
     )
 
 
+_EXTENSION_DIR = Path(__file__).parent.parent / "packaging/gnome-shell/deckd-focus@local"
+
+
 def _extension_xml() -> str:
-    source = (
-        Path(__file__).parent.parent
-        / "packaging/gnome-shell/deckd-focus@local/extension.js"
-    ).read_text()
+    source = (_EXTENSION_DIR / "extension.js").read_text()
     return source.split("const DBUS_XML = `", 1)[1].split("`", 1)[0]
 
 
@@ -241,12 +241,7 @@ def test_extension_declares_what_the_gnome_backend_uses() -> None:
 def test_extension_stays_enabled_behind_the_screen_shield() -> None:
     """The shield pushes ``unlock-dialog`` on every blank, lock or not; an
     extension without it is disabled and drops ``org.deckd.Focus`` until wake."""
-    metadata = json.loads(
-        (
-            Path(__file__).parent.parent
-            / "packaging/gnome-shell/deckd-focus@local/metadata.json"
-        ).read_text()
-    )
+    metadata = json.loads((_EXTENSION_DIR / "metadata.json").read_text())
     assert {"user", "unlock-dialog"} <= set(metadata.get("session-modes", []))
 
 

@@ -145,6 +145,7 @@ class GnomeShellFocusBackend(PlatformBackend):
             on_disconnect=self._wake_watchers,
         )
         self._system = _BusLink(system_bus_factory or _bus_factory("SYSTEM"))
+        self._warned_locked_hint = False
         self._focus_changed = asyncio.Event()
         self._windows_changed = asyncio.Event()
         # None until the extension is introspected, and again whenever its
@@ -375,7 +376,7 @@ class GnomeShellFocusBackend(PlatformBackend):
         except Exception as exc:
             # Loud, because reading never-locked lets shell-out actions
             # keep running behind a locked screen.
-            if not getattr(self, "_warned_locked_hint", False):
+            if not self._warned_locked_hint:
                 self._warned_locked_hint = True
                 log.warning(
                     "login1 LockedHint unreadable (%s); session lock detection "
@@ -383,6 +384,7 @@ class GnomeShellFocusBackend(PlatformBackend):
                     exc,
                 )
             return False
+        self._warned_locked_hint = False
         return _require(bool, getattr(_single(body, "LockedHint"), "value", None))
 
 
