@@ -50,6 +50,11 @@ or their scripts rely on. It then appears under **Breaking changes** at the top
 of the generated notes, so it can't slip out of the highlights. Say what
 breaks and what to do about it.
 
+Credit anyone outside the maintainers on the line for their change, for
+example `(#274, thanks @handle)`, and add a short welcome for each first-time
+contributor. GitHub's generated **New Contributors** list names the
+first-timers, but it ends up folded away under *All changes*.
+
 ## macOS app (DMG)
 
 Build **on a Mac** (a `.app` needs Apple tooling):
