@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test.js";
 
 test("standalone help.html renders without fetching either icon chunk", async ({ page }) => {
   const scripts: string[] = [];
