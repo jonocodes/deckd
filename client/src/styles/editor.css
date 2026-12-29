@@ -229,6 +229,12 @@
     flex-basis: 100%;
   }
 
+  .editor-picker-list {
+    left: 0;
+    right: auto;
+    max-width: calc(100vw - 24px);
+  }
+
   .editor-panes {
     flex-direction: column;
     overflow-y: auto;
