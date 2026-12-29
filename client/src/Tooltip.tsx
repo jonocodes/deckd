@@ -9,7 +9,6 @@ import {
   useId,
   useRef,
   useState,
-  version as reactVersion,
 } from "react";
 import type {
   CSSProperties,
@@ -21,9 +20,6 @@ import type {
 const HOVER_DELAY_MS = 200;
 const LONG_PRESS_MS = 500;
 const AUTO_DISMISS_MS = 4000;
-// React 19 moved an element's ref into its props; reading either on the
-// wrong version logs a dev warning.
-const REF_IN_PROPS = Number(reactVersion.split(".")[0]) >= 19;
 
 export interface TooltipProps {
   /** Must match the control's ``aria-label`` so sighted and screen-reader users get the same name. */
@@ -155,10 +151,7 @@ export const Tooltip = forwardRef<HTMLElement, TooltipProps>(function Tooltip(
   const setHostRef = (node: HTMLElement | null) => {
     hostRef.current = node;
   };
-  const childRef = REF_IN_PROPS
-    ? childProps.ref
-    : (children as unknown as { ref?: unknown }).ref;
-  const combinedRef = chainRefs([forwardedRef, childRef, setHostRef]);
+  const combinedRef = chainRefs([forwardedRef, childProps.ref, setHostRef]);
   const augmented = cloneElement(children as ReactElement<Record<string, unknown>>, {
     "aria-describedby": open ? tooltipId : undefined,
     ref: combinedRef,
