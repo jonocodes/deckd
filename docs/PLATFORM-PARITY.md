@@ -133,7 +133,7 @@ browser over the LAN; [#160](https://github.com/jonocodes/deckd/issues/160)):**
 
 | row | evidence | note |
 |---|---|---|
-| Session lock (`session_lock`) | machine-verified + human-observed | `locked=True` logged 2 s after `loginctl lock-session`, from a service with no `XDG_SESSION_ID` (before [#360](https://github.com/jonocodes/deckd/pull/360) it read every lock as unlocked). The phone on the deck view flipped to "Screen locked" and came back to the same deck on unlock; a reload mid-lock returned straight to the lock view, and a fresh client's first frame was `{"locked": true}` |
+| Session lock (`session_lock`) | machine-verified + human-observed | `locked=True` logged 2 s after `loginctl lock-session`, from a service with no `XDG_SESSION_ID` (before [#360](https://github.com/jonocodes/deckd/pull/360) it read every lock as unlocked). The phone on the deck view flipped to "Screen locked" and came back to the same deck on unlock; a reload mid-lock returned straight to the lock view, and a fresh client's first frame was `{"locked": true}`. The running-programs button was disabled with the lock message |
 | Lock gate | machine-verified | while locked, a `shell:` action through `/actions/try` got 423 and nothing ran, and a press from a client that missed the transition got `error: screen_locked`. Under `--allow-while-locked` the same action got 200 and ran |
 | Now playing while locked | human-observed | play/pause worked; the Now Playing view has no lock takeover by design |
 | Session blank (`session_blank`) | machine-verified + human-observed | with Automatic Screen Lock off, a blank logged `locked=False blanked=True`; the phone showed the "Screen asleep" banner and a tap woke the desktop without a password |
