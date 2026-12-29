@@ -129,7 +129,8 @@ Checked again 2026-12-20: the installed `/Applications/deckd.app` is 20261119.0,
 
 **GNOME, hand-tested 2026-12-29 (GNOME Shell 50.6 on NixOS, Wayland; deckd
 `2e6a6df` as the home-manager systemd user service, focus extension v9; phone
-browser over the LAN; [#160](https://github.com/jonocodes/deckd/issues/160)):**
+browser over the LAN; [#160](https://github.com/jonocodes/deckd/issues/160),
+[#340](https://github.com/jonocodes/deckd/issues/340), [#214](https://github.com/jonocodes/deckd/issues/214), [#357](https://github.com/jonocodes/deckd/issues/357)):**
 
 | row | evidence | note |
 |---|---|---|
@@ -138,8 +139,13 @@ browser over the LAN; [#160](https://github.com/jonocodes/deckd/issues/160)):**
 | Now playing while locked | human-observed | play/pause worked; the Now Playing view has no lock takeover by design |
 | Session blank (`session_blank`) | machine-verified + human-observed | with Automatic Screen Lock off, a blank logged `locked=False blanked=True`; the phone showed the "Screen asleep" banner and a tap woke the desktop without a password |
 | Focus across blank and lock | machine-verified | `/diag` `focus.healthy` stayed true throughout; before #360 the extension left the bus at every blank |
+| Persistent D-Bus focus watcher (#328) | machine-verified + human-observed | `just smoke-focus` passed, including `WindowListChanged declared -> True`; deckd spawned no `gdbus` and used about 0.5% CPU while idle. The deck followed app switches straight away, and the running-programs list updated as windows opened and closed |
+| Layout detection on GNOME (#337) | machine-verified | after a Super+Space switch, `diag` showed `detected`/`keymap` `de` (then `fr`) with `source: gnome`. Removing the active input source left it stuck on the removed layout, because GNOME doesn't rewrite `mru-sources` then; deckd now skips MRU entries that are no longer configured |
+| Combos on non-US layouts | human-observed | Try it with `primary+z` undid in GNOME Text Editor on German (sent Ctrl + the physical Y key); `primary+a` selected all on French (Ctrl + the physical Q key) |
+| Manual control (phone keyboard) | human-observed | `@`, `é` and capitals typed correctly on French |
+| Editor "Try it" (#218) | human-observed | ran the unsaved action into the focused window and showed "Sent to the focused window" |
 
-The Linux columns are code-and-CI truth. Apart from the GNOME session rows
+The Linux columns are code-and-CI truth. Apart from the GNOME rows
 above, no dated hardware run backs them, and the GNOME rows in particular have
 a history of passing tests while broken on a live session — treat them as
 *unverified* until someone repeats the exercise above on a GNOME box and dates

@@ -271,19 +271,23 @@ def detect_layout(
 
 
 def _gnome_layout(run: Runner) -> LayoutSpec | None:
-    """The most-recently-used input source is the active one; ``sources`` is
-    only the configured order."""
-    for key in ("mru-sources", "sources"):
-        out = run(["gsettings", "get", "org.gnome.desktop.input-sources", key])
-        sources = re.findall(r"\('([^']*)', '([^']*)'\)", out or "")
-        if sources:
-            kind, name = sources[0]
-            if kind != "xkb":
-                return None
-            spec = LayoutSpec.parse(name)
-            options = run(["gsettings", "get", "org.gnome.desktop.input-sources", "xkb-options"])
-            return LayoutSpec(spec.layout, spec.variant, ",".join(re.findall(r"'([^']*)'", options or "")))
-    return None
+    """The active input source is the most recently used one that is still
+    configured, as GNOME Shell picks it: ``mru-sources`` keeps entries for
+    sources that have since been removed."""
+    def get(key: str) -> str:
+        return run(["gsettings", "get", "org.gnome.desktop.input-sources", key]) or ""
+
+    mru = re.findall(r"\('([^']*)', '([^']*)'\)", get("mru-sources"))
+    sources = re.findall(r"\('([^']*)', '([^']*)'\)", get("sources"))
+    candidates = ([s for s in mru if s in sources] if sources else mru) or sources
+    if not candidates:
+        return None
+    kind, name = candidates[0]
+    if kind != "xkb":
+        return None
+    spec = LayoutSpec.parse(name)
+    options = ",".join(re.findall(r"'([^']*)'", get("xkb-options")))
+    return LayoutSpec(spec.layout, spec.variant, options)
 
 
 def _kde_layout(kxkbrc: Path, run: Runner) -> LayoutSpec | None:
