@@ -33,7 +33,7 @@ describe("PasswordGate", () => {
     hide.focus();
     fireEvent.click(hide);
     expect(input.type).toBe("password");
-    expect(document.activeElement).toBe(input);
+    expect(document.activeElement).toBe(hide);
     expect([input.selectionStart, input.selectionEnd]).toEqual([1, 4]);
     expect(onSubmit).not.toHaveBeenCalled();
   });

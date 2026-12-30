@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 /** ``retry`` is true once a stored password has already been rejected. */
@@ -11,9 +11,19 @@ export function PasswordGate({
   retry: boolean;
 }) {
   const [value, setValue] = useState("");
-
   const [visible, setVisible] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const caret = useRef<[number, number, "forward" | "backward" | "none"] | null>(null);
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (el && caret.current) {
+      // Flush layout before restoring selection: Chromium can reset it on a type change.
+      void el.offsetWidth;
+      el.setSelectionRange(...caret.current);
+    }
+    caret.current = null;
+  }, [visible]);
+
   const Icon = visible ? EyeOff : Eye;
 
   const submit = (e: FormEvent) => {
@@ -53,8 +63,11 @@ export function PasswordGate({
             aria-pressed={visible}
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => {
-              input.current?.focus();
-              setVisible(!visible);
+              const el = input.current;
+              if (el) {
+                caret.current = [el.selectionStart ?? 0, el.selectionEnd ?? 0, el.selectionDirection ?? "none"];
+              }
+              setVisible((v) => !v);
             }}
           >
             <Icon size={20} aria-hidden="true" />

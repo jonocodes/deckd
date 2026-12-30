@@ -90,12 +90,25 @@ test.describe("password auth against a daemon with auth on", () => {
 
     const input = page.getByLabel("Password", { exact: true });
     await input.fill("not-the-password");
+    const toggle = page.locator(".password-gate-toggle");
+    await page.keyboard.press("Tab");
+    await expect(toggle).toBeFocused();
     for (const key of ["Space", "Enter"]) {
-      await page.keyboard.press("Tab");
-      await expect(page.locator(".password-gate-toggle")).toBeFocused();
-      await page.keyboard.press(key);
+      for (const type of ["text", "password"]) {
+        await page.keyboard.press(key);
+        await expect(toggle).toBeFocused();
+        await expect(input).toHaveAttribute("type", type);
+        await expect(input).toHaveValue("not-the-password");
+        await expect(page.getByText("Enter the password to connect.")).toBeVisible();
+      }
+    }
+    await input.fill("hunter");
+    for (const char of ["2", "3"]) {
+      await toggle.click();
       await expect(input).toBeFocused();
-      await expect(input).toHaveAttribute("type", key === "Space" ? "text" : "password");
+      await page.keyboard.type(char);
+      await expect(input).toHaveValue(char === "2" ? "hunter2" : "hunter23");
+      await expect(page.getByText("Enter the password to connect.")).toBeVisible();
     }
     await signIn(page, "not-the-password");
     await expect(page.getByText("Incorrect password. Try again.")).toBeVisible();
