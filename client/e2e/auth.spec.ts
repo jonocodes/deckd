@@ -66,7 +66,7 @@ async function expectConnected(page: Page, timeout?: number) {
 }
 
 async function signIn(page: Page, password: string) {
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Connect" }).click();
 }
 
@@ -88,6 +88,15 @@ test.describe("password auth against a daemon with auth on", () => {
     await expect(page.getByText("Enter the password to connect.")).toBeVisible();
     await expect(page.locator(".grid")).toHaveCount(0);
 
+    const input = page.getByLabel("Password", { exact: true });
+    await input.fill("not-the-password");
+    for (const key of ["Space", "Enter"]) {
+      await page.keyboard.press("Tab");
+      await expect(page.locator(".password-gate-toggle")).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(input).toBeFocused();
+      await expect(input).toHaveAttribute("type", key === "Space" ? "text" : "password");
+    }
     await signIn(page, "not-the-password");
     await expect(page.getByText("Incorrect password. Try again.")).toBeVisible();
 
@@ -117,7 +126,7 @@ test.describe("password auth against a daemon with auth on", () => {
     await startDaemon();
     // The client's reconnect backoff caps at 8 s.
     await expectConnected(page, 15_000);
-    await expect(page.getByLabel("Password")).toHaveCount(0);
+    await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
   });
 
   test("the HTTP API needs the password header", async ({ request }) => {
