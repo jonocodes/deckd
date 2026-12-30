@@ -16,6 +16,14 @@ if TYPE_CHECKING:
 
 DEFAULT_APP_ID = "default"
 
+# wl-clipboard's stand-in surface on compositors without data-control (Mutter).
+_HELPER_SURFACE_IDS = frozenset({"io.github.bugaevc.wl-clipboard"})
+
+
+def is_helper_surface(app: "AppInfo") -> bool:
+    """True if ``app`` is a helper surface that grabs focus for a few milliseconds, not an app switch."""
+    return bool({app.app_id, app.wm_class} & _HELPER_SURFACE_IDS)
+
 
 def is_deckd_window(app: "AppInfo", port: int | None) -> bool:
     """True if ``app`` is the deckd client itself, whose focus must not switch decks.
@@ -144,6 +152,8 @@ class FocusState:
 
     def focus(self, app: "AppInfo") -> bool:
         """Follow a focus event; True when the focus deck changed and every session needs a push."""
+        if is_helper_surface(app):
+            return False
         self._last_focus = app
         if is_deckd_window(app, self._own_port()):
             self._deckd_window_focused = True

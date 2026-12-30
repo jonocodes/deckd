@@ -629,3 +629,35 @@ async def test_deckd_window_focus_does_not_carry_is_default(
                 await asyncio.wait_for(ws.recv(), timeout=0.3)
             assert srv.server.focus.is_default is True
             assert srv.server.current_app_id == "default"
+
+
+async def test_wl_clipboard_helper_focus_neither_switches_deck_nor_drops_a_press(
+    monkeypatch, focus_decks_dir: Path
+) -> None:
+    """Replays a ``text_mode: paste`` on GNOME: each wl-copy/wl-paste maps a
+    helper surface that holds focus for ~5 ms between two real-app events."""
+    helper = AppInfo(
+        app_id=None,
+        wm_class="io.github.bugaevc.wl-clipboard",
+        title="wl-clipboard",
+        pid=479287,
+    )
+    firefox = AppInfo(app_id="firefox", wm_class="firefox")
+
+    async with _focus_srv(monkeypatch, focus_decks_dir, initial_focus="firefox") as (srv, focus):
+        async with websockets.connect(srv.ws_url) as ws:
+            first = await _recv_deck(ws)
+            assert first["app"] == "firefox"
+            switches_before = srv.server.metrics.focus_events_total
+
+            await focus.push(helper)
+            await asyncio.sleep(SIDE_EFFECT_WAIT)
+            await ws.send(json.dumps({"type": "press", "id": "back"}))
+            await asyncio.sleep(SIDE_EFFECT_WAIT)
+            await focus.push(firefox)
+
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.recv(), timeout=0.3)
+            assert srv.server.current_app_id == "firefox"
+            assert srv.server.metrics.focus_events_total == switches_before
+            assert any(e["type"] == "key" for e in srv.key_sink.events)

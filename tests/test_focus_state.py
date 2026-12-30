@@ -163,3 +163,31 @@ def test_web_app_only_for_a_title_match_in_a_browser() -> None:
     state.focus(_app("firefox", title="Cats - YouTube"))
     assert state.view_for().message().web_app is True
     assert state.view_for(demo_pin="default").message().web_app is False
+
+
+WL_CLIPBOARD = AppInfo(
+    app_id=None, wm_class="io.github.bugaevc.wl-clipboard", title="wl-clipboard", pid=479287
+)
+
+
+def test_a_wl_clipboard_helper_surface_is_not_a_focus_change() -> None:
+    """Without data-control (Mutter), every wl-copy/wl-paste maps a surface
+    that takes focus for a few milliseconds."""
+    state = _state(FIREFOX)
+    firefox = _app("firefox")
+    state.focus(firefox)
+    assert state.focus(WL_CLIPBOARD) is False
+    assert state.deck.id == "firefox"
+    assert state.last_focus is firefox
+    assert state.focus(firefox) is False
+    assert state.focus(_app("kitty")) is True
+    assert state.deck.id == "default"
+
+
+def test_a_wl_clipboard_helper_leaves_the_deckd_window_hold_alone() -> None:
+    state = _state(FIREFOX)
+    state.focus(_app("firefox"))
+    state.focus(_app("kitty", title="deckd"))
+    state.focus(WL_CLIPBOARD)
+    assert state.deckd_window_focused
+    assert state.deck.id == "firefox"
