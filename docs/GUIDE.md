@@ -530,7 +530,7 @@ Every client authenticates with one shared password, on by default. There is **n
 
 - **Where it lives.** `~/.config/deckd/password` (`$XDG_CONFIG_HOME/deckd/password` if set), plaintext, mode `0640`. `--password-file <path>` moves it.
 - **First start.** If the file is absent, the daemon generates a random 32-character password, writes it, and logs it **once**. To choose your own, write the file before first start: `pwgen 32 | tee ~/.config/deckd/password && chmod 640 ~/.config/deckd/password`. The daemon **refuses to start** if the file is unreadable or more permissive than `0640`.
-- **On the phone.** A client without the right password lands on a password screen; once entered, the browser remembers it (per origin, so `localhost:5173` and `<host>.ts.net:5173` each ask once). There's no QR code, token file, or URL parameter.
+- **On the phone.** A client without the right password lands on a password screen. Tap the eye button to check what you typed and tap it again to hide the password. Once entered, the browser remembers it (per origin, so `localhost:5173` and `<host>.ts.net:5173` each ask once). There's no QR code, token file, or URL parameter.
 - **`deckctl`** doesn't read the file: pass `--password` or set `DECKD_PASSWORD`.
 - **Rotation:** edit the file and restart the daemon.
 

@@ -13,11 +13,37 @@ describe("PasswordGate", () => {
     expect(screen.getByText("Enter the password to connect.")).not.toBeNull();
   });
 
-  it("submits the trimmed password", () => {
+  it("shows and hides the password without submitting or losing the selection", () => {
+    const onSubmit = vi.fn();
+    render(<PasswordGate onSubmit={onSubmit} retry={false} />);
+    const input = screen.getByLabelText("Password") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "sample" } });
+    input.setSelectionRange(1, 4);
+    const show = screen.getByRole("button", { name: "Show password", pressed: false });
+    expect(show.getAttribute("type")).toBe("button");
+    fireEvent.click(show);
+    expect(input.type).toBe("text");
+    expect(input.value).toBe("sample");
+    expect(input.autocomplete).toBe("current-password");
+    expect(input.getAttribute("autocapitalize")).toBe("off");
+    expect(input.getAttribute("autocorrect")).toBe("off");
+    expect(input.getAttribute("spellcheck")).toBe("false");
+
+    const hide = screen.getByRole("button", { name: "Hide password", pressed: true });
+    hide.focus();
+    fireEvent.click(hide);
+    expect(input.type).toBe("password");
+    expect(document.activeElement).toBe(hide);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 4]);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("submits the trimmed password with visible=%s", (visible) => {
     const onSubmit = vi.fn();
     render(<PasswordGate onSubmit={onSubmit} retry={false} />);
     const input = screen.getByPlaceholderText("Password") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "  hunter2  " } });
+    if (visible) fireEvent.click(screen.getByRole("button", { name: "Show password" }));
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(onSubmit).toHaveBeenCalledWith("hunter2");
   });
