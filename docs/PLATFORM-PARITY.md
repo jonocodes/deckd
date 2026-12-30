@@ -30,7 +30,7 @@ backends visible at a glance.
 | App state on buttons (`control:` / `variants:`, ADR-0015) | ✓ AT-SPI accessibility bus | ✓ AT-SPI (same bus; unverified on hardware) | ✓ AT-SPI (needs an a11y bus in the session; unverified) | ✗ — GTK apps such as GIMP don't expose widgets to the macOS accessibility API; the deck is static |
 | `media` widget (VLC HTTP backend) | ✓ | ✓ | ✓ | ◑ unverified — plain HTTP to VLC's web interface, no platform-specific path |
 | `dbus:` action | ✓ | ✓ | ✓ | ✗ — a Mac has no GNOME/KDE services to call |
-| Typed text (`text:`, #81) | ✓ simulate via `uinput`; paste via `wl-copy` / `xclip` / `xsel` + Ctrl+V | ✓ same | ✓ same | ◑ unverified on hardware — simulate is one `osascript keystroke` per character; paste is `pbcopy` + Cmd+V |
+| Typed text (`text:`, #81) | ✓ simulate via `uinput`; paste via `wl-copy` / `xclip` / `xsel` + Ctrl+V | ✓ same | ✓ same | ✓ simulate is one `osascript keystroke` per character; paste is `pbcopy` + Cmd+V (paste unverified on hardware) |
 | Run AppleScript (`applescript:`) | ✗ | ✗ | ✗ | ✓ `osascript`; a refused Automation grant toasts on the phone |
 | Open a URL (`url:`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `xdg-open` (or `gio open`) | ✓ `open` |
 | Open a terminal (`terminal: true`) | ✓ `$TERMINAL`, else the first of `foot` / `kitty` / `gnome-terminal` / `konsole` / `alacritty` on `PATH` | ✓ same | ✓ same | ◑ only when `$TERMINAL` resolves on `PATH` or one of the Linux candidates (in practice `kitty` / `alacritty`) is on `PATH`; Terminal.app and iTerm aren't candidates |
@@ -144,6 +144,19 @@ browser over the LAN; [#160](https://github.com/jonocodes/deckd/issues/160),
 | Combos on non-US layouts | human-observed | Try it with `primary+z` undid in GNOME Text Editor on German (sent Ctrl + the physical Y key); `primary+a` selected all on French (Ctrl + the physical Q key) |
 | Manual control (phone keyboard) | human-observed | `@`, `é` and capitals typed correctly on French |
 | Editor "Try it" (#218) | human-observed | ran the unsaved action into the focused window and showed "Sent to the focused window" |
+
+Later the same day on `ee82fb6`, same setup with an Android phone in Chrome
+([#187](https://github.com/jonocodes/deckd/issues/187),
+[#61](https://github.com/jonocodes/deckd/issues/61),
+[#81](https://github.com/jonocodes/deckd/issues/81),
+[#142](https://github.com/jonocodes/deckd/issues/142)):
+
+| row | evidence | note |
+|---|---|---|
+| App icons from the host (#187) | human-observed | the icon picker's Apps tab showed Flatpak (Spotify, Slack), GNOME (Text Editor, Files) and Nix (Firefox, VS Code, Tilix) apps with their own icons. A button set to one showed it in full colour on the phone, and a deck badge with `source: desktop` showed the bare icon. A new `.desktop` file in `~/.local/share/applications` was listed within a minute without a restart. Shipped decks, running-windows rows and Now Playing kept their bundled icons |
+| Touch targets (#61) | human-observed | the gap between adjacent bottom-bar buttons was too small to hit, so a neighbour never fired. Settings sliders grabbed from just off the track, the Manual control keypad was comfortable and sticky Ctrl armed then cleared, and the jogstrip stayed usable below 55% bar width |
+| `text:` simulate (#81) | human-observed | Try it with `Hello, world 123` typed exactly into Text Editor (`[text simulate] 16 chars`). Paste needs `wl-clipboard`, which the Nix package doesn't ship until [#363](https://github.com/jonocodes/deckd/pull/363) |
+| Dev harness on Linux (#142) | machine-verified | in a fresh worktree, `just setup` installed into its own `.venv` and `just test-all` passed all 8 steps. The e2e daemons ran with `DECKD_FAKE_INPUT`, and `just dev-daemon` created a real uinput device |
 
 The Linux columns are code-and-CI truth. Apart from the GNOME rows
 above, no dated hardware run backs them, and the GNOME rows in particular have
