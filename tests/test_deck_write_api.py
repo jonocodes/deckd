@@ -528,3 +528,43 @@ async def test_put_save_400_when_the_written_file_would_not_load(
     finally:
         await ts.close()
         await server.scroll.close()
+
+
+async def test_editor_icon_change_on_a_shipped_deck_touches_only_that_icon(
+    tmp_path: Path,
+) -> None:
+    server, ts = await _serve(tmp_path)
+    shipped = (Path(__file__).parent.parent / "decks" / "firefox.yaml").read_text()
+    path = tmp_path / "firefox.yaml"
+    path.write_text(shipped)
+    path.chmod(0o644)
+    server.reload_decks()
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.get(f"http://127.0.0.1:{ts.port}/decks") as r:
+                listing = await r.json()
+            deck = next(d for d in listing["decks"] if d["id"] == "firefox")
+            widgets = [
+                {k: v for k, v in w.items() if k not in ("has_action", "kind_specific")}
+                for w in deck["widgets"]
+            ]
+            back = next(w for w in widgets if w["id"] == "back")
+            back["icon"] = {"source": "lucide", "name": "chevron-left"}
+            # The body Editor.tsx's handleSave PUTs.
+            body = {
+                "match": deck["match"],
+                "widgets": widgets,
+                "overflow": deck["overflow"],
+                "display_name": deck["display_name"],
+                "theme": deck["theme"],
+                "icon": deck["icon"],
+                "jogstrip": deck["jogstrip"],
+            }
+            async with http.put(f"http://127.0.0.1:{ts.port}/decks/firefox", json=body) as r:
+                assert r.status == 200, await r.text()
+        assert path.read_text() == shipped.replace(
+            "      name: arrow-left\n", "      name: chevron-left\n", 1
+        )
+        assert path.stat().st_mode & 0o777 == 0o644
+    finally:
+        await ts.close()

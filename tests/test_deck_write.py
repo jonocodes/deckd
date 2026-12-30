@@ -543,3 +543,75 @@ def test_write_fsyncs_the_temp_file_before_replacing(
     reconcile_and_write_deck(tmp_path / "app.yaml", _deck_dict(["app"], []))
 
     assert events == ["fsync", "replace"]
+
+
+def test_write_keeps_the_existing_file_mode(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    path.write_text("match:\n  - app\nwidgets: []\n")
+    path.chmod(0o644)
+
+    reconcile_and_write_deck(path, _deck_dict(["app", "other"], []))
+
+    assert path.stat().st_mode & 0o777 == 0o644
+
+
+def test_write_creates_a_new_file_with_the_umask_mode(tmp_path: Path) -> None:
+    old = os.umask(0o022)
+    try:
+        reconcile_and_write_deck(tmp_path / "app.yaml", _deck_dict(["app"], []))
+    finally:
+        os.umask(old)
+
+    assert (tmp_path / "app.yaml").stat().st_mode & 0o777 == 0o644
+
+
+def test_write_leaves_null_fields_out_of_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    original = "match:\n  - app\nwidgets:\n  - id: a\n    kind: button\n    action:\n      key: a\n"
+    path.write_text(original)
+    snap = _deck_dict(
+        ["app"],
+        [{"id": "a", "kind": "button", "action": {"key": "a"}, "macro": None}],
+        display_name=None,
+        theme=None,
+        icon=None,
+    )
+
+    reconcile_and_write_deck(path, snap)
+
+    assert path.read_text() == original
+
+
+def test_write_clearing_a_field_drops_its_key(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    path.write_text("match:\n  - app\ndisplay_name: App\nwidgets: []\n")
+
+    reconcile_and_write_deck(path, _deck_dict(["app"], [], display_name=None))
+
+    assert path.read_text() == "match:\n  - app\nwidgets: []\n"
+
+
+def test_write_does_not_materialise_defaults_the_file_leaves_out(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    original = "match:\n  - app\nwidgets:\n  - id: a\n    kind: button\n    action:\n      key: a\n"
+    path.write_text(original)
+    snap = _deck_dict(
+        ["app"],
+        [{"id": "a", "kind": "button", "action": {"key": "a"}, "confirm": False}],
+        overflow="clip",
+        jogstrip=True,
+    )
+
+    reconcile_and_write_deck(path, snap)
+
+    assert path.read_text() == original
+
+
+def test_write_keeps_a_default_the_file_spells_out(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    original = "match:\n  - app\njogstrip: true\nwidgets: []\n"
+    path.write_text(original)
+
+    reconcile_and_write_deck(path, _deck_dict(["app"], [], overflow="clip", jogstrip=True))
+
+    assert path.read_text() == original
