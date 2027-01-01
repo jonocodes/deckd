@@ -300,7 +300,7 @@ def test_clipboard_tools_on_macos_are_pbcopy_pbpaste(as_macos: None) -> None:
     ],
 )
 def test_clipboard_tools_follow_the_session_not_just_path(
-    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], expected: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch, as_linux: None, env: dict[str, str], expected: tuple[str, str],
 ) -> None:
     """A package can bundle both tool families; wl-copy can't reach an X11 session."""
     import deckd.actions as actions_mod
