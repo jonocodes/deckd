@@ -10,20 +10,25 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const send = vi.fn();
+const connections = vi.fn();
 vi.mock("./socket", () => ({
-  useDeckdSocket: () => ({
-    status: "open",
-    send,
-    authenticate: vi.fn(),
-    deauthenticate: vi.fn(),
-    hasPassword: false,
-  }),
+  useDeckdSocket: (_receive: unknown, { enabled = true } = {}) => {
+    connections(enabled);
+    return {
+      status: "open",
+      send,
+      authenticate: vi.fn(),
+      deauthenticate: vi.fn(),
+      hasPassword: false,
+    };
+  },
 }));
 
-import { App } from "./App";
+import App from "./playground/MockApp";
 
 describe("App — Playground app switcher", () => {
   beforeEach(() => {
+    connections.mockClear();
     send.mockReset();
     vi.useFakeTimers();
     window.history.replaceState(null, "", "/?playground");
@@ -58,9 +63,17 @@ describe("App — Playground app switcher", () => {
     );
   });
 
-  it("hides the switcher outside playground mode", () => {
-    window.history.replaceState(null, "", "/");
+  it.each(["/", "/?deck=firefox", "/?demo=unknown"])("keeps the live socket for %s", (url) => {
+    window.history.replaceState(null, "", url);
     render(<App />);
+    expect(connections).toHaveBeenLastCalledWith(true);
     expect(screen.queryByRole("group", { name: "switch app" })).toBeNull();
+  });
+
+  it.each(["/?demo=firefox", "/?playground"])("keeps %s offline", (url) => {
+    window.history.replaceState(null, "", url);
+    render(<App />);
+    expect(connections).toHaveBeenCalledWith(false);
+    expect(connections).not.toHaveBeenCalledWith(true);
   });
 });

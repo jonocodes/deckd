@@ -2,6 +2,9 @@
  * same reducer the socket feeds, so everything downstream is the real UI.
  * Kept deterministic (fixed tick dt, no wall clock / RNG) so it can serve as a
  * test fixture. */
+import { DEMO_DECKS, MEDIA_DEMO_STATES, METER_DEMO_SEEDS, MPRIS_DEMO_STATES } from "../demo";
+import { meterSources } from "../meter-store";
+import { wireDeckToServer } from "../protocol";
 import type {
   ClientMessage,
   Icon,
@@ -31,12 +34,18 @@ function clamp(value: number, lo: number, hi: number): number {
 
 const MUSIC_MEDIA_ID = "music-media";
 
-type Track = { title: string; artist: string; album: string; duration: number };
-const TRACKLIST: Track[] = [
-  { title: "Neon Meadow", artist: "The Placeholders", album: "Fixtures", duration: 214 },
-  { title: "Deterministic Dreams", artist: "Mock Ensemble", album: "Fixtures", duration: 187 },
-  { title: "Idle Loop", artist: "Virtual Sons", album: "Fixtures", duration: 245 },
-];
+// Skip the duplicate VLC entry and live streams that cannot be seeked.
+type Track = MediaState & { duration: number };
+const TRACKS = [...MEDIA_DEMO_STATES, ...MPRIS_DEMO_STATES].filter(
+  (track, i, all): track is Track =>
+    !!track.duration && all.findIndex((other) => other.title === track.title) === i,
+);
+
+// Oscillate around the fixture value in one-second steps.
+function reading(seed: number, seconds: number): number {
+  const step = (seconds + 5) % 20;
+  return clamp(seed + 5 - Math.abs(10 - step), 0, 100);
+}
 
 class MusicApp implements VirtualApp {
   readonly id = "music";
@@ -44,14 +53,14 @@ class MusicApp implements VirtualApp {
   readonly icon: Icon = { source: "lucide", name: "music" };
 
   private index = 0;
-  private position = 42; // start mid-track so the bar is visibly progressing
-  private playing = true;
-  private volume = 65;
-  private rate = 1;
-  private lastPlaying = true;
+  private position = this.track.position ?? 0;
+  private playing = this.track.playing ?? false;
+  private volume = this.track.volume ?? 0;
+  private rate = this.track.rate ?? 1;
+  private lastPlaying = this.playing;
 
   private get track(): Track {
-    return TRACKLIST[this.index];
+    return TRACKS[this.index];
   }
 
   deck(): ServerDeck {
@@ -118,14 +127,14 @@ class MusicApp implements VirtualApp {
   private previous(): AppFrame[] {
     if (this.position > 3) this.position = 0;
     else {
-      this.index = (this.index - 1 + TRACKLIST.length) % TRACKLIST.length;
+      this.index = (this.index - 1 + TRACKS.length) % TRACKS.length;
       this.position = 0;
     }
     return [this.mediaFrame()];
   }
 
   private next(): void {
-    this.index = (this.index + 1) % TRACKLIST.length;
+    this.index = (this.index + 1) % TRACKS.length;
     this.position = 0;
   }
 
@@ -162,7 +171,9 @@ class LightsApp implements VirtualApp {
   readonly windowLabel = "Lights";
   readonly icon: Icon = { source: "lucide", name: "lightbulb" };
 
-  private brightness = 60;
+  private brightness = METER_DEMO_SEEDS.brightness.value;
+  private elapsed = 0;
+  private manual = false;
 
   deck(): ServerDeck {
     return {
@@ -187,8 +198,12 @@ class LightsApp implements VirtualApp {
     return [this.frame()];
   }
 
-  tick(): AppFrame[] {
-    return [];
+  tick(dt: number): AppFrame[] {
+    if (this.manual) return [];
+    this.elapsed += dt;
+    if (!Number.isInteger(this.elapsed)) return [];
+    this.brightness = reading(METER_DEMO_SEEDS.brightness.value, this.elapsed);
+    return [this.frame()];
   }
 
   handle(msg: ClientMessage): AppFrame[] {
@@ -197,35 +212,25 @@ class LightsApp implements VirtualApp {
     else if (msg.id === "dimmer") this.brightness = clamp(this.brightness - 10, 0, 100);
     else if (msg.id === "off") this.brightness = 0;
     else return []; // warm / cool: colour presets, no brightness change
+    this.manual = true;
     return [this.frame()];
   }
 
   private frame(): ServerWidgetUpdate {
-    return { type: "widget_update", id: "brightness", source: "brightness", value: this.brightness, unit: "%" };
+    return { type: "widget_update", id: "brightness", source: "brightness", value: this.brightness, unit: METER_DEMO_SEEDS.brightness.unit };
   }
 }
 
 class BrowserApp implements VirtualApp {
   readonly id = "browser";
   readonly windowLabel = "Firefox";
-  readonly icon: Icon = { source: "simple-icons", name: "firefox" };
+  readonly icon = DEMO_DECKS.firefox.icon ?? null;
 
   deck(): ServerDeck {
     return {
-      type: "deck",
+      ...DEMO_DECKS.firefox,
       app: "Firefox",
-      display_name: "Firefox",
-      theme: "#ff7139",
-      icon: this.icon,
-      jogstrip_enabled: true,
-      widgets: [
-        { id: "new-tab", kind: "button", label: "New tab", icon: { source: "lucide", name: "plus" }, action: { key: "ctrl+t" } },
-        { id: "back", kind: "button", label: "Back", icon: { source: "lucide", name: "arrow-left" }, color: "#1e3a8a", action: { key: "alt+left" } },
-        { id: "forward", kind: "button", label: "Forward", icon: { source: "lucide", name: "arrow-right" }, color: "#1e3a8a", action: { key: "alt+right" } },
-        { id: "reload", kind: "button", label: "Reload", icon: { source: "lucide", name: "refresh-cw" }, action: { key: "ctrl+r" } },
-        { id: "find", kind: "button", label: "Find", icon: { source: "lucide", name: "search" }, action: { key: "ctrl+f" } },
-        { id: "close-tab", kind: "button", label: "Close tab", icon: { source: "lucide", name: "x" }, action: { key: "ctrl+w" } },
-      ],
+      widgets: DEMO_DECKS.firefox.widgets.filter((w) => w.id !== "new-window" && w.id !== "focus-url"),
     };
   }
 
@@ -251,8 +256,11 @@ export class MockDaemon {
   private order: string[];
   private timer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private emit: (msg: ServerMessage) => void) {
-    this.apps = [new MusicApp(), new LightsApp(), new BrowserApp()];
+  constructor(
+    private emit: (msg: ServerMessage) => void,
+    private fixture?: ServerMessage[],
+  ) {
+    this.apps = fixture ? [] : [new MusicApp(), new LightsApp(), new BrowserApp()];
     this.order = this.apps.map((a) => a.id);
   }
 
@@ -267,14 +275,32 @@ export class MockDaemon {
   }
 
   start(): void {
-    this.emit(this.current.deck());
-    this.emitRunningWindows();
+    if (this.fixture) {
+      this.fixture.forEach(this.emit);
+      this.startMeters(this.fixture);
+      return;
+    }
     // Seed every app's state, not just the focused one, so a background app
     // (the music player) is already live the moment you switch to it.
-    for (const app of this.apps) app.initialFrames().forEach((f) => this.emit(f));
+    this.showDeck(this.apps);
     this.timer = setInterval(() => {
       for (const app of this.apps) app.tick(TICK_DT).forEach((f) => this.emit(f));
     }, TICK_MS);
+  }
+
+  private startMeters(fixture: ServerMessage[]): void {
+    const deck = fixture.find((frame) => frame.type === "deck");
+    if (!deck) return;
+    const sources = meterSources(wireDeckToServer(deck));
+    const meters = fixture.filter(
+      (frame): frame is ServerWidgetUpdate => frame.type === "widget_update" && sources.has(frame.source),
+    );
+    if (!meters.length) return;
+    let seconds = 0;
+    this.timer = setInterval(() => {
+      seconds++;
+      for (const frame of meters) this.emit({ ...frame, value: reading(frame.value, seconds) });
+    }, 1000);
   }
 
   stop(): void {
@@ -285,6 +311,7 @@ export class MockDaemon {
   }
 
   send(msg: ClientMessage): void {
+    if (this.fixture) return;
     if (msg.type === "raise_window") {
       this.focus(msg.window_id);
       return;
@@ -301,12 +328,12 @@ export class MockDaemon {
   private focus(id: string): void {
     if (!this.apps.some((a) => a.id === id)) return;
     this.order = [id, ...this.order.filter((x) => x !== id)];
-    this.emit(this.current.deck());
-    this.current.initialFrames().forEach((f) => this.emit(f));
-    this.emitRunningWindows();
+    this.showDeck([this.current]);
   }
 
-  private emitRunningWindows(): void {
+  private showDeck(apps: VirtualApp[]): void {
+    this.emit(this.current.deck());
+    for (const app of apps) app.initialFrames().forEach((frame) => this.emit(frame));
     const windows = this.order.map((id) => {
       const app = this.byId(id);
       return { window_id: app.id, label: app.windowLabel, icon: app.icon };
