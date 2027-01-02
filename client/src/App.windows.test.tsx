@@ -29,7 +29,7 @@ vi.mock("./socket", () => ({
   },
 }));
 
-import { App } from "./App";
+import App from "./playground/MockApp";
 
 describe("App — running programs chrome button", () => {
   afterEach(cleanup);

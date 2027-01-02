@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { ServerWidgetUpdate } from "./protocol";
+import type { ServerDeck, ServerWidgetUpdate } from "./protocol";
 
 export type MeterReading = {
   value: number;
@@ -16,6 +16,17 @@ export type MeterReading = {
 export type MeterReadings = Record<string, MeterReading>;
 
 const METER_KEY_PREFIX = "deckd.meter.";
+
+export function meterSources(deck: ServerDeck | null): Set<string> {
+  const sources = new Set<string>();
+  for (const widget of deck?.widgets ?? []) {
+    if (widget.kind === "meter" && widget.source) sources.add(widget.source);
+    if (widget.kind === "stats") {
+      for (const metric of widget.metrics ?? []) if (metric.source) sources.add(metric.source);
+    }
+  }
+  return sources;
+}
 
 /** Read at startup, so the first render shows the last value instead of flashing "—". */
 export function loadPersistedReadings(): MeterReadings {

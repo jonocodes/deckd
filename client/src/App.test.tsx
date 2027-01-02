@@ -59,7 +59,7 @@ vi.mock("./socket", () => ({
   },
 }));
 
-import { App } from "./App";
+import App from "./playground/MockApp";
 
 // Module-level mock state is shared by every describe; reset it so a drop
 // simulated in one test can't leak a connection overlay into the next.

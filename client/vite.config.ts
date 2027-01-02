@@ -29,7 +29,34 @@ export default defineConfig({
   // ``VITE_BASE_PATH=/deckd/demo/client/``. Local dev and the daemon-served build
   // leave ``base`` at the default ``/``.
   base: process.env.VITE_BASE_PATH ?? "/",
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "keep-mocks-out-of-live-client",
+      apply: "build",
+      generateBundle(_, bundle) {
+        // Follow eager imports only. Gallery and screenshots have their own entries.
+        const entry = Object.values(bundle).find(
+          (file) => file.type === "chunk" && file.isEntry && /[\\/]index\.html$/.test(file.facadeModuleId ?? ""),
+        );
+        if (!entry) {
+          if (!process.env.VITE_LADLE_APP_ID) this.error("Missing live client entry");
+          return;
+        }
+        const eager = new Set([entry.fileName]);
+        for (const name of eager) {
+          const chunk = bundle[name];
+          if (chunk?.type !== "chunk") continue;
+          for (const id of chunk.moduleIds) {
+            if (/[\\/]src[\\/](demo\.ts(?:\?|$)|playground[\\/])/.test(id)) {
+              this.error(`Live client eagerly imports ${id}`);
+            }
+          }
+          for (const dependency of chunk.imports) eager.add(dependency);
+        }
+      },
+    },
+  ],
   server: {
     port: 5173,
     // Match any tailnet hostname so `<host>.<tailnet>.ts.net` isn't rejected.

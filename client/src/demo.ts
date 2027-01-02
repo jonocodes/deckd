@@ -116,8 +116,9 @@ const METER: ServerDeck = {
   ],
 };
 
-// Keyed by source; App seeds these for every demo page.
+// Keyed by source. The mock daemon starts from these readings.
 export const METER_DEMO_SEEDS: Record<string, { value: number; unit: string }> = {
+  brightness: { value: 60, unit: "%" },
   cpu_percent: { value: 58, unit: "%" },
   mem_percent: { value: 41, unit: "%" },
   swap_percent: { value: 12, unit: "%" },

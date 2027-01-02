@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ComponentProps, RefObject } from "react";
 import { Lock as LockIcon, Moon as MoonIcon, Settings as SettingsIcon, Globe as GlobeIcon, Maximize as MaximizeIcon, Minimize as MinimizeIcon } from "lucide-react";
 import { LayoutGrid as LayoutGridIcon, Music as MusicIcon, PointerIcon } from "lucide-react";
 import { useDeckdSocket, type ConnectionStatus } from "./socket";
@@ -12,10 +12,10 @@ import { RunningWindowsList } from "./RunningWindowsList";
 import { Tooltip } from "./Tooltip";
 import { PasswordGate } from "./PasswordGate";
 import { Settings } from "./Settings";
-import { usePersistReadings, loadPersistedReadings, visibleReadings } from "./meter-store";
+import { meterSources, usePersistReadings, visibleReadings } from "./meter-store";
 import { facesForDeck } from "./widget-state";
 import { visibleMediaStates } from "./media-store";
-import { clientReducer, EMPTY_CLIENT_STATE, seedClientState } from "./client-state";
+import { useClient } from "./use-client";
 import {
   clampCellSize,
   useCellBand,
@@ -35,12 +35,9 @@ import {
 import type { CSSProperties } from "react";
 import { useWakeLock } from "./wake-lock";
 import { useFullscreen } from "./fullscreen";
-import { getDemoDeck, getDemoView, getDemoMessages, EDITOR_DEMO_DECKS } from "./demo";
-import { usePlaygroundDaemon } from "./playground/usePlaygroundDaemon";
-import { PlaygroundAppSwitcher } from "./playground/PlaygroundAppSwitcher";
 import { Icon } from "./Icon";
 import type { JogHandle } from "./JogStrip";
-import type { Icon as IconRef, ServerMessage } from "./protocol";
+import type { Icon as IconRef } from "./protocol";
 import { EDITOR_VIEW_ID, MPRIS_VIEW_ID, WINDOWS_VIEW_ID } from "./protocol";
 import { isTypingTarget, onActivate } from "./a11y";
 import { Editor } from "./Editor";
@@ -84,15 +81,25 @@ const HOSTNAME = (() => {
 })();
 
 export function App() {
-  const isDemo = getDemoDeck() !== null;
-  const isPlayground = useMemo(
-    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("playground"),
-    [],
+  const { client, dispatch, onMessage } = useClient();
+  const socket = useDeckdSocket(onMessage);
+  return <ClientSurface client={client} dispatch={dispatch} socket={socket} />;
+}
+
+type ClientSurfaceProps = Pick<ReturnType<typeof useClient>, "client" | "dispatch"> & {
+  socket: ReturnType<typeof useDeckdSocket>;
+  initialView?: View;
+  mockDecks?: ComponentProps<typeof Editor>["mockDecks"];
+  Switcher?: typeof import("./playground/PlaygroundAppSwitcher").PlaygroundAppSwitcher;
+};
+
+export function ClientSurface({
+  client, dispatch, socket, initialView = "deck", mockDecks, Switcher,
+}: ClientSurfaceProps) {
+  const isDemo = mockDecks !== undefined;
+  const [view, setView] = useState<View>(() =>
+    initialView === "deck" ? viewFromPath(window.location.pathname) : initialView,
   );
-  const [view, setView] = useState<View>(() => {
-    const demoView = getDemoView();
-    return demoView === "deck" ? viewFromPath(window.location.pathname) : demoView;
-  });
   // A popstate onto the routed path is a sub-view's own history entry (the
   // expanded player), not a view change. Re-routing it would also break
   // ``?demo=`` mode, where the URL stays "/" while a chrome view is open.
@@ -116,14 +123,6 @@ export function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-  // Demo mode has no socket, so it starts from the frames a daemon would have pushed.
-  const [client, dispatch] = useReducer(clientReducer, undefined, () =>
-    seedClientState(
-      { ...EMPTY_CLIENT_STATE, meterReadings: loadPersistedReadings() },
-      getDemoMessages(),
-      performance.now(),
-    ),
-  );
   const {
     deck,
     widgetFaces,
@@ -135,25 +134,9 @@ export function App() {
     healthIssues,
     pendingConfirm,
   } = client;
-  const onMessage = useCallback(
-    (msg: ServerMessage) => dispatch({ type: "received", msg, at: performance.now() }),
-    [],
-  );
   usePersistReadings(client.meterReadings);
   // So meter cells drop readings that are no longer on screen.
-  const activeMeterSources = useMemo(() => {
-    const sources = new Set<string>();
-    if (deck) {
-      // The wire protocol relays widgets opaquely.
-      for (const w of deck.widgets as unknown as Widget[]) {
-        if (w.kind === "meter" && w.source) sources.add(w.source);
-        if (w.kind === "stats" && w.metrics) {
-          for (const m of w.metrics) if (m.source) sources.add(m.source);
-        }
-      }
-    }
-    return sources;
-  }, [deck]);
+  const activeMeterSources = useMemo(() => meterSources(deck), [deck]);
   const meterReadings = useMemo(
     () => visibleReadings(client.meterReadings, activeMeterSources),
     [client.meterReadings, activeMeterSources],
@@ -187,9 +170,6 @@ export function App() {
     (id: string) => setDismissedHealth((prev) => new Set(prev).add(id)),
     [],
   );
-  // Both hooks always run (rules of hooks); only the enabled one connects.
-  const realSocket = useDeckdSocket(onMessage, { enabled: !isDemo && !isPlayground });
-  const playgroundSocket = usePlaygroundDaemon(onMessage, { enabled: isPlayground });
   const {
     status,
     send,
@@ -203,11 +183,11 @@ export function App() {
     retrying,
     cancelReconnect,
     retryNow,
-  } = isPlayground ? playgroundSocket : realSocket;
-  useClientBuildCheck(realSocket.status === "open");
+  } = socket;
+  useClientBuildCheck(status === "open");
   useEffect(() => {
     if (status !== "open") dispatch({ type: "connection_lost" });
-  }, [status]);
+  }, [dispatch, status]);
   // Blanked-but-unlocked keeps presses enabled so the first tap wakes the machine.
   const screenLocked = sessionState?.locked ?? false;
   const screenBlanked = !screenLocked && (sessionState?.blanked ?? false);
@@ -227,7 +207,7 @@ export function App() {
       send({ type: "confirm_response", confirm_id: confirmId, decision });
       dispatch({ type: "dismiss_confirm" });
     },
-    [send],
+    [dispatch, send],
   );
   const onConfirm = useCallback(
     (confirmId: string) => onConfirmResponse(confirmId, "confirm"),
@@ -296,7 +276,7 @@ export function App() {
         ? { type: "media_command", id: failed.id, command: last.command }
         : { type: "media_command", id: failed.id, command: last.command, value: last.value },
     );
-  }, [mediaError, send]);
+  }, [dispatch, mediaError, send]);
   // Shared by the running-programs rows and the Playground app switcher.
   const raiseWindow = useCallback(
     (windowId: string) => send({ type: "raise_window", window_id: windowId }),
@@ -552,8 +532,6 @@ export function App() {
   const reconnecting = !cancelled && (status === "connecting" || retrying);
   const showConnectionOverlay =
     !screenLocked && (retrying || status === "closed" || !!lastError);
-  // The mock's running-windows frame is MRU-ordered, so its front is the focused app.
-  const playgroundApps = isPlayground ? runningWindows : undefined;
 
   return (
     <>
@@ -611,8 +589,8 @@ export function App() {
                 </div>
               )}
               {/* A browser has no OS focus, so the visitor taps a chip to fake a frontmost app. */}
-              {view === "deck" && playgroundApps && playgroundApps.length > 0 ? (
-                <PlaygroundAppSwitcher apps={playgroundApps} onSelect={raiseWindow} />
+              {view === "deck" && Switcher && runningWindows && runningWindows.length > 0 ? (
+                <Switcher apps={runningWindows} onSelect={raiseWindow} />
               ) : null}
               {view === "trackpad" ? (
             <ManualControl
@@ -701,7 +679,7 @@ export function App() {
               deck={deck}
               send={send}
               onExit={() => navigate("deck")}
-              mockDecks={isDemo ? EDITOR_DEMO_DECKS : undefined}
+              mockDecks={mockDecks}
             />
           ) : view === "windows" ? (
             <RunningWindowsList
