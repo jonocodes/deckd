@@ -830,7 +830,7 @@ Net result: a cross-platform `cpu_temp` source would either silently fail on mos
 
 The meter rendering is a regular cell in the grid (it picks up `--content-scale` and the user's Button-size preference like every other widget). When the daemon hasn't pushed a value yet, the cell renders "—" with the bar at 0% and a dashed border so you can see at a glance it's waiting.
 
-Try it without sensors: `?demo=meter` loads a backend-free demo with seeded CPU%/MEM% values so you can see the meter without a running daemon.
+Append `?demo=meter` to the client URL to see simulated CPU and memory readings change every second. You can try the meters without sensors or a running daemon.
 
 ### VLC media widgets
 

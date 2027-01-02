@@ -137,7 +137,7 @@ graph TB
 - **Two platform axes.** Focus, window listing and raising depend on the *compositor* (a GNOME Shell extension, a KWin script, `xdotool`, macOS System Events), behind the platform backend in `daemon/deckd/platform.py`. Input injection depends on the *OS* (kernel `uinput` on every Linux desktop, Quartz/osascript on macOS), behind the input sinks. A new platform slots in at those seams; see [PLATFORM-PARITY.md](PLATFORM-PARITY.md).
 - **Optional surfaces are capability-gated.** A backend that can't do something doesn't advertise it, and the client shows an "unsupported on this platform" state rather than failing.
 - **One protocol source.** `daemon/deckd/protocol.py` defines every message and `daemon/deckd/routes.py` every path; the TypeScript types and the client's `ROUTES` are generated from them, and the Vite dev proxy forwards whatever `ROUTES` lists.
-- **One way in for client state.** The client's three data sources, the WebSocket (`client/src/socket.ts`), the playground's in-browser mock daemon (`client/src/playground/`) and the `?demo=` fixtures (`client/src/demo.ts`), all produce `ServerMessage`s. A single pure reducer, `client/src/client-state.ts`, applies them, so a new server message is handled in one place and demo and playground mode exercise the same code as a live daemon.
+- **One way in for client state.** The live WebSocket (`client/src/socket.ts`) and the in-browser `MockDaemon` (`client/src/playground/`) both send `ServerMessage`s through the same reducer (`client/src/client-state.ts`). The client loads the mock layer on demand for demos and the playground, so `?demo=` fixtures exercise the same state transitions as a live deck.
 
 ## Code owns behavior
 
